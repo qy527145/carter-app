@@ -543,6 +543,52 @@ impl Runner {
         }
     }
 
+    /// 自动继续之前看一眼：有没有消息在等这条会话空下来。
+    ///
+    /// 自动继续是在**一条命令里**连着跑很多轮，期间会话一直不 Idle。不让路的话：
+    ///
+    /// * 轮间到达的用户消息（含助理面板答复后 `start` 送进来的那条）躺在 `queued` 里，
+    ///   要等整串目标跑完才轮到它；
+    /// * 工单还在「进行中」时，面板上的答复进的是工单的 `pending`，只在 Idle 时
+    ///   （`assistant::runtime::on_idle`）才送进来 —— 目标不停，它就永远送不到。
+    ///
+    /// 表现就是「答了选择题没反应，强制停止之后才发出去」。
+    ///
+    /// 轮间到达、还在命令通道里的也先收进来：停止要当场生效（否则下一轮开头
+    /// `cancel.reset()` 会把它吞掉），其余的按一轮进行中的规矩归位。
+    pub(super) fn someone_waiting(&mut self) -> bool {
+        let mut stop = false;
+        while let Ok(cmd) = self.cmd_rx.try_recv() {
+            stop |= handle_live_command(
+                cmd,
+                &self.ctx,
+                &mut self.queued,
+                &mut self.goal,
+                &mut self.changes,
+                self.changes_turn,
+            );
+        }
+        // 轮间按了停止：这次自动继续不再发。取消标记留到下一轮开头自己清。
+        if stop || self.ctx.handle.cancel.is_cancelled() {
+            return true;
+        }
+        // 只看用户消息：换模型之类的命令跑完不会再把目标推起来，为它让路会让目标停在半空。
+        if self
+            .queued
+            .iter()
+            .any(|c| matches!(c, Command::SendPrompt { .. }))
+        {
+            return true;
+        }
+        // 与 `on_idle` 的送达条件一致：工单在「进行中」且攒着话，Idle 时才会送进来。
+        let sid = self.ctx.handle.id.as_str();
+        self.ctx.shell.assistant.read(|s| {
+            s.ticket_by_session(sid).is_some_and(|t| {
+                t.status == crate::assistant::TicketStatus::Working && !t.pending.is_empty()
+            })
+        })
+    }
+
     /// 一轮跑完后按目标状态决定要不要接着推。
     ///
     /// 判定全在 `goal.rs::decide_after_turn`（纯函数、逐条测过），这里只负责
@@ -594,12 +640,18 @@ impl Runner {
                     return;
                 }
                 goal::Decision::Continue => {
+                    // 有人在等这条会话先听他说：让路，不再自动继续。目标仍是 active，
+                    // 那条消息跑完之后 `run_sequence` 会再进 `drive_goal` 接着推。
+                    if self.someone_waiting() {
+                        self.set_goal(Some(g));
+                        return;
+                    }
                     g.auto_continues = g.auto_continues.saturating_add(1);
                     self.set_goal(Some(g));
 
                     // 给「停止」留一点手感窗口，也避免退化成 tight loop。
                     tokio::time::sleep(Duration::from_millis(150)).await;
-                    if self.ctx.handle.close.is_cancelled() {
+                    if self.ctx.handle.close.is_cancelled() || self.someone_waiting() {
                         return;
                     }
 

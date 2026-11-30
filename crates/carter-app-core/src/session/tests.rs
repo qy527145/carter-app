@@ -955,6 +955,77 @@ mod live_turn {
         handle.background.kill_all();
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    /// 目标模式自动继续之前要让路：用户在等的话（排着的消息、工单面板上的答复）
+    /// 先送进去，而不是一直续到目标跑完 —— 那就是「答了选择题没反应，强制停止才发出去」。
+    #[test]
+    pub(super) fn goal_auto_continue_yields_to_someone_waiting() {
+        let Fixture {
+            mut runner,
+            handle,
+            dir,
+            ..
+        } = fixture("goal-yield");
+        assert!(!runner.someone_waiting(), "没人等就照常继续");
+
+        // 轮间到达、还在命令通道里的用户消息：收进队列，并让路。
+        assert!(handle.send(Command::SendPrompt {
+            text: "选 B".into(),
+            id: Some(7),
+            interject: false,
+        }));
+        assert!(runner.someone_waiting());
+        assert!(
+            matches!(
+                runner.queued.front(),
+                Some(Command::SendPrompt { id: Some(7), .. })
+            ),
+            "那条消息要排在队里等着跑：{:?}",
+            runner.queued.len()
+        );
+        runner.queued.clear();
+
+        // 换模型这类命令不让路：它跑完不会再把目标推起来。
+        runner.queued.push_back(Command::Compact);
+        assert!(!runner.someone_waiting());
+        runner.queued.clear();
+
+        // 轮间按了停止：当场生效，不再继续。
+        assert!(handle.send(Command::Cancel));
+        assert!(runner.someone_waiting());
+        runner.ctx.handle.cancel.reset();
+
+        // 工单还在「进行中」时面板上的答复进 `pending`，只在 Idle 时才送：要让路。
+        let store = crate::assistant::AssistantStore::open(dir.join("assistant.json"));
+        let shell = Arc::new(
+            Arc::into_inner(AppShell::new(Config::default()))
+                .unwrap()
+                .with_assistant(store.clone()),
+        );
+        runner.ctx.shell = shell;
+        let tid = store
+            .with(|s| s.open_ticket(&crate::assistant::tests::source(), "r", "a", "a", vec![]))
+            .unwrap();
+        store
+            .with(|s| {
+                let t = s.ticket_mut(&tid).unwrap();
+                t.session_id = Some(handle.id.clone());
+                t.status = crate::assistant::TicketStatus::Working;
+            })
+            .unwrap();
+        assert!(!runner.someone_waiting(), "工单没攒着话就不让路");
+        store
+            .with(|s| {
+                s.ticket_mut(&tid)
+                    .unwrap()
+                    .pending
+                    .push("用户回复：选 B".into())
+            })
+            .unwrap();
+        assert!(runner.someone_waiting());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// 后台子 agent 表与会话的接法：起一组 → 提醒条看得到 → 跑完发完成通知、提醒条清空、
