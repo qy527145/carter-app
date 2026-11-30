@@ -6,6 +6,7 @@
 
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
+  Bot,
   ChevronRight,
   Copy,
   Folder,
@@ -27,7 +28,7 @@ import {
   Trash,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { type AppSettings, type SessionRow, setAppSettings, type ThemePref } from "../lib/api";
 import { copyText } from "../lib/clipboard";
@@ -346,17 +347,17 @@ function ProjectGroups({
 }
 
 /**
- * 常驻助理的入口：放在「新对话」下面，点开就是和它的对话（面板从对话顶部进）。
- * 角标是要人处理的件数 —— 健康的时候什么都不显示（原型的「面板只显示要人处理的」）；
- * 在跑的工单只用一个小点表示「它在干活」。
+ * 卡特助理（秘书）的两个入口：
+ *
+ * - 「卡特助理」：老板和秘书的对话。角标 = 等你拍板的请示数，只有这个才需要你。
+ * - 「秘书工作台」：秘书的工作瀑布。小点 = 有工单在跑。不给角标 —— 那是秘书的事。
  */
 function AssistantEntry() {
   const view = useStore((s) => s.view);
   const sessionId = useStore((s) => s.sessionId);
   const a = useStore((s) => s.assistant);
   const active = view === "assistant" || (view === "chat" && sessionId === ASSISTANT_CHAT_ID);
-  const attention = a?.attention ?? 0;
-  const working = a?.tickets.some((t) => t.status === "working") ?? false;
+  const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
   return (
     <button
       onClick={() => void openAssistantChat()}
@@ -366,13 +367,35 @@ function AssistantEntry() {
       卡特助理
       {a?.settings.paused && <span className="text-[10px] text-dim">已暂停</span>}
       <span className="ml-auto flex items-center gap-1.5">
-        {working && (
-          <span title="有工单在跑" className="size-1.5 animate-pulse rounded-full bg-tone-blue" />
-        )}
-        {attention > 0 && (
-          <span className="min-w-4 rounded-full bg-tone-orange px-1 text-center text-[10px] font-medium leading-4 text-white">
-            {attention}
+        {asks > 0 && (
+          <span
+            title={`${asks} 件事等你拍板`}
+            className="min-w-4 rounded-full bg-tone-orange px-1 text-center text-[10px] font-medium leading-4 text-white"
+          >
+            {asks}
           </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+function DeskEntry() {
+  const view = useStore((s) => s.view);
+  const setView = useStore((s) => s.setView);
+  const a = useStore((s) => s.assistant);
+  const running =
+    a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
+  return (
+    <button onClick={() => setView("desk")} className={`${NAV_ITEM} ${navState(view === "desk")}`}>
+      <Bot size={14} className={view === "desk" ? "text-tone-blue" : ""} />
+      秘书工作台
+      <span className="ml-auto flex items-center gap-1.5">
+        {running > 0 && (
+          <>
+            <span className="text-[10px] font-normal text-dim">{running} 张在做</span>
+            <span className="size-1.5 animate-pulse rounded-full bg-tone-blue" />
+          </>
         )}
       </span>
     </button>
@@ -508,7 +531,13 @@ export function Sidebar() {
   // 模型的三种写法都能搜到（引用 / 展示名 / 实际名）—— 用户记得住的往往不是
   // 配置里那个块名。
   // 助理对话有自己的入口，不混在项目的会话列表里。
-  const listed = sessions.filter((s) => s.id !== ASSISTANT_CHAT_ID);
+  // 工单的执行对话是秘书手下的活，不是老板的对话：从工作台点进去看，侧栏里不列。
+  const tickets = useStore((st) => st.assistant?.tickets);
+  const ticketSessions = useMemo(
+    () => new Set((tickets ?? []).map((t) => t.session_id).filter(Boolean)),
+    [tickets],
+  );
+  const listed = sessions.filter((s) => s.id !== ASSISTANT_CHAT_ID && !ticketSessions.has(s.id));
   const shown = q
     ? listed.filter(
         (s) =>
@@ -564,6 +593,7 @@ export function Sidebar() {
             </Button>
             <div className="mt-1.5 space-y-0.5">
               <AssistantEntry />
+              <DeskEntry />
               <TeamEntry />
             </div>
           </div>
@@ -677,6 +707,14 @@ export function Sidebar() {
             aria-label="卡特助理"
           >
             <Radar size={15} />
+          </IconButton>
+          <IconButton
+            onClick={() => setView("desk")}
+            title="秘书工作台"
+            aria-label="秘书工作台"
+            className={view === "desk" ? "bg-ink/[0.08] text-ink" : ""}
+          >
+            <Bot size={15} />
           </IconButton>
           <IconButton
             onClick={() => setView("team")}

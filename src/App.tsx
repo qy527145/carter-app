@@ -19,6 +19,7 @@ import { applyTheme } from "./lib/theme";
 import { toastError } from "./lib/toast";
 import { useStore } from "./store";
 import { AssistantPage } from "./views/assistant/AssistantPage";
+import { DeskPage } from "./views/assistant/DeskPage";
 import { SettingsPage } from "./views/settings/SettingsPage";
 import { TeamPage } from "./views/team/TeamPage";
 
@@ -102,6 +103,8 @@ export default function App() {
               </>
             ) : view === "assistant" ? (
               <AssistantPage />
+            ) : view === "desk" ? (
+              <DeskPage />
             ) : view === "team" ? (
               <TeamPage />
             ) : (

@@ -202,6 +202,8 @@ export type AppEvent =
   | { type: "assistant_alert"; ticket_id: string; title: string; body: string }
   /** 托盘菜单点了「助理面板」：切过去。 */
   | { type: "assistant_open" }
+  /** 秘书工作流新增了一条。工作台直接追加。 */
+  | { type: "assistant_feed"; item: import("./assistant").FeedItem }
   | { type: "assistant_turn_ended"; session_id: string }
   /**
    * 助理刚给一张工单开出了执行会话。会话文件这一下已经带着标题落盘了，

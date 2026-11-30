@@ -4,7 +4,6 @@ import {
   Copy,
   CornerUpLeft,
   GitBranch,
-  ListChecks,
   Megaphone,
   MessageSquare,
   MessagesSquare,
@@ -17,22 +16,27 @@ import {
   Users,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import type { ReportTag, TurnTime } from "../../lib/api";
+import type { TurnTime } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { useConversationMode } from "../../lib/conversationMode";
 import { fmtDuration, fullTime, msgTime } from "../../lib/format";
 import { parseContexts, stripContextTags } from "../../lib/promptContext";
 import { ASSISTANT_CHAT_ID, jumpToTurn, openSession } from "../../lib/sessionOps";
-import { TICKET_STATUS_LABEL } from "../../lib/ticketUi";
 import { TOAST_MS } from "../../lib/toast";
 import { type Item, type RetryView, type Turn, useStore } from "../../store";
 import { MessageImages } from "../Composer";
 import { ContextChips } from "../ContextChip";
-import { TicketReply } from "../TicketReply";
 import { hasSelection, type MenuEntry, useContextMenu } from "../ui/ContextMenu";
 import { ConfirmDialog } from "../ui/Panel";
 import { assistantActionSlots, forkTarget, mergeAssistantRuns } from "./changes";
 import { type AssistantTurnT, ItemView, ProcessGroup, segmentsOf } from "./fragments";
+import {
+  BRIEFING_MARK,
+  BriefingTurn,
+  EscalationTurn,
+  escalationIdOf,
+  LegacyReportTurn,
+} from "./secretary";
 
 // ---------------------------------------------------------------------------
 // 轮次
@@ -554,96 +558,24 @@ const EVENT_MARK = "【新事件】";
  * 跟着这一轮存下来的归属（见 core 的 `timeline::ReportTag`）。正文与标题只拿来显示，
  * 不从里面解析任何东西：那是给模型看的文字，写法随时会变，也可能带着外部内容。
  */
-function ReportTurn({
-  mark,
-  text,
-  tag,
-  latest,
-}: {
-  mark: string;
-  text: string;
-  tag?: ReportTag | null;
-  /** 这是这张工单最近的一次提问（旧提问上的回答框会答到早就不是这个问题的工单上）。 */
-  latest?: boolean;
-}) {
+function ReportTurn({ mark, text }: { mark: string; text: string }) {
   const rest = text.slice(mark.length);
   const cut = rest.indexOf("\n");
   const title = cut < 0 ? rest : rest.slice(0, cut);
-  let body = cut < 0 ? "" : rest.slice(cut + 1).trim();
-  const ticket = useStore((s) =>
-    tag ? s.assistant?.tickets.find((t) => t.id === tag.ticket_id) : undefined,
-  );
-  // 打开哪条对话：工单现在的执行会话优先（重开过会换），没有就用记这条时的那条。
-  const sessionId = ticket?.session_id ?? tag?.session_id ?? null;
-  // 回答框：是一次提问、是最近那次、工单还等着人、用户没划掉。
-  const answerable =
-    tag?.ask && latest && ticket && TICKET_WAITING.includes(ticket.status) && !ticket.ignored;
-  // 候选已经画成按钮了，正文里那行给模型看的「候选：」不再重复。
-  if (answerable && ticket.options?.length) body = body.replace(/\n?候选：.*$/, "").trim();
-  // 派单是一条「我派了谁去做」，不是「出事了」。图标与语气都该轻一格：助理对话是
-  // 用户唯一的入口，干活的记录也该在这里排成一条线，而不是只在报错时浮上来。
-  const dispatch = tag?.dispatch === true;
+  const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
   return (
     <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
-      <div
-        className={`flex items-center gap-1.5 text-xs font-medium ${
-          dispatch ? "text-dim" : "text-tone-blue"
-        }`}
-      >
+      <div className="flex items-center gap-1.5 text-xs font-medium text-tone-blue">
         {mark === EVENT_MARK ? (
           <Radar size={12} className="shrink-0" />
-        ) : dispatch ? (
-          <ListChecks size={12} className="shrink-0" />
         ) : (
           <Megaphone size={12} className="shrink-0" />
         )}
         <span className="truncate">{title}</span>
-        {sessionId ? (
-          <button
-            className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-dim hover:bg-ink/5 hover:text-ink"
-            onClick={() => openSession(sessionId)}
-          >
-            <MessageSquare size={11} />
-            打开工单对话
-          </button>
-        ) : ticket ? (
-          // 工单还没有对话可开：排队中（还没开工），或者已经结束了（会话收掉了）。
-          // 按它此刻的状态说，别一律写「排队中」。它开工之后这张卡会自己长出按钮来 ——
-          // 这里订阅着 store 里的工单，`session_id` 一出现就重渲染。
-          <span
-            title="这张工单还没有执行会话，开工之后这里会出现「打开工单对话」"
-            className="ml-auto shrink-0 px-1.5 py-0.5 text-[11px] text-dim/70"
-          >
-            {TICKET_STATUS_LABEL[ticket.status]}
-          </span>
-        ) : null}
       </div>
       {body && <div className="mt-1 whitespace-pre-wrap break-words text-sm text-ink">{body}</div>}
-      {answerable && (
-        <div className="mt-2">
-          <TicketReply t={ticket} withDone />
-        </div>
-      )}
     </div>
   );
-}
-
-/** 等人回答的工单状态（与面板「等你处理」里能回话的那几种一致）。 */
-const TICKET_WAITING = ["ready", "needs_user", "blocked", "failed", "unreported"];
-
-/** 每张工单最近一次提问在第几个位置 —— 只有那一条给回答框。只看归属，不看正文。 */
-function latestAsks(turns: Turn[], times?: Record<number, TurnTime>): Set<number> {
-  const seen = new Set<string>();
-  const out = new Set<number>();
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const t = turns[i];
-    if (t.role !== "user" || t.turn === undefined) continue;
-    const tag = times?.[t.turn]?.report;
-    if (!tag?.ask || seen.has(tag.ticket_id)) continue;
-    seen.add(tag.ticket_id);
-    out.add(i);
-  }
-  return out;
 }
 
 /** 与后端 `tools::background::DONE_MARK` 逐字对应。 */
@@ -767,7 +699,6 @@ function TurnView({
   onRetry,
   retryAsks,
   onFork,
-  latestReport,
 }: {
   turn: Turn;
   time?: TurnTime;
@@ -782,8 +713,6 @@ function TurnView({
   onRetry?: () => void;
   retryAsks?: boolean;
   onFork?: () => void;
-  /** 这是某张工单最近的一条汇报（只有它给回答框）。 */
-  latestReport?: boolean;
 }) {
   // 包一层带上这一轮的编号：助理面板上卡片里的「跳转」按它找过来（见 `jumpToTurn`）。
   const wrap = (node: ReactNode) => (
@@ -792,16 +721,30 @@ function TurnView({
     </div>
   );
   if (turn.role === "user") {
-    // 助理自己送进来的汇报：不是用户说的话，不画成用户气泡，也不给重试 / 分叉。
-    if (turn.text.startsWith(REPORT_MARK))
+    // 秘书的定期简报。
+    if (turn.text.startsWith(BRIEFING_MARK)) return wrap(<BriefingTurn text={turn.text} />);
+    // 秘书记进来的东西：不是老板说的话，不画成用户气泡，也不给重试 / 分叉。
+    if (turn.text.startsWith(REPORT_MARK)) {
+      // 请示：秘书在问老板。答复交给秘书，不直接碰工单。
+      const esc = escalationIdOf(turn.text);
+      if (esc) {
+        const rest = turn.text.slice(REPORT_MARK.length);
+        const cut = rest.indexOf("\n");
+        return wrap(<EscalationTurn id={esc} fallback={cut < 0 ? rest : rest.slice(cut + 1)} />);
+      }
+      // 「本来会接」的提议还走老卡片（它是请老板批准开工，没有绑工单）。
+      const tag = turn.turn !== undefined ? time?.report : undefined;
+      if (!tag) return wrap(<ReportTurn mark={REPORT_MARK} text={turn.text} />);
+      // 老版本留在历史里的工单汇报 / 派单 / 来信：只读地放着。老板不直接回工单。
+      const rest = turn.text.slice(REPORT_MARK.length);
+      const cut = rest.indexOf("\n");
       return wrap(
-        <ReportTurn
-          mark={REPORT_MARK}
-          text={turn.text}
-          tag={turn.turn !== undefined ? time?.report : undefined}
-          latest={latestReport}
+        <LegacyReportTurn
+          title={cut < 0 ? rest : rest.slice(0, cut)}
+          body={cut < 0 ? "" : rest.slice(cut + 1).trim()}
         />,
       );
+    }
     if (turn.text.startsWith(EVENT_MARK))
       return wrap(<ReportTurn mark={EVENT_MARK} text={turn.text} />);
     if (turn.text.startsWith(DONE_MARK))
@@ -878,7 +821,6 @@ export function TurnList({
   // 与排队里的消息会跟着没掉 —— 按钮看着只是「分一条出去」，不该有这个副作用。
   const live = !streaming;
   const slots = onRetry && live ? assistantActionSlots(turns) : [];
-  const reports = useMemo(() => latestAsks(turns, times), [turns, times]);
   // 会话正在跑的是**最后那一轮**（一问一答成对）；不是最后几轮各算各的 —— 否则
   // 切走再回来时，历史里最后一张没结果的工具卡会被当成「还在跑」。
   const liveTurn = useMemo(() => {
@@ -915,7 +857,6 @@ export function TurnList({
             // 提问上的重试：这句之后还有回答以外的对话（下一句提问）才要先问一句。
             retryAsks={t.role === "user" ? turns.slice(i + 1).some((x) => x.role === "user") : asks}
             onFork={forkTarget(t, onFork, live)}
-            latestReport={reports.has(i)}
           />
         );
       })}

@@ -12,10 +12,8 @@
 // 数据整份来自 store 里的 `assistant`（`assistant_changed` 时重拉），这页不自己存副本。
 
 import {
-  Check,
   ChevronRight,
   CircleAlert,
-  CornerUpLeft,
   Eye,
   ListChecks,
   MessageSquare,
@@ -31,7 +29,6 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { TicketReply } from "../../components/TicketReply";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Field, Input, Segmented, Switch, Textarea } from "../../components/ui/Input";
 import {
@@ -74,13 +71,7 @@ import {
 import { fullTime, relTime } from "../../lib/format";
 import { isImeComposing } from "../../lib/ime";
 import { useModelCatalog } from "../../lib/modelLabel";
-import {
-  ASSISTANT_CHAT_ID,
-  jumpToTurn,
-  openAssistantChat,
-  openSession,
-  refreshAssistant,
-} from "../../lib/sessionOps";
+import { openAssistantChat, refreshAssistant } from "../../lib/sessionOps";
 import {
   TICKET_ACTIVE,
   TICKET_NEEDS_PERSON,
@@ -158,20 +149,13 @@ export function AssistantPage() {
     );
   }
 
-  const needs = a.tickets
-    .filter((t) => NEEDS_PERSON.includes(t.status))
-    .sort((x, y) => y.updated_at - x.updated_at);
   const approvals = a.decisions.filter(
     (d) => d.verdict === "would_accept" && !d.ticket_id && !d.dismissed,
   );
   const broken = a.sources.filter((s) => s.enabled && s.state.failures >= FAILURES_TO_SHOW);
-  const active = a.tickets
-    .filter((t) => ACTIVE.includes(t.status))
-    .sort((x, y) => x.created_at - y.created_at);
   const ended = a.tickets
     .filter((t) => !NEEDS_PERSON.includes(t.status) && !ACTIVE.includes(t.status))
     .sort((x, y) => y.updated_at - x.updated_at);
-  const nothingWaits = needs.length + approvals.length + broken.length === 0;
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -179,8 +163,8 @@ export function AssistantPage() {
         <Header settings={a.settings} />
 
         <PageIntro>
-          助理按你配的观察源定时检查（跑一条命令，看输出里新出现的行），按接单规则判断要不要替你开工。
-          开了工就在后台开一条对话做完，只在需要你的时候发系统通知。关掉窗口它也在托盘里接着盯；
+          这里是秘书的设置：它盯哪些观察源、按什么规则接活、能替你决定什么（授权书）、记着你的哪些偏好。
+          秘书按这些规则自己派工单、跟进、拍板，只在需要你的时候回到对话里找你。关掉窗口它也在托盘里接着干；
           数据存在 <span className="mono">~/.carter-app/assistant.json</span>。
         </PageIntro>
 
@@ -191,7 +175,7 @@ export function AssistantPage() {
 
         <SuperviseSection a={a} />
 
-        {!nothingWaits && (
+        {(approvals.length > 0 || broken.length > 0) && (
           <Section title="等你处理">
             <div className="space-y-2">
               {broken.map((s) => (
@@ -202,22 +186,21 @@ export function AssistantPage() {
               {approvals.map((d) => (
                 <ApprovalCard key={d.id} d={d} />
               ))}
-              {needs.map((t) => (
-                <TicketCard key={t.id} t={t} />
-              ))}
             </div>
           </Section>
         )}
 
-        {active.length > 0 && (
-          <Section title="进行中">
-            <div className="space-y-2">
-              {active.map((t) => (
-                <TicketCard key={t.id} t={t} />
-              ))}
-            </div>
-          </Section>
-        )}
+        <Banner kind="info">
+          工单由秘书派、秘书跟进，你不直接管它们。它们在做什么、秘书替你定了什么，去
+          <button
+            type="button"
+            className="mx-1 underline"
+            onClick={() => useStore.getState().setView("desk")}
+          >
+            秘书工作台
+          </button>
+          看；要改方向，跟秘书说。
+        </Banner>
 
         <SourcesSection
           sources={a.sources}
@@ -297,9 +280,6 @@ function FirstRun({ hasSources, hasRules }: { hasSources: boolean; hasRules: boo
 function TicketCard({ t }: { t: AssistantTicket }) {
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
-  // 这张工单最近一条汇报在助理对话的第几轮：卡片上「去对话」直接落在那儿，
-  // 不用在一长串汇报里自己翻。
-  const reportTurn = useStore((s) => s.assistant?.report_turns?.[t.id]);
 
   const act = (action: Parameters<typeof assistantTicketAction>[1], ok?: string) => {
     setBusy(true);
@@ -311,11 +291,7 @@ function TicketCard({ t }: { t: AssistantTicket }) {
       .finally(() => setBusy(false));
   };
 
-  const waiting = NEEDS_PERSON.includes(t.status);
-  const canRetry = ["blocked", "failed", "unreported"].includes(t.status);
   const live = !["done", "stopped", "dropped"].includes(t.status);
-  // 等回复的也能直接结束：用户知道对方不会再回了，不必等它到期。
-  const canClose = waiting || t.status === "waiting";
 
   return (
     <Card className="space-y-2">
@@ -330,40 +306,16 @@ function TicketCard({ t }: { t: AssistantTicket }) {
           <Badge title="等着送进执行会话的消息">{t.pending.length} 条待送</Badge>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {t.session_id && (
-            <IconButton
-              title="打开工单对话"
-              onClick={() => t.session_id && openSession(t.session_id)}
-            >
-              <MessageSquare size={12} />
-            </IconButton>
-          )}
-          {reportTurn !== undefined && (
-            <IconButton
-              title="跳到助理对话里的这条汇报"
-              onClick={() => jumpToTurn(ASSISTANT_CHAT_ID, reportTurn)}
-            >
-              <CornerUpLeft size={12} />
-            </IconButton>
-          )}
-          {canRetry && (
-            <IconButton
-              title="从停下的地方再来一次"
-              disabled={busy}
-              onClick={() => act({ type: "retry" })}
-            >
-              <RotateCcw size={12} />
-            </IconButton>
-          )}
-          {canClose && (
-            <IconButton
-              title="看过了，结束"
-              disabled={busy}
-              onClick={() => act({ type: "done" }, "已结束")}
-            >
-              <Check size={12} />
-            </IconButton>
-          )}
+          {/* 老板不直接指挥工单：只能在工作台看来龙去脉；紧急时可以叫停（这是老板的刹车）。 */}
+          <IconButton
+            title="在秘书工作台看这张工单"
+            onClick={() => {
+              useStore.getState().setDeskTicket(t.id);
+              useStore.getState().setView("desk");
+            }}
+          >
+            <MessageSquare size={12} />
+          </IconButton>
           {live && (
             <IconButton title="叫停" disabled={busy} onClick={() => setConfirmStop(true)}>
               <Square size={12} />
@@ -406,8 +358,6 @@ function TicketCard({ t }: { t: AssistantTicket }) {
         <span title={fullTime(t.updated_at)}>{relTime(t.updated_at)}</span>
         <span className="mono truncate">{t.cwd}</span>
       </div>
-
-      {waiting && <TicketReply t={t} />}
 
       <Disclosure title="任务与事件">
         <div className="space-y-2 pt-1 text-[11px] leading-relaxed text-dim">

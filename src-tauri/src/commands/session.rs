@@ -213,6 +213,8 @@ pub(crate) fn send_command(
     session_id: String,
     command: Command,
 ) -> Result<(), String> {
+    // 工单的执行对话只听秘书的：老板在界面上只能看、叫停，不能直接指挥。
+    carter_app_core::assistant::runtime::guard_ui_command(&shell, &session_id, &command)?;
     if shell.send(&session_id, command) {
         Ok(())
     } else {

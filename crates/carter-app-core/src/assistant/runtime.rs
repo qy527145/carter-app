@@ -180,6 +180,43 @@ pub async fn tick(shell: &Arc<AppShell>) {
     detect_stalls(shell);
     launch_queued(shell).await;
     run_supervise(shell).await;
+    send_briefing(shell, now, false);
+}
+
+/// 到点了就给老板发一份简报。`force` = 老板在界面上点了「现在汇报」。
+///
+/// 返回是否真的发了：这段时间什么都没发生就不打扰，但仍然把时钟往前拨，
+/// 免得下一拍又来检查同一段空白。
+pub fn send_briefing(shell: &Arc<AppShell>, now: u64, force: bool) -> bool {
+    let (due, since) = shell
+        .assistant
+        .read(|s| (force || super::briefing::due(s, now), s.last_briefing_at));
+    if !due {
+        return false;
+    }
+    let items = shell.assistant.feed.since(since);
+    let text = shell
+        .assistant
+        .read(|s| super::briefing::compose(s, &items));
+    let _ = shell.assistant.with(|s| s.last_briefing_at = now);
+    let Some(text) = text else {
+        return false;
+    };
+    let sent = super::chat::push_briefing(shell, text.clone());
+    if sent {
+        shell.emit(AppEvent::AssistantAlert {
+            ticket_id: String::new(),
+            title: "秘书简报".into(),
+            body: clip(
+                &text
+                    .trim_start_matches(super::briefing::BRIEFING_MARK)
+                    .replace('\n', " "),
+                160,
+            ),
+        });
+    }
+    changed(shell);
+    sent
 }
 
 /// 探测命令连续失败几次就叫醒工单让它修。
@@ -546,6 +583,45 @@ async fn judge(
 }
 
 fn record(shell: &Arc<AppShell>, d: Decision) {
+    // 观察源的每次判断都是秘书的一件工作：进工作流。「没有规则」这种空转不记，免得刷屏。
+    if !(d.verdict == Verdict::Ignore && d.reason == "没有启用的接单规则") {
+        let what = match d.verdict {
+            Verdict::Accept => "接了",
+            Verdict::WouldAccept => "本来会接",
+            Verdict::Attach => "转给工单",
+            Verdict::Ignore => "不用管",
+            Verdict::Unavailable => "判断失败",
+        };
+        let mut item = super::feed::FeedItem::new(
+            super::feed::FeedKind::Intake,
+            super::feed::FeedActor::Secretary,
+            format!(
+                "{what} · {}",
+                d.title.clone().unwrap_or_else(|| d.source_name.clone())
+            ),
+        )
+        .body(format!(
+            "来源「{}」：{}\n\n{}",
+            d.source_name,
+            d.events
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n"),
+            d.reason
+        ));
+        if d.verdict == Verdict::Unavailable {
+            item = item.tone("error");
+        }
+        if let Some(tid) = &d.ticket_id
+            && let Some(t) = shell.assistant.read(|s| s.ticket(tid).cloned())
+        {
+            item.ticket = Some(t.id.clone());
+            item.ticket_label = t.label();
+        }
+        feed(shell, item);
+    }
     let _ = shell.assistant.with(|s| s.push_decision(d));
     changed(shell);
 }
@@ -670,10 +746,15 @@ pub async fn ticket_action(
                 Some(t.clone())
             });
             if let Ok(Some(t)) = t {
-                super::chat::record(
+                feed(
                     shell,
-                    super::chat::answered_text(&t.label(), text),
-                    Some(super::chat::tag(&t)),
+                    ticket_feed(
+                        &t,
+                        super::feed::FeedKind::Answer,
+                        super::feed::FeedActor::Boss,
+                        format!("你补充了要求 · {}", t.label()),
+                    )
+                    .body(text.to_string()),
                 );
             }
         }
@@ -697,10 +778,15 @@ pub async fn ticket_action(
             })?;
             // 与回复同理：在面板或汇报卡片上结束的，助理对话里也记一笔，免得它还当这张没处理。
             if let Some(t) = closed {
-                super::chat::record(
+                feed(
                     shell,
-                    super::chat::closed_text(&t.label()),
-                    Some(super::chat::tag(&t)),
+                    ticket_feed(
+                        &t,
+                        super::feed::FeedKind::Close,
+                        super::feed::FeedActor::Boss,
+                        format!("已完成 · {}", t.label()),
+                    )
+                    .tone("ok"),
                 );
             }
         }
@@ -713,14 +799,14 @@ pub async fn ticket_action(
             })?;
             // 让助理知道这条它别再等着了 —— 否则它下次开口还会把这条当成没处理。
             if let Some(t) = ignored {
-                super::chat::record(
+                feed(
                     shell,
-                    super::chat::noted_text(
-                        "已忽略",
-                        &t.label(),
-                        "用户把这条汇报划掉了：知道了，不用再催，也不用跟进；有事它会自己再来。",
+                    ticket_feed(
+                        &t,
+                        super::feed::FeedKind::Close,
+                        super::feed::FeedActor::Boss,
+                        format!("你先放着 · {}", t.label()),
                     ),
-                    Some(super::chat::tag(&t)),
                 );
             }
         }
@@ -1361,15 +1447,17 @@ pub async fn answer_escalation(
                 }
             });
         }
-        let _ = super::chat::record(
-            shell,
-            super::chat::answered_text(&esc.ticket_label, &rendered),
-            esc.ticket.clone().and_then(|tid| {
-                shell
-                    .assistant
-                    .read(|s| s.ticket(&tid).map(super::chat::tag))
-            }),
-        );
+        let mut item = super::feed::FeedItem::new(
+            super::feed::FeedKind::Answer,
+            super::feed::FeedActor::Boss,
+            format!("你拍板了 · {}", esc.ticket_label),
+        )
+        .body(format!("{rendered}\n\n秘书已把批示转达给工单。"))
+        .escalation(esc.id.clone())
+        .tone("ok");
+        item.ticket = Some(tid.clone());
+        item.ticket_label = esc.ticket_label.clone();
+        feed(shell, item);
     }
     changed(shell);
     launch_queued(shell).await;
@@ -1399,19 +1487,17 @@ fn expire_escalations_now(shell: &Arc<AppShell>, now: u64) {
                     "on_expiry": e.on_expiry,
                 })),
         );
-        let _ = super::chat::record(
-            shell,
-            super::chat::noted_text(
-                "请示已过期",
-                &e.ticket_label,
-                "没等到答复，已经搁置。工单还停在「等你拍板」。",
-            ),
-            e.ticket.clone().and_then(|tid| {
-                shell
-                    .assistant
-                    .read(|s| s.ticket(&tid).map(super::chat::tag))
-            }),
-        );
+        let mut item = super::feed::FeedItem::new(
+            super::feed::FeedKind::Alert,
+            super::feed::FeedActor::System,
+            format!("请示已过期 · {}", e.ticket_label),
+        )
+        .body("没等到你的答复，这件事先搁置，工单停着不动。")
+        .escalation(e.id.clone())
+        .tone("warn");
+        item.ticket = e.ticket.clone();
+        item.ticket_label = e.ticket_label.clone();
+        feed(shell, item);
     }
     changed(shell);
 }
@@ -1594,11 +1680,6 @@ async fn watch(shell: Arc<AppShell>) {
                 SessionEvent::ToolStarted { name, args, .. } => {
                     on_tool_started(&shell, &session_id, &name, &args);
                 }
-                SessionEvent::TurnStarted {
-                    prompt: Some(text), ..
-                } => {
-                    on_user_spoke(&shell, &session_id, &text);
-                }
                 SessionEvent::Idle => on_idle(&shell, &session_id).await,
                 _ => {}
             },
@@ -1609,51 +1690,6 @@ async fn watch(shell: Arc<AppShell>) {
             Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
         }
     }
-}
-
-/// 用户直接进工单会话说了话：优先级高于值守。记一笔，并让值守知道。
-///
-/// 值守的指令可能是基于「用户还没表态」的情况下的；用户亲口说的话一定要盖过它。
-fn on_user_spoke(shell: &Arc<AppShell>, session_id: &str, text: &str) {
-    let text = text.trim();
-    if text.is_empty() || looks_injected(text) {
-        return;
-    }
-    let Some(t) = shell
-        .assistant
-        .read(|s| s.ticket_by_session(session_id).cloned())
-    else {
-        return;
-    };
-    if t.status.ended() {
-        return;
-    }
-    shell.assistant.ledger.append(
-        &ledger::LedgerEntry::new(ledger::LedgerKind::Interrupt, ledger::Actor::User)
-            .ticket(t.id.clone())
-            .session(session_id.to_string())
-            .data(serde_json::json!({
-                "reason": "user_spoke_directly",
-                "text": clip(text, 500),
-            })),
-    );
-    let _ = shell.assistant.with(|s| {
-        s.enqueue_supervision(supervise::Event::new(&t.id, supervise::Kind::UserDirective))
-    });
-    changed(shell);
-}
-
-/// 这段文字是系统/助理送进去的，不是用户亲手打的。
-fn looks_injected(text: &str) -> bool {
-    text.starts_with(super::REPORT_MARK)
-        || text.starts_with(super::EVENT_MARK)
-        || text.starts_with("【值守指令")
-        || text.starts_with("【用户批示】")
-        || text.starts_with("【验证未通过】")
-        || text.starts_with("用户回复：")
-        || text.starts_with("（上一次执行")
-        || text.starts_with("（应用重启")
-        || text.starts_with("（用户要求从上次停下的地方继续")
 }
 
 /// 长时间没有推进的工单：值守要知道，不能让它一直占着名额。
@@ -1687,6 +1723,22 @@ fn detect_stalls(shell: &Arc<AppShell>) {
             continue;
         }
         tracing::info!(ticket = %id, idle_minutes = (now - updated) / 60_000, "助理：工单长时间没有推进");
+        if let Some(t) = shell.assistant.read(|s| s.ticket(&id).cloned()) {
+            feed(
+                shell,
+                ticket_feed(
+                    &t,
+                    super::feed::FeedKind::Alert,
+                    super::feed::FeedActor::System,
+                    format!("没有进展 · {}", t.label()),
+                )
+                .body(format!(
+                    "{} 分钟没有推进，秘书会去看看。",
+                    (now - updated) / 60_000
+                ))
+                .tone("warn"),
+            );
+        }
         let _ = shell
             .assistant
             .with(|s| s.enqueue_supervision(supervise::Event::new(&id, supervise::Kind::Stall)));
@@ -1731,6 +1783,24 @@ fn on_tool_started(shell: &Arc<AppShell>, session_id: &str, name: &str, args: &s
         }));
     if authorized {
         entry = entry.auth(ledger::AuthRef::UserDirective);
+        feed(
+            shell,
+            ticket_feed(
+                &t,
+                super::feed::FeedKind::Action,
+                super::feed::FeedActor::Worker,
+                format!(
+                    "对外动作 · {}（{}，你已批准）",
+                    t.label(),
+                    classes
+                        .iter()
+                        .map(|a| a.label())
+                        .collect::<Vec<_>>()
+                        .join("、")
+                ),
+            )
+            .body(clip(command, 400)),
+        );
     }
     shell.assistant.ledger.append(&entry);
     if !authorized {
@@ -1738,6 +1808,25 @@ fn on_tool_started(shell: &Arc<AppShell>, session_id: &str, name: &str, args: &s
             ticket = %t.id,
             actions = ?classes,
             "助理：工单执行了未授权的对外动作"
+        );
+        feed(
+            shell,
+            ticket_feed(
+                &t,
+                super::feed::FeedKind::Alert,
+                super::feed::FeedActor::Worker,
+                format!(
+                    "未授权动作 · {}（{}）",
+                    t.label(),
+                    classes
+                        .iter()
+                        .map(|a| a.label())
+                        .collect::<Vec<_>>()
+                        .join("、")
+                ),
+            )
+            .body(clip(command, 400))
+            .tone("error"),
         );
         let _ = shell.assistant.with(|s| {
             s.enqueue_supervision(supervise::Event::new(
@@ -1877,6 +1966,23 @@ async fn on_idle(shell: &Arc<AppShell>, session_id: &str) {
             let mode = shell.assistant.read(|s| s.settings.supervisor.mode);
             if t.status.needs_supervisor() && mode != super::SuperviseMode::Off {
                 // 先给值守，不打扰人。值守能自决就自决，不能才发请示。
+                // 工作台上记一笔「工单向秘书汇报了」。
+                feed(
+                    shell,
+                    ticket_feed(
+                        t,
+                        super::feed::FeedKind::Report,
+                        super::feed::FeedActor::Worker,
+                        format!("{} · {}", t.status.label(), t.label()),
+                    )
+                    .body(
+                        t.question
+                            .clone()
+                            .or_else(|| t.summary.clone())
+                            .unwrap_or_default(),
+                    )
+                    .tone("warn"),
+                );
                 if let Some(ev) = supervise::Event::for_status(&t.id, t.status) {
                     let _ = shell.assistant.with(|s| s.enqueue_supervision(ev));
                 }
@@ -1884,24 +1990,36 @@ async fn on_idle(shell: &Arc<AppShell>, session_id: &str) {
             } else if t.status.needs_person() {
                 alert(shell, t);
             } else if t.status == TicketStatus::NeedsDecision {
-                // 值守关着：退回旧行为，让人来答。
-                let t = shell.assistant.with(|s| {
-                    let x = s.ticket_mut(&t.id)?;
-                    if x.status == TicketStatus::NeedsDecision {
-                        x.status = TicketStatus::NeedsUser;
-                    }
-                    Some(x.clone())
-                });
-                if let Ok(Some(t)) = t {
-                    alert(shell, &t);
-                }
+                // 值守关着：秘书把问题整理成请示交给老板（不是工单直接找老板）。
+                alert(shell, t);
             } else if t.status == TicketStatus::Waiting {
-                // 不出声（不是要人处理的），但助理对话里留一笔：用户问「那件事怎么样了」
-                // 时它答得上来「回了，在等对方」。
-                let _ = super::chat::record(
+                // 不出声：这是秘书的事。工作流里留一笔，老板问起时秘书答得上来。
+                feed(
                     shell,
-                    super::chat::report_text(t),
-                    Some(super::chat::tag(t)),
+                    ticket_feed(
+                        t,
+                        super::feed::FeedKind::Report,
+                        super::feed::FeedActor::Worker,
+                        format!("等回复 · {}", t.label()),
+                    )
+                    .body(
+                        t.wait
+                            .as_ref()
+                            .map(|w| w.note.clone())
+                            .or_else(|| t.summary.clone())
+                            .unwrap_or_default(),
+                    ),
+                );
+            } else if t.status == TicketStatus::Dropped {
+                feed(
+                    shell,
+                    ticket_feed(
+                        t,
+                        super::feed::FeedKind::Close,
+                        super::feed::FeedActor::Worker,
+                        format!("无需处理 · {}", t.label()),
+                    )
+                    .body(t.summary.clone().unwrap_or_default()),
                 );
             }
         }
@@ -1975,21 +2093,133 @@ fn changed(shell: &AppShell) {
     shell.emit(AppEvent::AssistantChanged);
 }
 
-/// 一张工单进入了要人处理的状态。外壳把它变成系统通知。
+/// 记一条秘书工作流，并推给界面（工作台页面实时追加）。
+pub fn feed(shell: &AppShell, item: super::feed::FeedItem) {
+    shell.assistant.feed.push(&item);
+    shell.emit(AppEvent::AssistantFeed { item });
+}
+
+/// 工单的一条工作流（标题前缀 + 工单标签）。
+pub(crate) fn ticket_feed(
+    t: &Ticket,
+    kind: super::feed::FeedKind,
+    actor: super::feed::FeedActor,
+    title: impl Into<String>,
+) -> super::feed::FeedItem {
+    super::feed::FeedItem::new(kind, actor, title).ticket(t.id.clone(), t.label())
+}
+
+/// 一张工单停在了要人看一眼的状态（值守关着、或者做完了）。
+///
+/// **不往老板的对话里写。** 工单是秘书的下属，它的汇报进秘书的工作流；需要老板拍板的
+/// 由秘书整理成一条请示（[`escalate_ticket`]），做完的进下一次简报。
 fn alert(shell: &Arc<AppShell>, t: &Ticket) {
-    // 把汇报推进助理对话：用户在对话里就能直接回答、让它接着办。
-    // 系统通知照发 —— 用户未必正看着这个窗口。
-    let _ = super::chat::push_report(shell, t);
+    use super::feed::{FeedActor, FeedKind};
     let body = t
         .question
         .clone()
         .or_else(|| t.summary.clone())
         .unwrap_or_default();
-    shell.emit(AppEvent::AssistantAlert {
-        ticket_id: t.id.clone(),
-        title: format!("{} · {}", t.status.label(), t.label()),
-        body: clip(&body, 160),
-    });
+    let tone = match t.status {
+        TicketStatus::Ready => "ok",
+        TicketStatus::Failed => "error",
+        _ => "warn",
+    };
+    feed(
+        shell,
+        ticket_feed(
+            t,
+            FeedKind::Report,
+            FeedActor::Worker,
+            format!("{} · {}", t.status.label(), t.label()),
+        )
+        .body(body)
+        .tone(tone),
+    );
+    if matches!(
+        t.status,
+        TicketStatus::NeedsUser
+            | TicketStatus::NeedsDecision
+            | TicketStatus::Blocked
+            | TicketStatus::Failed
+            | TicketStatus::Unreported
+    ) && let Err(e) = escalate_ticket(shell, t)
+    {
+        tracing::info!(ticket = %t.id, error = %e, "助理：没能整理成请示");
+    }
+}
+
+/// 值守不在（关着）时，秘书把工单的问题原样整理成一条请示交给老板。
+///
+/// 仍然是**秘书在问**，不是工单在问：四段齐全、带编号、能过期。老板答了，秘书转达。
+pub(crate) fn escalate_ticket(shell: &Arc<AppShell>, t: &Ticket) -> Result<(), String> {
+    let situation = match t.status {
+        TicketStatus::NeedsUser | TicketStatus::NeedsDecision => format!(
+            "{} 需要一个决定：{}",
+            t.label(),
+            t.question.as_deref().unwrap_or("（它没写清问题）")
+        ),
+        _ => format!(
+            "{} {}：{}",
+            t.label(),
+            t.status.label(),
+            t.summary.as_deref().unwrap_or("（没有说明）")
+        ),
+    };
+    let mut options: Vec<escalation::Choice> = t
+        .options
+        .iter()
+        .enumerate()
+        .map(|(i, o)| escalation::Choice {
+            id: ((b'a' + i as u8) as char).to_string(),
+            label: o.clone(),
+            consequence: String::new(),
+            risky: false,
+            actions: Vec::new(),
+        })
+        .collect();
+    if options.is_empty()
+        && !matches!(
+            t.status,
+            TicketStatus::NeedsUser | TicketStatus::NeedsDecision
+        )
+    {
+        options = vec![
+            escalation::Choice {
+                id: "a".into(),
+                label: "让它再试一次".into(),
+                consequence: "从停下的地方继续，已经做过的外部动作不重复".into(),
+                risky: false,
+                actions: Vec::new(),
+            },
+            escalation::Choice {
+                id: "b".into(),
+                label: "不做了，收尾".into(),
+                consequence: "这张工单标成无需处理".into(),
+                risky: false,
+                actions: Vec::new(),
+            },
+        ];
+    }
+    let brief = escalation::Brief {
+        situation,
+        proposal: if options.is_empty() {
+            "我判断不了，需要你给一句话的方向。".into()
+        } else {
+            format!("我倾向于「{}」，但这件事需要你定。", options[0].label)
+        },
+        options,
+        if_silent: "这张工单先停着，不会自己往下做。".into(),
+        refs: vec![t.label()],
+    };
+    let mut e = escalation::Escalation::open(
+        t.label(),
+        Some(t.id.clone()),
+        brief,
+        escalation::DEFAULT_TTL_MS * 4,
+    );
+    e.topic = format!("ticket:{}:{}", t.id, t.status.label());
+    push_escalation(shell, e)
 }
 
 /// 观察模式下的「本来会接」：推进对话请用户拍板，并发一条系统通知。
@@ -2104,6 +2334,38 @@ pub fn attention(state: &State) -> usize {
         .filter(|s| s.enabled && s.state.failures >= super::source::FAILURES_TO_SHOW)
         .count();
     tickets + approvals + sources
+}
+
+/// 界面发来的命令能不能进这条会话。
+///
+/// 工单是秘书手下的人，**只听秘书的**。老板在界面上打开工单的执行对话只能看；
+/// 想让它改方向，跟秘书说 —— 秘书转达，并记在工作台上。这里挡住会改变工单走向的
+/// 命令（说话、重试、改目标、答表单、换模型）；叫停、中断某条命令、杀后台任务放行：
+/// 那是老板的刹车，不是指挥。
+pub fn guard_ui_command(shell: &AppShell, session_id: &str, cmd: &Command) -> Result<(), String> {
+    let Some(t) = shell
+        .assistant
+        .read(|s| s.ticket_by_session(session_id).cloned())
+    else {
+        return Ok(());
+    };
+    let steering = matches!(
+        cmd,
+        Command::SendPrompt { .. }
+            | Command::Regenerate { .. }
+            | Command::RetryReply { .. }
+            | Command::Goal { .. }
+            | Command::AnswerForm { .. }
+            | Command::SetModel { .. }
+            | Command::Compact
+    );
+    if steering {
+        return Err(format!(
+            "{} 是秘书派的工单，只听秘书的。要改方向或补要求，请在「卡特助理」里跟秘书说。",
+            t.label()
+        ));
+    }
+    Ok(())
 }
 
 /// 执行会话这一轮的工具表要不要挂 `assistant_report`、要不要拿掉 `ask_user_question`。
@@ -3071,5 +3333,87 @@ mod live {
         assert!(!should_settle(TicketStatus::Verifying, None, 2));
         assert!(should_settle(TicketStatus::Verifying, None, 0));
         assert!(should_settle(TicketStatus::Ready, None, 3));
+    }
+
+    /// 老板在界面上不能直接指挥工单：说话、重试被挡，叫停放行。
+    #[test]
+    fn the_boss_cannot_steer_a_ticket_session_from_the_ui() {
+        let dir =
+            std::env::temp_dir().join(format!("carter-guard-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = super::super::AssistantStore::open(dir.join("assistant.json"));
+        let shell = Arc::new(
+            Arc::into_inner(AppShell::new(carter::config::Config::default()))
+                .unwrap()
+                .with_assistant(store.clone()),
+        );
+        store
+            .with(|s| {
+                let id = s.assign_ticket("/tmp", "修登录", "x");
+                s.ticket_mut(&id).unwrap().session_id = Some("w-1".into());
+            })
+            .unwrap();
+        let say = Command::SendPrompt {
+            text: "改成 B".into(),
+            id: None,
+            interject: false,
+        };
+        let err = guard_ui_command(&shell, "w-1", &say).unwrap_err();
+        assert!(err.contains("跟秘书说"), "{err}");
+        assert!(
+            guard_ui_command(&shell, "w-1", &Command::Cancel).is_ok(),
+            "叫停是老板的刹车"
+        );
+        assert!(
+            guard_ui_command(&shell, "normal-session", &say).is_ok(),
+            "普通对话不受影响"
+        );
+    }
+
+    /// 工单的汇报进工作流，不进老板的对话；需要拍板的变成一条请示。
+    #[tokio::test]
+    async fn a_ticket_report_lands_on_the_desk_and_only_asks_reach_the_boss() {
+        let dir =
+            std::env::temp_dir().join(format!("carter-desk-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = super::super::AssistantStore::open(dir.join("assistant.json"));
+        store
+            .with(|s| s.settings.supervisor.mode = super::super::SuperviseMode::Off)
+            .unwrap();
+        let shell = Arc::new(
+            Arc::into_inner(AppShell::new(carter::config::Config::default()))
+                .unwrap()
+                .with_assistant(store.clone()),
+        );
+        let id = store
+            .with(|s| {
+                let id = s.assign_ticket("/tmp", "修登录", "x");
+                let t = s.ticket_mut(&id).unwrap();
+                t.status = TicketStatus::NeedsDecision;
+                t.question = Some("用 A 还是 B？".into());
+                t.options = vec!["A".into(), "B".into()];
+                id
+            })
+            .unwrap();
+        let t = store.read(|s| s.ticket(&id).cloned().unwrap());
+        alert(&shell, &t);
+        let items = shell.assistant.feed.tail(10, None);
+        assert!(
+            items
+                .iter()
+                .any(|x| x.kind == super::super::feed::FeedKind::Report),
+            "汇报进了工作台"
+        );
+        assert!(
+            items
+                .iter()
+                .any(|x| x.kind == super::super::feed::FeedKind::Escalation),
+            "需要拍板的变成了秘书的请示"
+        );
+        let esc = store
+            .read(|s| s.open_escalation_of(&id).cloned())
+            .expect("有一条开着的请示");
+        assert_eq!(esc.brief.options.len(), 2);
+        assert!(esc.brief.situation.contains("用 A 还是 B"));
     }
 }

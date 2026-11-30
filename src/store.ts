@@ -37,6 +37,7 @@ import type {
   ContextView,
   CreatedSession,
   CreatedSide,
+  FeedItem,
   GoalView,
   LiveView,
   MemoryCandidate,
@@ -274,7 +275,7 @@ type Store = Conv & {
    */
   configNonce: number;
   /** 主区显示哪个视图。默认对话。 */
-  view: "chat" | "settings" | "assistant" | "team";
+  view: "chat" | "settings" | "assistant" | "team" | "desk";
   /**
    * 「目标与任务」页正在看的项目目录。空 = 还没选。
    *
@@ -356,10 +357,21 @@ type Store = Conv & {
   openInspector: (turn?: number | null) => void;
   closeInspector: () => void;
   setInspectorTurn: (turn: number | null) => void;
-  setView: (v: "chat" | "settings" | "assistant" | "team") => void;
+  setView: (v: "chat" | "settings" | "assistant" | "team" | "desk") => void;
   /** 常驻助理的状态（面板与侧栏角标共用一份，`assistant_changed` 时重拉）。 */
   assistant: AssistantView | null;
   setAssistant: (a: AssistantView) => void;
+  /**
+   * 秘书工作流（工作台的瀑布消息，旧的在前）。打开工作台时拉一次，之后靠
+   * `assistant_feed` 事件追加；往上翻时在前面补。
+   */
+  feed: FeedItem[];
+  setFeed: (items: FeedItem[]) => void;
+  appendFeed: (item: FeedItem) => void;
+  prependFeed: (items: FeedItem[]) => void;
+  /** 工作台上正在看哪张工单的对话（右侧抽屉）。null = 没开。 */
+  deskTicket: string | null;
+  setDeskTicket: (id: string | null) => void;
   /**
    * 请求对话视图把某一轮滚进视野并闪一下（见 `sessionOps.jumpToTurn`）。落位后清掉。
    *
@@ -1185,6 +1197,8 @@ export const useStore = create<Store>((set) => ({
   view: "chat",
   teamCwd: readTeamCwd(),
   assistant: null,
+  feed: [],
+  deskTicket: null,
   focusTurn: null,
   queued: [],
   sessionsNonce: 0,
@@ -1304,6 +1318,17 @@ export const useStore = create<Store>((set) => ({
   setView: (view) => set({ view }),
   setTeamCwd: (teamCwd) => set({ teamCwd: rememberTeamCwd(teamCwd) }),
   setAssistant: (assistant) => set({ assistant }),
+  setFeed: (feed) => set({ feed }),
+  appendFeed: (item) =>
+    set((st) =>
+      st.feed.some((x) => x.id === item.id) ? st : { feed: [...st.feed, item].slice(-2000) },
+    ),
+  prependFeed: (items) =>
+    set((st) => {
+      const seen = new Set(st.feed.map((x) => x.id));
+      return { feed: [...items.filter((x) => !seen.has(x.id)), ...st.feed] };
+    }),
+  setDeskTicket: (deskTicket) => set({ deskTicket }),
   // 每次请求换一个新 id —— 见 `focusTurn` 的说明。
   requestTurnFocus: (sessionId, turn) => set({ focusTurn: { sessionId, turn, id: nextFocusId() } }),
   clearTurnFocus: () => set({ focusTurn: null }),

@@ -295,6 +295,8 @@ pub fn run() {
             save_assistant_charter,
             delete_assistant_charter,
             get_assistant_ledger,
+            get_assistant_feed,
+            send_assistant_briefing,
             approve_assistant_decision,
             dismiss_assistant_decision,
             new_assistant_episode,

@@ -204,6 +204,10 @@ pub enum AppEvent {
     },
     /// 托盘菜单点了「助理」：界面切到助理面板。
     AssistantOpen,
+    /// 秘书工作流新增了一条。工作台页面直接追加，不用整份重拉。
+    AssistantFeed {
+        item: crate::assistant::feed::FeedItem,
+    },
     /// 一条助理的执行会话跑完了一轮。界面据此拉起（或刷新）常驻的助理对话。
     AssistantTurnEnded { session_id: String },
     /// 助理刚给一张工单开出了执行会话。

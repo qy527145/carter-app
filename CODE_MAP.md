@@ -30,6 +30,8 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `lib/teamUi.ts` / `ticketUi.ts` | 团队看板 / 工单的纯展示逻辑（有 bun 测试） |
 | `views/settings/` | 设置页各分区；`ScenesPage` 是场景模型；`ConnectorsPage` / `SkillsPage` / `AboutPage` 是连接器、技能、更新；`CapturesPage` 是抓包占用与一键清理 |
 | `views/team/` | 团队看板、依赖图、任务抽屉 |
+| `views/assistant/` | `DeskPage` 秘书工作台（工作瀑布 + 工单抽屉）；`AssistantPage` 秘书设置；`SuperviseSection` 权限与汇报 |
+| `components/chat/secretary.tsx` | 老板对话里的请示卡片与简报卡片 |
 | `components/` | 输入框、侧栏、更新提示条、工具卡片渲染；`BackgroundTasksBar` 是后台任务条（后台命令 + 后台子 agent 组，含「终止」） |
 | `components/toolcards/ToolCard.tsx` | 按工具名分派的卡片；`AgentCard` / `AgentRows` 是 `task` 的三层呈现（卡 → 子 agent 行 → 它的工具卡），行里的工具卡从 store 的 `agentTools[agent_id]` 取 |
 | `components/ChatView.tsx` | 再导出 `components/chat/*` |
@@ -107,7 +109,9 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `team/store.rs` / `model.rs` / `validate.rs` | 一实体一文件、数据模型、校验器 |
 | `team/git.rs` / `events.rs` / `inbox.rs` | git 通道、事件流、收件箱 |
 | `team/skills.rs` | 写进项目的内置技能（carter-team / goal / task / board） |
-| `assistant/` | 常驻助理：观察源 → 评估 → 开工 → 值守 → 汇报 |
+| `assistant/` | 卡特助理（秘书）：观察源 → 评估 → 派单 → 值守 → 请示 / 简报。老板只和秘书对话，工单只听秘书的 |
+| `assistant/feed.rs` | 秘书工作流（`assistant-feed.jsonl`）：工作台页面的瀑布消息，派单 / 汇报 / 拍板 / 请示都记在这里 |
+| `assistant/briefing.rs` | 定期简报：从工作流汇总，写进老板 ↔ 秘书对话 |
 | `assistant/runtime.rs` / `eval.rs` / `memory.rs` | 轮询主循环、事件评估、长期记忆 |
 | `assistant/charter.rs` | 授权书：动作类别、风险分级、子工单收窄 |
 | `assistant/ledger.rs` | 决策台账（`ledger.jsonl`，追加写；不作为状态源） |

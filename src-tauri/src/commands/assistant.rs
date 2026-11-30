@@ -104,6 +104,33 @@ pub(crate) fn delete_assistant_charter(
     assistant::delete_charter(shell.inner(), &id)
 }
 
+/// 秘书工作流（工作台页面）。`before` 给了就取那之前的（往上翻）；`ticket` 只看那一张。
+#[tauri::command]
+pub(crate) fn get_assistant_feed(
+    shell: State<'_, Arc<AppShell>>,
+    limit: Option<usize>,
+    before: Option<u64>,
+    ticket: Option<String>,
+) -> Vec<carter_app_core::assistant::feed::FeedItem> {
+    let limit = limit.unwrap_or(200).clamp(1, 1000);
+    match ticket {
+        Some(t) if !t.trim().is_empty() => shell.assistant.feed.for_ticket(t.trim(), limit),
+        _ => shell.assistant.feed.tail(limit, before),
+    }
+}
+
+/// 让秘书现在就汇报一次。返回是否真的发了（这段时间没事可说就不发）。
+#[tauri::command]
+pub(crate) async fn send_assistant_briefing(
+    shell: State<'_, Arc<AppShell>>,
+) -> Result<bool, String> {
+    Ok(assistant::send_briefing(
+        shell.inner(),
+        carter_app_core::protocol::now_ms(),
+        true,
+    ))
+}
+
 /// 决策台账。`ticket` 给了就只看那一张；`limit` 默认 100。
 #[tauri::command]
 pub(crate) fn get_assistant_ledger(

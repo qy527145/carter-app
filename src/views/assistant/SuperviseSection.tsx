@@ -34,7 +34,7 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
   const m = a.metrics;
   return (
     <Section
-      title="值守"
+      title="秘书的权限与汇报"
       action={
         <Badge tone={a.settings.supervisor?.mode === "assist" ? "green" : "blue"}>
           {a.settings.supervisor?.mode === "assist"
@@ -48,9 +48,9 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
       {m && (
         <>
           <div className="mb-2 flex items-center gap-2">
-            <span className="text-[11px] text-dim">值守方式</span>
+            <span className="text-[11px] text-dim">秘书拍板</span>
             <Segmented<SuperviseMode>
-              value={a.settings.supervisor?.mode ?? "observe"}
+              value={a.settings.supervisor?.mode ?? "assist"}
               onChange={(mode) => {
                 saveAssistantSettings({
                   ...a.settings,
@@ -58,14 +58,33 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
                 }).catch(toastError);
               }}
               options={[
-                { id: "off", label: "关闭" },
-                { id: "observe", label: "只写建议" },
-                { id: "assist", label: "授权内自决" },
+                { id: "assist", label: "授权内自己定" },
+                { id: "observe", label: "都先问我" },
+                { id: "off", label: "不替我判断" },
               ]}
             />
             <span className="text-[10px] text-dim">
-              只写建议时不向工单发指令，只把「我会这样定」记进台账
+              「都先问我」时秘书带着建议来请示，你点一下就照办
             </span>
+          </div>
+          <div className="mb-2 flex items-center gap-2">
+            <span className="text-[11px] text-dim">定期汇报</span>
+            <Segmented<string>
+              value={String(a.settings.briefing?.every_minutes ?? 240)}
+              onChange={(v) => {
+                saveAssistantSettings({
+                  ...a.settings,
+                  briefing: { every_minutes: Number(v) },
+                }).catch(toastError);
+              }}
+              options={[
+                { id: "60", label: "每小时" },
+                { id: "240", label: "每 4 小时" },
+                { id: "1440", label: "每天" },
+                { id: "0", label: "不定期" },
+              ]}
+            />
+            <span className="text-[10px] text-dim">这段时间没事就不发</span>
           </div>
           <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
             <Stat label="今天请示" value={m.escalations_today} />

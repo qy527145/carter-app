@@ -208,13 +208,50 @@ pub(crate) fn record(shell: &Arc<AppShell>, text: String, report: Option<ReportT
     shell.send(CHAT_SESSION_ID, Command::Record { text, report })
 }
 
-/// 一张工单要人处理了：记进对话，标成「等着用户回答」。
+/// 一张工单的汇报：进秘书工作流，**不进老板的对话**。
+///
+/// 老板只跟秘书打交道。工单的汇报是秘书的事；需要老板拍板的由秘书整理成请示
+/// （[`push_escalation`]），做完的进简报。
 pub fn push_report(shell: &Arc<AppShell>, t: &Ticket) -> bool {
-    record(shell, report_text(t), Some(ask_tag(t)))
+    use super::feed::{FeedActor, FeedKind};
+    super::runtime::feed(
+        shell,
+        super::runtime::ticket_feed(
+            t,
+            FeedKind::Report,
+            FeedActor::Worker,
+            format!("{} · {}", t.status.label(), t.label()),
+        )
+        .body(
+            t.question
+                .clone()
+                .or_else(|| t.summary.clone())
+                .unwrap_or_default(),
+        ),
+    );
+    true
 }
 
-/// 值守层的请示：推进人机对话，标成「等着用户回答」。
+/// 秘书向老板请示：这是老板对话里**唯一**由系统写进去的「要你回答」的东西。
+/// 同时在工作流里留一笔。
 pub fn push_escalation(shell: &Arc<AppShell>, e: &escalation::Escalation) -> bool {
+    use super::feed::{FeedActor, FeedItem, FeedKind};
+    let mut item = FeedItem::new(
+        FeedKind::Escalation,
+        FeedActor::Secretary,
+        format!("向你请示 · {}", e.ticket_label),
+    )
+    .body(format!(
+        "{}\n\n建议：{}",
+        e.brief.situation, e.brief.proposal
+    ))
+    .escalation(e.id.clone())
+    .tone("warn");
+    if let Some(t) = &e.ticket {
+        item.ticket = Some(t.clone());
+        item.ticket_label = e.ticket_label.clone();
+    }
+    super::runtime::feed(shell, item);
     let report = e
         .ticket
         .as_deref()
@@ -233,18 +270,64 @@ pub fn escalation_text(e: &escalation::Escalation) -> String {
     )
 }
 
-/// 派出去一张工单：在助理对话里留一条可跳转的记录。
-///
-/// 三个开单点都调它 —— 用户亲口交代的（`assistant_dispatch`）、观察源命中规则自动
-/// 开的（`assess`）、批准了「本来会接」的（`approve`）。助理对话是用户唯一的入口，
-/// 不能只有「要人处理」的那些才浮上来：活正在干的时候，他也得知道有谁在干。
+/// 派出去一张工单：进秘书工作流。老板在工作台上看得到「派给谁做了」，
+/// 对话里不刷屏 —— 秘书回复老板时自己会说一句「已经安排了」。
 pub fn push_dispatch(shell: &Arc<AppShell>, t: &Ticket, by_person: bool) -> bool {
-    record(shell, dispatch_text(t, by_person), Some(dispatch_tag(t)))
+    use super::feed::{FeedActor, FeedKind};
+    let why = if by_person {
+        "按你交代的".to_string()
+    } else if t.rule.is_empty() {
+        String::new()
+    } else {
+        format!("依据规则「{}」", t.rule)
+    };
+    let mut body = format!("在 {} 里做。", t.cwd);
+    if !why.is_empty() {
+        body = format!("{why}，{body}");
+    }
+    if !t.acceptance.is_empty() {
+        body.push_str(&format!("\n验收：{}", t.acceptance.join("；")));
+    }
+    body.push_str(&format!("\n\n{}", t.task.trim()));
+    super::runtime::feed(
+        shell,
+        super::runtime::ticket_feed(
+            t,
+            FeedKind::Dispatch,
+            FeedActor::Secretary,
+            format!("派单 · {}", t.label()),
+        )
+        .body(body),
+    );
+    true
 }
 
-/// 「本来会接」的提议还没有工单，不挂归属。
+/// 「本来会接」的提议：这是请老板批准开工，所以进对话；工作流里也记一笔。
 pub fn push_proposal(shell: &Arc<AppShell>, d: &Decision) -> bool {
+    use super::feed::{FeedActor, FeedItem, FeedKind};
+    super::runtime::feed(
+        shell,
+        FeedItem::new(
+            FeedKind::Intake,
+            FeedActor::Secretary,
+            format!("本来会接 · {}", d.title.as_deref().unwrap_or("未命名")),
+        )
+        .body(d.reason.clone()),
+    );
     record(shell, proposal_text(d), None)
+}
+
+/// 秘书的简报：进老板对话。
+pub fn push_briefing(shell: &Arc<AppShell>, text: String) -> bool {
+    use super::feed::{FeedActor, FeedItem, FeedKind};
+    super::runtime::feed(
+        shell,
+        FeedItem::new(FeedKind::Briefing, FeedActor::Secretary, "给你发了一份简报").body(
+            text.trim_start_matches(super::briefing::BRIEFING_MARK)
+                .to_string(),
+        ),
+    );
+    record(shell, text, None)
 }
 
 /// 事后记的一笔（已答复、已结束、已忽略、工单来信）的归属：绑工单，不给回答框。

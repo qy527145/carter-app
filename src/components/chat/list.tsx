@@ -245,7 +245,8 @@ function AssistantEmptyState() {
       </div>
       <div className="mb-1.5 text-[22px] font-semibold tracking-tight">卡特助理</div>
       <div className="mb-5 text-sm text-dim">
-        告诉我要盯什么、什么事可以替你做。有事我会回到这里找你。
+        我是你的秘书。把事情交给我，我来派人做、跟进、替你拍板；只有需要你定的事才会来问你。
+        我在做什么，随时可以去「秘书工作台」看。
       </div>
       <div className="flex w-full max-w-md flex-col gap-1.5">
         {ASSISTANT_EXAMPLES.map((x) => (
@@ -262,17 +263,20 @@ function AssistantEmptyState() {
   );
 }
 
-/** 助理对话的顶部条：它是谁、现在什么状态、要人处理几件，开新一期，以及去面板的入口。 */
+/** 老板 ↔ 秘书对话的顶部条：秘书手上有几件事、几件等你拍板，去工作台 / 设置的入口。 */
 export function AssistantHeader() {
   const a = useStore((s) => s.assistant);
   const setView = useStore((s) => s.setView);
   const [confirmNew, setConfirmNew] = useState(false);
-  const running = a?.tickets.filter((t) => t.status === "working").length ?? 0;
+  const running =
+    a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
+  const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
   const facts = a
     ? [
-        a.settings.paused ? "已暂停" : a.settings.mode === "auto" ? "自动接单" : "只观察",
-        `盯着 ${a.sources.filter((s) => s.enabled).length} 个观察源`,
-        ...(running > 0 ? [`${running} 张工单在跑`] : []),
+        "你的秘书",
+        ...(a.settings.paused ? ["已暂停"] : []),
+        ...(running > 0 ? [`手上 ${running} 件事在做`] : ["手上没有在做的事"]),
+        ...(asks > 0 ? [`${asks} 件等你拍板`] : []),
       ]
     : [];
   return (
@@ -289,10 +293,16 @@ export function AssistantHeader() {
         开新一期
       </button>
       <button
+        onClick={() => setView("desk")}
+        className="shrink-0 rounded-md px-2 py-1 text-xs text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+      >
+        看它在做什么
+      </button>
+      <button
         onClick={() => setView("assistant")}
         className="shrink-0 rounded-md px-2 py-1 text-xs text-dim transition-colors hover:bg-ink/5 hover:text-ink"
       >
-        {a && a.attention > 0 ? `面板 · ${a.attention} 件待处理` : "面板"}
+        设置
       </button>
       {confirmNew && (
         <ConfirmDialog

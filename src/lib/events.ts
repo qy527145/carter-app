@@ -146,6 +146,10 @@ export function useAppEvents() {
         useStore.getState().setView("assistant");
         return;
       }
+      if (payload.type === "assistant_feed") {
+        useStore.getState().appendFeed(payload.item);
+        return;
+      }
       if (payload.type === "peer_message") {
         // 收信方可能是刚在后台续接起来的盘上会话：刷新侧栏，让它的「运行中」状态出现。
         // 不切过去，理由同定时任务。

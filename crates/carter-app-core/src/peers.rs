@@ -597,21 +597,19 @@ fn to_assistant(shell: &Arc<AppShell>, me: &str, body: &str) -> Result<String, S
         .assistant
         .read(|s| s.ticket_by_session(me).cloned())
         .ok_or("助理对话只收它派出去的工单的信。要找用户，直接在回复里说")?;
-    let text = format!(
-        "{}来信 · {}\n{body}",
-        crate::assistant::REPORT_MARK,
-        t.label()
+    // 工单是秘书的下属：信进秘书的工作流，不进老板的对话。
+    crate::assistant::runtime::feed(
+        shell,
+        crate::assistant::runtime::ticket_feed(
+            &t,
+            crate::assistant::feed::FeedKind::Letter,
+            crate::assistant::feed::FeedActor::Worker,
+            format!("来信 · {}", t.label()),
+        )
+        .body(body.to_string()),
     );
-    // 归属按**发信的那条会话**定，不按信里写了什么。
-    let tag = crate::timeline::ReportTag {
-        session_id: Some(me.to_string()),
-        ..crate::assistant::chat::tag(&t)
-    };
-    if !crate::assistant::chat::record(shell, text, Some(tag)) {
-        return Err("助理对话开不起来，这封没有送到".into());
-    }
     Ok(format!(
-        "已记进助理对话。它不会因此被叫醒，用户下次开口时会一起看到；不要等回信，手上的事接着做。\n\
+        "已交给助理（秘书）。它不会因此被叫醒，处理到这张工单时会一起看到；不要等回信，手上的事接着做。\n\
          目标会话：{}",
         crate::assistant::CHAT_SESSION_ID
     ))
@@ -1077,7 +1075,7 @@ mod tests {
 
     /// 工单写给助理：记进助理对话（`Record`，不跑模型）；不是工单的会话写不进去。
     #[tokio::test]
-    async fn a_ticket_writes_to_the_assistant_without_waking_it() {
+    async fn a_ticket_letter_goes_to_the_secretary_feed_not_the_boss_chat() {
         let (shell, mut rx) = assistant_shell(&[
             crate::assistant::CHAT_SESSION_ID,
             "1-abcd1234-w",
@@ -1096,19 +1094,15 @@ mod tests {
             send_req("assistant", "顺手发现注册也有同样的问题"),
         )
         .unwrap();
-        match rx[0].try_recv().unwrap() {
-            crate::protocol::Command::Record { text, report } => {
-                assert!(text.starts_with(crate::assistant::REPORT_MARK), "{text}");
-                let report = report.expect("工单来信要挂上归属");
-                assert_eq!(report.session_id.as_deref(), Some("1-abcd1234-w"));
-                assert!(!report.ask, "来信不是提问，不给回答框");
-                assert!(
-                    text.contains("#1 修登录") && text.contains("注册也有"),
-                    "{text}"
-                );
-            }
-            other => panic!("应当只记不跑，得到 {other:?}"),
-        }
+        // 工单是秘书的下属：信进秘书的工作流，**不进老板的对话**。
+        assert!(rx[0].try_recv().is_err(), "老板的对话里不该出现工单来信");
+        let items = shell.assistant.feed.tail(10, None);
+        let letter = items
+            .iter()
+            .find(|x| x.kind == crate::assistant::feed::FeedKind::Letter)
+            .expect("来信要进工作流");
+        assert!(letter.title.contains("#1 修登录"), "{}", letter.title);
+        assert!(letter.body.contains("注册也有"), "{}", letter.body);
         let err = send(&shell, "2-ffff0000-x", send_req("assistant", "hi")).unwrap_err();
         assert!(err.contains("只收它派出去的工单"), "{err}");
     }

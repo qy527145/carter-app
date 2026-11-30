@@ -535,9 +535,59 @@ impl SupervisorTool {
                         "charter": ch.name,
                     })),
             );
-            return ToolResult::ok(format!(
-                "观察模式：已记下建议（未发送）。\n建议：{directive}\n依据：{basis}"
-            ));
+            crate::assistant::runtime::feed(
+                &self.shell,
+                crate::assistant::runtime::ticket_feed(
+                    &t,
+                    crate::assistant::feed::FeedKind::Proposal,
+                    crate::assistant::feed::FeedActor::Secretary,
+                    format!("我会这样定（先问你）· {}", t.label()),
+                )
+                .body(format!("{directive}\n\n依据：{basis}")),
+            );
+            // 观察模式不是「只记不管」：秘书拿着建议去问老板，老板点一下就照办。
+            // 否则工单会一直停在「待值守判断」，谁也不去推它。
+            let brief = crate::assistant::escalation::Brief {
+                situation: t
+                    .question
+                    .clone()
+                    .or_else(|| t.summary.clone())
+                    .unwrap_or_else(|| format!("{} 需要一个决定", t.label())),
+                proposal: directive.clone(),
+                options: vec![
+                    Choice {
+                        id: "a".into(),
+                        label: format!("照你说的办：{}", clip(&directive, 60)),
+                        consequence: basis.clone(),
+                        risky: false,
+                        actions: Vec::new(),
+                    },
+                    Choice {
+                        id: "b".into(),
+                        label: "先停着".into(),
+                        consequence: "工单不往下做，等你再说".into(),
+                        risky: false,
+                        actions: Vec::new(),
+                    },
+                ],
+                if_silent: "工单先停着，不会自己往下做。".into(),
+                refs: vec![t.label()],
+            };
+            let mut e = crate::assistant::escalation::Escalation::open(
+                t.label(),
+                Some(t.id.clone()),
+                brief,
+                crate::assistant::escalation::DEFAULT_TTL_MS * 4,
+            );
+            e.topic = format!("judge:{}", t.id);
+            return match push_escalation(&self.shell, e) {
+                Ok(()) => ToolResult::ok(format!(
+                    "观察模式：没有直接执行，已把建议作为请示交给用户。\n建议：{directive}"
+                )),
+                Err(err) => ToolResult::ok(format!(
+                    "观察模式：建议已记下，但没能请示用户（{err}）。\n建议：{directive}"
+                )),
+            };
         }
         if !deliver(&self.shell, &t.id, text, Wake::Supervisor) {
             return ToolResult::err(format!("{} 已经叫停，指令没有送达", t.label()));
@@ -563,7 +613,17 @@ impl SupervisorTool {
                     "charter": ch.name,
                 })),
         );
-        crate::protocol::now_ms();
+        crate::assistant::runtime::feed(
+            &self.shell,
+            crate::assistant::runtime::ticket_feed(
+                &t,
+                crate::assistant::feed::FeedKind::Directive,
+                crate::assistant::feed::FeedActor::Secretary,
+                format!("替你拍板 · {}", t.label()),
+            )
+            .body(format!("{directive}\n\n依据：{basis}（授权：{}）", ch.name))
+            .tone("ok"),
+        );
         ToolResult::ok(format!(
             "已把指令送进 {}（{directive_id}）。它接下来会按这个做，汇报时带 in_reply_to。",
             t.label()
@@ -700,6 +760,17 @@ impl SupervisorTool {
                 .ticket(t.id.clone())
                 .data(json!({ "verdict": verdict, "reason": reason })),
         );
+        crate::assistant::runtime::feed(
+            &self.shell,
+            crate::assistant::runtime::ticket_feed(
+                &t,
+                crate::assistant::feed::FeedKind::Close,
+                crate::assistant::feed::FeedActor::Secretary,
+                format!("收尾 · {}（{}）", t.label(), status.label()),
+            )
+            .body(reason.clone())
+            .tone("ok"),
+        );
         ToolResult::ok(format!("{} 已标为{}。", t.label(), status.label()))
     }
 
@@ -769,6 +840,9 @@ impl SupervisorTool {
                 .ticket(parent.id.clone())
                 .data(json!({ "dispatch": id, "title": title, "acceptance": acceptance })),
         );
+        if let Some(child) = self.shell.assistant.read(|s| s.ticket(&id).cloned()) {
+            crate::assistant::chat::push_dispatch(&self.shell, &child, false);
+        }
         launch_queued(&self.shell).await;
         ToolResult::ok(format!("已派出子工单 {label}。"))
     }
@@ -866,8 +940,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn observe_mode_records_but_does_not_send() {
+    async fn observe_mode_asks_the_boss_instead_of_sending() {
         let (shell, store) = shell("observe");
+        store
+            .with(|s| s.settings.supervisor.mode = SuperviseMode::Observe)
+            .unwrap();
         let id = ticket(&store, TicketStatus::NeedsDecision);
         let tool = SupervisorTool::new(shell.clone(), Kind::Judge);
         let r = tool
@@ -881,7 +958,12 @@ mod tests {
         assert!(r.ok, "{}", r.content);
         assert!(r.content.contains("观察模式"));
         let t = store.read(|s| s.ticket(&id).cloned().unwrap());
-        assert_eq!(t.status, TicketStatus::NeedsDecision, "没发送就不该改状态");
+        assert_eq!(t.status, TicketStatus::NeedsUser, "建议变成了一条请示");
+        assert!(t.pending.is_empty(), "没有直接发指令给工单");
+        let esc = store
+            .read(|s| s.open_escalation_of(&id).cloned())
+            .expect("要有一条请示");
+        assert!(esc.brief.proposal.contains("按 A 改"));
         assert!(
             shell
                 .assistant

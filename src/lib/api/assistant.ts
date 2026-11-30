@@ -44,6 +44,40 @@ export type AssistantSettings = {
   work_model: string | null;
   paused: boolean;
   supervisor: SupervisorSettings;
+  /** 定期简报：多久汇报一次（分钟），0 = 不定期发。 */
+  briefing: { every_minutes: number };
+};
+
+/** 秘书工作流里的一条。与 `assistant/feed.rs` 一一对应。 */
+export type FeedKind =
+  | "brief"
+  | "intake"
+  | "dispatch"
+  | "report"
+  | "letter"
+  | "verify"
+  | "directive"
+  | "proposal"
+  | "escalation"
+  | "answer"
+  | "close"
+  | "action"
+  | "alert"
+  | "briefing";
+
+export type FeedActor = "boss" | "secretary" | "worker" | "system";
+
+export type FeedItem = {
+  id: string;
+  at: number;
+  kind: FeedKind;
+  actor: FeedActor;
+  title: string;
+  body?: string;
+  ticket?: string | null;
+  ticket_label?: string;
+  escalation?: string | null;
+  tone?: "" | "ok" | "warn" | "error";
 };
 
 export type AssistantSourceState = {
@@ -451,6 +485,24 @@ export function saveAssistantCharter(charter: Charter): Promise<Charter> {
 
 export function deleteAssistantCharter(id: string): Promise<void> {
   return invoke<void>("delete_assistant_charter", { id });
+}
+
+/** 秘书工作流。`before` 给了就取那之前的（往上翻页）；`ticket` 只看那一张。 */
+export function getAssistantFeed(opts?: {
+  limit?: number;
+  before?: number;
+  ticket?: string;
+}): Promise<FeedItem[]> {
+  return invoke<FeedItem[]>("get_assistant_feed", {
+    limit: opts?.limit ?? null,
+    before: opts?.before ?? null,
+    ticket: opts?.ticket ?? null,
+  });
+}
+
+/** 让秘书现在就汇报一次。返回是否真的发了。 */
+export function sendAssistantBriefing(): Promise<boolean> {
+  return invoke<boolean>("send_assistant_briefing");
 }
 
 /** 决策台账。`ticket` 给了就只看那一张。 */

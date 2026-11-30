@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isImeComposing } from "../../lib/ime";
-import { ASSISTANT_CHAT_ID, export_, fork, rename } from "../../lib/sessionOps";
+import { ASSISTANT_CHAT_ID, export_, fork, openAssistantChat, rename } from "../../lib/sessionOps";
 import { openSettings } from "../../lib/settingsTab";
 import { ticketMarkTitle } from "../../lib/ticketUi";
 import { useStore } from "../../store";
@@ -370,7 +370,48 @@ export function ChatView() {
       {/* 后台任务还在跑：前台这一轮可能已经结束了，这里要一直提醒到它跑完。 */}
       <BackgroundTasksBar />
       <MemorySuggestBar />
-      <Composer />
+      <ComposerOrTicketNotice />
+    </div>
+  );
+}
+
+/**
+ * 工单的执行对话：老板只看不说。
+ *
+ * 工单是秘书手下干活的人，只跟秘书打交道。老板想让它改个方向，跟秘书说 ——
+ * 秘书转达，并记在工作台上。这样谁在什么时候让工单做了什么，永远有一条完整的线。
+ */
+function ComposerOrTicketNotice() {
+  const sessionId = useStore((s) => s.sessionId);
+  const ticket = useStore((s) =>
+    sessionId ? s.assistant?.tickets.find((t) => t.session_id === sessionId) : undefined,
+  );
+  const setView = useStore((s) => s.setView);
+  const setDeskTicket = useStore((s) => s.setDeskTicket);
+  if (!ticket) return <Composer />;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-t border-edge px-4 py-3 text-xs text-dim">
+      <span className="min-w-0 flex-1">
+        这是秘书派给 #{ticket.number} 的执行对话，只读。工单只听秘书的 ——
+        要改方向、补要求，跟秘书说。
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          setDeskTicket(ticket.id);
+          setView("desk");
+        }}
+        className="shrink-0 rounded-md px-2 py-1 hover:bg-ink/5 hover:text-ink"
+      >
+        回工作台
+      </button>
+      <button
+        type="button"
+        onClick={() => void openAssistantChat()}
+        className="shrink-0 rounded-md bg-ink/[0.06] px-2 py-1 font-medium text-ink hover:bg-ink/10"
+      >
+        跟秘书说
+      </button>
     </div>
   );
 }
