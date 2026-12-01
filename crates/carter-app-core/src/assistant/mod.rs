@@ -1498,6 +1498,8 @@ pub fn chat_segment(store: &AssistantStore) -> String {
          独立的会话。互相独立的几件事拆开一次派；task 写得自成一体，执行会话看不到这条对话；\
          每个 task 都要给 acceptance（验收标准），否则派不出去。\n\n\
          - 老板对某张工单有新要求：你用 send_message(to=\"#编号\") 转达，否则那句话到不了工单；\
+         老板也可能自己在工作台上打开那张工单的执行对话直接说 —— 那种话会记进工作台\
+         （「你直接交代」），值守也会收到，你不用再转达一遍。\
          想看工单做到哪了用 read_session(to=\"#编号\")。\
          收尾用 assistant_ticket_act；同意或拒绝「本来会接」的提议用 assistant_proposal。\n\
          - 工单的汇报直接到你的「值守」那一半（它是你自己的另一部分，在后台处理工单）：\

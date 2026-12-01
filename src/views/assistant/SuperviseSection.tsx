@@ -231,7 +231,9 @@ function Charters({ list }: { list: Charter[] }) {
       >
         <ChevronRight size={11} className={`transition-transform ${open ? "rotate-90" : ""}`} />
         授权书
-        <span className="opacity-70">值守能自己决定什么、什么必须问你</span>
+        <span className="opacity-70">
+          秘书能自己决定什么、什么必须问你（发消息、推送也能限期授权）
+        </span>
       </button>
       <Collapse open={open}>
         <div className="mt-2 space-y-2">
@@ -253,9 +255,17 @@ function scopeLabel(c: Charter): string {
   return `来源 ${c.scope.value}`;
 }
 
+/** 授权不可逆动作时可选的期限。到点自动收回，只剩默认那几类。 */
+const GRANT_TERMS: { id: string; label: string; ms: number }[] = [
+  { id: "1d", label: "1 天", ms: 24 * 3600_000 },
+  { id: "7d", label: "7 天", ms: 7 * 24 * 3600_000 },
+  { id: "30d", label: "30 天", ms: 30 * 24 * 3600_000 },
+];
+
 function CharterCard({ c }: { c: Charter }) {
   const [draft, setDraft] = useState<Charter>(c);
   const [checksText, setChecksText] = useState(c.checks.join("\n"));
+  const [term, setTerm] = useState("7d");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     setDraft(c);
@@ -266,19 +276,46 @@ function CharterCard({ c }: { c: Charter }) {
     setDraft({
       ...draft,
       may: has ? draft.may.filter((x) => x !== a) : [...draft.may, a],
+      // 勾上 = 不再必须请示；取消不可逆那几类 = 放回「必须请示」，免得留个空档。
+      must_ask: has
+        ? IRREVERSIBLE_ACTIONS.includes(a) && !draft.must_ask.includes(a)
+          ? [...draft.must_ask, a]
+          : draft.must_ask
+        : draft.must_ask.filter((x) => x !== a),
     });
   };
   const checks = checksText
     .split("\n")
     .map((s) => s.trim())
     .filter(Boolean);
+  // 勾了不可逆动作：这份授权书就是「你亲手给的」，必须带期限。
+  const grantsRisky = draft.may.some((a) => IRREVERSIBLE_ACTIONS.includes(a));
+  const hadRisky = c.may.some((a) => IRREVERSIBLE_ACTIONS.includes(a));
+  const needsTerm = grantsRisky && (!hadRisky || !c.expires_at || c.expires_at < Date.now());
   const dirty =
     JSON.stringify(draft.may) !== JSON.stringify(c.may) ||
     JSON.stringify(checks) !== JSON.stringify(c.checks);
   const save = () => {
     setBusy(true);
-    saveAssistantCharter({ ...draft, checks })
-      .then(() => toastOk("授权书已保存"))
+    const ms = GRANT_TERMS.find((t) => t.id === term)?.ms ?? GRANT_TERMS[1].ms;
+    const next: Charter = {
+      ...draft,
+      checks,
+      granted: grantsRisky ? "user" : draft.granted,
+      expires_at: grantsRisky
+        ? needsTerm
+          ? Date.now() + ms
+          : draft.expires_at
+        : draft.granted === "user"
+          ? draft.expires_at
+          : null,
+    };
+    saveAssistantCharter(next)
+      .then(() =>
+        toastOk(
+          grantsRisky ? `已授权，到 ${fullTime(next.expires_at ?? 0)} 自动收回` : "授权书已保存",
+        ),
+      )
       .catch(toastError)
       .finally(() => setBusy(false));
   };
@@ -289,55 +326,90 @@ function CharterCard({ c }: { c: Charter }) {
       .catch(toastError)
       .finally(() => setBusy(false));
   };
+  const renew = () => {
+    const ms = GRANT_TERMS.find((t) => t.id === term)?.ms ?? GRANT_TERMS[1].ms;
+    setBusy(true);
+    saveAssistantCharter({ ...c, expires_at: Date.now() + ms })
+      .then(() => toastOk("已续期"))
+      .catch(toastError)
+      .finally(() => setBusy(false));
+  };
+  const expired = !!c.expires_at && c.expires_at < Date.now();
+  const all = Object.keys(ACTION_CLASS_LABEL) as ActionClass[];
+  const safe = all.filter((a) => !IRREVERSIBLE_ACTIONS.includes(a));
+  const risky = all.filter((a) => IRREVERSIBLE_ACTIONS.includes(a));
+  const chip = (a: ActionClass, tone: "blue" | "orange") => {
+    const on = draft.may.includes(a);
+    return (
+      <button
+        key={a}
+        type="button"
+        aria-pressed={on}
+        onClick={() => toggle(a)}
+        className={`carter-press rounded-full px-2 py-0.5 text-[11px] transition-colors ${
+          on
+            ? tone === "orange"
+              ? "bg-tone-orange/15 text-tone-orange ring-1 ring-tone-orange/30"
+              : "bg-tone-blue/12 text-tone-blue ring-1 ring-tone-blue/25"
+            : "bg-ink/[0.045] text-dim hover:text-ink"
+        }`}
+      >
+        {ACTION_CLASS_LABEL[a]}
+      </button>
+    );
+  };
   return (
-    <Card className="space-y-2">
+    <Card className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12px] font-medium">{c.name}</span>
+        <span className="text-[13px] font-medium">{c.name}</span>
         <Badge>{scopeLabel(c)}</Badge>
         <Badge tone={c.granted === "user" ? "blue" : undefined}>
           {c.granted === "user" ? "你授予的" : "默认"}
         </Badge>
-        {c.expires_at && <span className="text-[10px] text-dim">到 {fullTime(c.expires_at)}</span>}
+        {c.expires_at && (
+          <Badge tone={expired ? "orange" : undefined}>
+            {expired ? "已过期" : `到 ${fullTime(c.expires_at)}`}
+          </Badge>
+        )}
         <span className="ml-auto flex gap-1">
-          <Button size="sm" disabled={busy || !dirty} onClick={save}>
-            保存
-          </Button>
+          {c.expires_at && (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={renew}>
+              续期
+            </Button>
+          )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={remove}>
             删除
           </Button>
+          <Button size="sm" variant="primary" disabled={busy || !dirty} onClick={save}>
+            保存
+          </Button>
         </span>
       </div>
-      <div className="flex flex-wrap gap-1.5">
-        {(Object.keys(ACTION_CLASS_LABEL) as ActionClass[]).map((a) => {
-          const locked = IRREVERSIBLE_ACTIONS.includes(a);
-          const on = draft.may.includes(a);
-          return (
-            <button
-              key={a}
-              type="button"
-              disabled={locked}
-              onClick={() => toggle(a)}
-              title={locked ? "不可逆动作永远只能逐次请示" : undefined}
-              className={`rounded px-1.5 py-0.5 text-[10px] ${
-                locked
-                  ? "cursor-not-allowed bg-ink/[0.03] text-dim/50"
-                  : on
-                    ? "bg-tone-blue/15 text-tone-blue"
-                    : "bg-bubble text-dim hover:text-ink"
-              }`}
-            >
-              {ACTION_CLASS_LABEL[a]}
-            </button>
-          );
-        })}
+      <div>
+        <div className="mb-1.5 text-[11px] text-dim">仓库里能自己做的</div>
+        <div className="flex flex-wrap gap-1.5">{safe.map((a) => chip(a, "blue"))}</div>
       </div>
-      <p className="text-[10px] text-dim">
-        灰掉的不可逆动作（推送、发消息、删除、花钱）永远只能逐次请示，不会因为授权书而放开。
-      </p>
+      <div>
+        <div className="mb-1.5 text-[11px] text-dim">
+          对外、收不回的 —— 默认每次都问你；勾上就是你授权它在期限内自己做
+        </div>
+        <div className="flex flex-wrap gap-1.5">{risky.map((a) => chip(a, "orange"))}</div>
+        {(needsTerm || c.expires_at) && (
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-[11px] text-dim">{needsTerm ? "授权多久" : "续期多久"}</span>
+            <Segmented<string>
+              value={term}
+              onChange={setTerm}
+              options={GRANT_TERMS.map((t) => ({ id: t.id, label: t.label }))}
+            />
+            <span className="text-[10px] text-dim">到期自动收回，记录都在台账里</span>
+          </div>
+        )}
+      </div>
       <Input
         value={checksText}
         onChange={(e) => setChecksText(e.target.value)}
-        placeholder="验证命令，一行一条（如 cargo test / bun run check）；值守核对证据时会跑"
+        placeholder="验证命令，一行一条（如 cargo test / bun run check）；秘书核对证据时会跑"
         mono
         className="text-[11px]"
       />

@@ -163,8 +163,9 @@ impl Tool for SupervisorTool {
             Kind::Judge => {
                 "在授权内替工单做决定，并把指令送进去。actions 是这条指令涉及的动作类别\
                  （edit_code / run_checks / retry / adjust_plan / inspect / add_dependency / \
-                 change_public_api / config_write）；任何一类不在授权书里都会被拒绝，\
-                 不可逆动作（push / send_message / delete_files 等）永远拒绝 —— 那种必须用 \
+                 change_public_api / config_write / push / open_pr / comment_external / \
+                 send_message / delete_files / spend_money）。任何一类不在授权书里都会被拒绝；\
+                 不可逆动作只有用户亲手写进授权书、且没过期时才能自决，否则必须用 \
                  supervise_escalate 问人。观察模式下只记建议，不发送。"
             }
             Kind::Escalate => {
@@ -496,10 +497,16 @@ impl SupervisorTool {
         };
         let now = now_ms();
         for a in &actions {
-            if matches!(a.risk(), charter::Risk::Irreversible) {
+            // 不可逆动作（发消息、推送、删文件、花钱）也能自决 —— 但只在用户亲手
+            // 写进授权书、且授权还没到期的时候。界面上那一条会标「限期」，到期自动收回；
+            // 没写就是没有，照旧请示。
+            if matches!(a.risk(), charter::Risk::Irreversible) && ch.granted != charter::Grant::User
+            {
                 return ToolResult::err(format!(
-                    "supervise_judge: 「{}」不可逆，值守永远不能自己批 —— 用 supervise_escalate 请示人。",
-                    a.label()
+                    "supervise_judge: 「{}」不可逆，只能由用户写进授权书并带期限；\
+                     现在这份「{}」不是用户授的，先用 supervise_escalate 请示人。",
+                    a.label(),
+                    ch.name
                 ));
             }
             if !ch.allows(*a, now) {
@@ -815,9 +822,20 @@ impl SupervisorTool {
         }
         let mut child = charter::Charter::default_for(Scope::Project(cwd.clone()));
         child.name = format!("子工单授权 · {}", parent.label());
+        // 继承到了你限期授予的对外动作：子授权同样算「你给的」，期限跟父授权走，
+        // 父授权到期它也一起到期。
+        let inherits_user_grant = may
+            .iter()
+            .any(|a| matches!(a.risk(), charter::Risk::Irreversible));
+        child.must_ask.retain(|a| !may.contains(a));
         child.may = may;
         child.checks = pc.checks.clone();
-        child.granted = Grant::Default;
+        if inherits_user_grant {
+            child.granted = Grant::User;
+            child.expires_at = pc.expires_at;
+        } else {
+            child.granted = Grant::Default;
+        }
         let charter_id = child.id.clone();
         let opened = self.shell.assistant.with(|s| {
             s.charters.push(child);

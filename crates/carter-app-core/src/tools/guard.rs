@@ -16,8 +16,51 @@ use crate::assistant::charter::ActionClass;
 use serde_json::Value;
 
 /// 一条命令涉及的动作。只返回能认出来的；认不出的当作无风险。
+///
+/// 先按 `&&` / `||` / `;` / `|` 切开逐段看，再合并。两个理由：
+///
+/// * `cd /x && dws chat message send --help | sed -n 1,50p` 这种「先去目录、再查
+///   用法」的命令，被整条当成「对外发消息」拦下来，工单会被迫反复请示一件根本没发生
+///   的事。查用法（`--help` / `-h`）的那一段什么都不发，应当放过。
+/// * 反过来，`echo ok && git push` 的后半段要认出来 —— 整条匹配也能做到，但分段之后
+///   「哪一段出的仓库」说得清，写进台账更有用。
 pub fn classify_command(command: &str) -> Vec<ActionClass> {
-    let c = command.to_ascii_lowercase();
+    let mut out = Vec::new();
+    for seg in segments(command) {
+        if asks_for_help(&seg) {
+            continue;
+        }
+        for a in classify_segment(&seg) {
+            if !out.contains(&a) {
+                out.push(a);
+            }
+        }
+    }
+    out
+}
+
+/// 按 shell 的分隔符切开。不追求完整解析（引号里的 `&&` 会被切开），
+/// 只求「每一段都别漏」，宁可多认一段也不少认。
+fn segments(command: &str) -> Vec<String> {
+    command
+        .split(['&', '|', ';', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// 这一段只是查用法 / 试运行。
+fn asks_for_help(seg: &str) -> bool {
+    let c = seg.to_ascii_lowercase();
+    c.contains("--help")
+        || c.contains("--dry-run")
+        || c.split_whitespace().any(|w| w == "-h")
+        || c.ends_with(" help")
+}
+
+fn classify_segment(seg: &str) -> Vec<ActionClass> {
+    let c = seg.to_ascii_lowercase();
     let mut out = Vec::new();
     let mut add = |a: ActionClass| {
         if !out.contains(&a) {
@@ -105,6 +148,25 @@ mod tests {
         );
         assert!(classify_command("rm -rf build/").contains(&ActionClass::DeleteFiles));
         assert!(classify_command("bun add zod").contains(&ActionClass::AddDependency));
+    }
+
+    /// 查用法不是对外动作：`dws ... send --help`、`--dry-run` 都不该被拦。
+    #[test]
+    fn asking_for_help_is_not_sending() {
+        assert!(classify_command("dws chat message send --help").is_empty());
+        assert!(
+            classify_command(
+                "cd /Users/x/Code && dws chat message send --help 2>&1 | sed -n '1,50p'"
+            )
+            .is_empty()
+        );
+        assert!(classify_command("git push --dry-run").is_empty());
+        // 真的发还是认得出。
+        assert!(
+            classify_command("cd /x && dws chat message send --text hi")
+                .contains(&ActionClass::SendMessage)
+        );
+        assert!(classify_command("echo ok && git push origin main").contains(&ActionClass::Push));
     }
 
     #[test]

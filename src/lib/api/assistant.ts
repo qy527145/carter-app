@@ -237,7 +237,10 @@ export const ACTION_CLASS_LABEL: Record<ActionClass, string> = {
   spend_money: "花钱",
 };
 
-/** 不可逆动作：永远不能默认授予。 */
+/**
+ * 不可逆动作：默认每次都请示；你可以在授权书里亲手限期授予（与 core 的
+ * `charter::Risk::Irreversible` 一一对应）。
+ */
 export const IRREVERSIBLE_ACTIONS: ActionClass[] = [
   "push",
   "open_pr",

@@ -6,10 +6,14 @@
 //! 所以授权在这里是**可枚举的动作类别 + 风险等级**，由 `supervise_judge` 在写入
 //! 之前逐条校验；子工单的授权用 [`intersect`] 收窄，不可逆动作永远进不了默认授权。
 //!
-//! ## 默认授权从窄
+//! ## 默认授权从窄，但用户说了算
 //!
 //! 新装的助理只有「改代码、跑检查、重试、调整方案、查看」这几类。推送、发消息、
-//! 删除、花钱一律默认请示；用户明确授予也只到可逆动作为止，而且必须带期限。
+//! 删除、花钱一律默认请示。
+//!
+//! 但这些动作**可以被用户授予**：用户是老板，他觉得「在这个项目里往这个群发消息」
+//! 是日常，就该能授权。授权不可逆动作必须由用户亲手给、并且带期限 —— 模型与策略
+//! 默认都授不出来，到期自动收回。值守只在你给过的范围内执行，范围外的照旧请示。
 //!
 //! 存储上是 `assistant.json` 里的 `charters`，与规则的写法一致：一实体一对象。
 
@@ -145,6 +149,15 @@ impl ActionClass {
     /// 能不能靠「策略默认」授予。不可逆动作永远不能 —— 只能用户逐次或限期授权。
     pub fn default_grantable(self) -> bool {
         self.risk() <= Risk::Reversible
+    }
+
+    /// 能不能由**用户亲手**写进授权书（必须带期限，见 `Charter::validate`）。
+    ///
+    /// 全是。老板要能授权「往这个群发消息」「往这个仓库推」，否则这类活永远是
+    /// 一张张请示卡，等于没有授权这回事。这里留成方法而不是常量，是为了让
+    /// 「谁能授」这件事只有一处定义：现在是用户，将来要是加了别的来源，改这里。
+    pub fn user_grantable(self) -> bool {
+        true
     }
 }
 
@@ -287,13 +300,22 @@ impl Charter {
         self.may.contains(&action)
     }
 
-    /// 子工单能继承的授权：父授权 ∩ 请求 ∩ 默认可授予。
+    /// 子工单能继承的授权：父授权 ∩ 请求 ∩ 父工单此刻仍有效的范围。
+    ///
+    /// 不额外要求「默认可授予」：父工单手里的不可逆授权是用户亲手给的、带期限的，
+    /// 子工单在同一项目里接着干同一件事，该带上 —— 否则一张派单就把授权弄丢了，
+    /// 子工单又要从头请示一遍。期限不继承：子工单只在这张单子这一轮里有效。
     pub fn intersect(&self, requested: &[ActionClass], now: u64) -> Vec<ActionClass> {
         requested
             .iter()
             .copied()
-            .filter(|a| a.default_grantable() && self.allows(*a, now))
+            .filter(|a| a.user_grantable() && self.allows(*a, now))
             .collect()
+    }
+
+    /// 这类动作在这份授权书里能不能由用户写进去（界面据此决定能不能勾）。
+    pub fn can_grant(&self, a: ActionClass) -> bool {
+        a.user_grantable()
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -303,9 +325,12 @@ impl Charter {
         for a in &self.may {
             if matches!(a.risk(), Risk::Irreversible) && self.granted == Grant::Default {
                 return Err(format!(
-                    "「{}」不可逆，不能放进默认授权；只能由用户限期授予",
+                    "「{}」不可逆，不能放进默认授权；只能由你亲手授予，并且带期限",
                     a.label()
                 ));
+            }
+            if !self.can_grant(*a) {
+                return Err(format!("「{}」不能写进授权书", a.label()));
             }
         }
         if self.granted == Grant::User
@@ -413,6 +438,26 @@ mod tests {
         assert!(c.validate().unwrap_err().contains("期限"));
         c.expires_at = Some(now_ms() + 60_000);
         c.validate().unwrap();
+    }
+
+    /// 老板可以限期授权「对外发消息」：勾上、带期限，秘书就能在期限内自己做；
+    /// 到期自动收回。
+    #[test]
+    fn the_boss_can_grant_sending_messages_for_a_while() {
+        let mut c = Charter::default_for(Scope::Project("/p".into()));
+        c.must_ask.retain(|a| *a != ActionClass::SendMessage);
+        c.may.push(ActionClass::SendMessage);
+        c.granted = Grant::User;
+        c.expires_at = Some(1_000);
+        c.validate().unwrap();
+        assert!(c.allows(ActionClass::SendMessage, 500));
+        assert!(!c.allows(ActionClass::SendMessage, 2_000), "到期自动收回");
+        // 子工单在期限内继承得到，过了就没有。
+        assert_eq!(
+            c.intersect(&[ActionClass::SendMessage], 500),
+            vec![ActionClass::SendMessage]
+        );
+        assert!(c.intersect(&[ActionClass::SendMessage], 2_000).is_empty());
     }
 
     #[test]

@@ -213,8 +213,13 @@ pub(crate) fn send_command(
     session_id: String,
     command: Command,
 ) -> Result<(), String> {
-    // 工单的执行对话只听秘书的：老板在界面上只能看、叫停，不能直接指挥。
+    // 工单的执行对话：老板可以直接说话（他是老板），但重跑某一轮、改目标这类命令
+    // 会被挡住 —— 那些在工单里没有记账的位置。
     carter_app_core::assistant::runtime::guard_ui_command(&shell, &session_id, &command)?;
+    // 老板在工单里亲口说的话：记进工作台与台账，并让值守知道方向变了。
+    if let Command::SendPrompt { text, .. } = &command {
+        carter_app_core::assistant::runtime::note_boss_spoke(&shell, &session_id, text);
+    }
     if shell.send(&session_id, command) {
         Ok(())
     } else {

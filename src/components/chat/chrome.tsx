@@ -393,10 +393,13 @@ export function ChatView() {
 }
 
 /**
- * 工单的执行对话：老板只看不说。
+ * 工单的执行对话：老板能直接说话。
  *
- * 工单是秘书手下干活的人，只跟秘书打交道。老板想让它改个方向，跟秘书说 ——
- * 秘书转达，并记在工作台上。这样谁在什么时候让工单做了什么，永远有一条完整的线。
+ * 老板是老板 —— 他当然可以进任何一条对话直接交代、纠偏。说得话照常进工单的
+ * 执行会话，同时会记进工作台（「你直接交代」）并通知秘书的值守，所以「谁在什么时候
+ * 让这张工单做了什么」仍然有一条完整的线。
+ *
+ * 输入框上方留一条窄提示：这是谁在做、怎么回工作台。不挡输入。
  */
 function ComposerOrTicketNotice() {
   const sessionId = useStore((s) => s.sessionId);
@@ -405,25 +408,28 @@ function ComposerOrTicketNotice() {
   );
   if (!ticket) return <Composer />;
   return (
-    <div className="flex shrink-0 items-center gap-2 border-t border-edge px-4 py-3 text-xs text-dim">
-      <span className="min-w-0 flex-1">
-        这是秘书派给 #{ticket.number} 的执行对话，只读。工单只听秘书的 ——
-        要改方向、补要求，跟秘书说。
-      </span>
-      <button
-        type="button"
-        onClick={() => void openAssistantDesk(ticket.id)}
-        className="shrink-0 rounded-md px-2 py-1 hover:bg-ink/5 hover:text-ink"
-      >
-        回工作台
-      </button>
-      <button
-        type="button"
-        onClick={() => void openSecretaryChat()}
-        className="shrink-0 rounded-md bg-ink/[0.06] px-2 py-1 font-medium text-ink hover:bg-ink/10"
-      >
-        跟秘书说
-      </button>
-    </div>
+    <>
+      <div className="flex shrink-0 items-center gap-2 border-t border-edge bg-sidebar/60 px-4 py-1.5 text-[11px] text-dim">
+        <ListChecks size={11} className="shrink-0 text-tone-violet" />
+        <span className="min-w-0 truncate">
+          秘书派给 #{ticket.number} 的执行对话 · 你说的话会记进工作台，秘书也会知道
+        </span>
+        <button
+          type="button"
+          onClick={() => void openAssistantDesk(ticket.id)}
+          className="ml-auto shrink-0 rounded px-1.5 py-0.5 hover:bg-ink/5 hover:text-ink"
+        >
+          回工作台
+        </button>
+        <button
+          type="button"
+          onClick={() => void openSecretaryChat()}
+          className="shrink-0 rounded px-1.5 py-0.5 hover:bg-ink/5 hover:text-ink"
+        >
+          跟秘书说
+        </button>
+      </div>
+      <Composer />
+    </>
   );
 }

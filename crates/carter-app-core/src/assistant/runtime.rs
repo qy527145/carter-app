@@ -2336,10 +2336,14 @@ pub fn attention(state: &State) -> usize {
 
 /// 界面发来的命令能不能进这条会话。
 ///
-/// 工单是秘书手下的人，**只听秘书的**。老板在界面上打开工单的执行对话只能看；
-/// 想让它改方向，跟秘书说 —— 秘书转达，并记在工作台上。这里挡住会改变工单走向的
-/// 命令（说话、重试、改目标、答表单、换模型）；叫停、中断某条命令、杀后台任务放行：
-/// 那是老板的刹车，不是指挥。
+/// 工单的执行对话，老板**可以直接说话**。
+///
+/// 老板是老板：他当然有权进任何一条对话，直接让人干活、纠偏、叫停。挡住的只是
+/// 几条会让「谁在指挥」变得说不清、也没法记账的命令（重跑某一轮、改目标、答提问表单、
+/// 换模型、压缩历史）：这些在工单里没有对应的记账位置，而且它们都不是「说一句话」。
+///
+/// 老板在工单里说的话由 [`note_boss_spoke`] 记一笔，同时让值守知道 —— 否则值守下一轮
+/// 的判断还按旧方向做，两边打架。
 pub fn guard_ui_command(shell: &AppShell, session_id: &str, cmd: &Command) -> Result<(), String> {
     let Some(t) = shell
         .assistant
@@ -2347,23 +2351,54 @@ pub fn guard_ui_command(shell: &AppShell, session_id: &str, cmd: &Command) -> Re
     else {
         return Ok(());
     };
-    let steering = matches!(
-        cmd,
-        Command::SendPrompt { .. }
-            | Command::Regenerate { .. }
-            | Command::RetryReply { .. }
-            | Command::Goal { .. }
-            | Command::AnswerForm { .. }
-            | Command::SetModel { .. }
-            | Command::Compact
-    );
-    if steering {
-        return Err(format!(
-            "{} 是秘书派的工单，只听秘书的。要改方向或补要求，请在「卡特助理」里跟秘书说。",
-            t.label()
-        ));
+    let blocked = match cmd {
+        Command::Regenerate { .. } | Command::RetryReply { .. } => {
+            Some("重跑某一轮会让已经发生的对外动作重来一次")
+        }
+        Command::Goal { .. } => Some("工单的目标由秘书定，改目标请跟秘书说"),
+        Command::AnswerForm { .. } => Some("这不是提问表单能回答的会话"),
+        _ => None,
+    };
+    if let Some(why) = blocked {
+        return Err(format!("{} 是秘书派的工单：{why}。", t.label()));
     }
+    let _ = t;
     Ok(())
+}
+
+/// 老板在工单的执行对话里说了话：记进工作台、写台账、叫醒值守。
+///
+/// 这么做是为了让「谁在什么时候让这张工单做了什么」始终有一条完整的线：老板亲口
+/// 说的话和秘书转达的指令落在同一处，值守下一轮也不会逆着他的方向继续。
+pub fn note_boss_spoke(shell: &Arc<AppShell>, session_id: &str, text: &str) {
+    let Some(t) = shell
+        .assistant
+        .read(|s| s.ticket_by_session(session_id).cloned())
+    else {
+        return;
+    };
+    let said = clip(text.trim(), 400);
+    feed(
+        shell,
+        ticket_feed(
+            &t,
+            super::feed::FeedKind::Answer,
+            super::feed::FeedActor::Boss,
+            format!("你直接交代 · {}", t.label()),
+        )
+        .body(said.clone()),
+    );
+    shell.assistant.ledger.append(
+        &ledger::LedgerEntry::new(ledger::LedgerKind::Interrupt, ledger::Actor::User)
+            .ticket(t.id.clone())
+            .session(session_id.to_string())
+            .auth(ledger::AuthRef::UserDirective)
+            .data(serde_json::json!({ "said": said })),
+    );
+    let _ = shell.assistant.with(|s| {
+        s.enqueue_supervision(supervise::Event::new(&t.id, supervise::Kind::UserDirective))
+    });
+    changed(shell);
 }
 
 /// 执行会话这一轮的工具表要不要挂 `assistant_report`、要不要拿掉 `ask_user_question`。
@@ -3333,9 +3368,10 @@ mod live {
         assert!(should_settle(TicketStatus::Ready, None, 3));
     }
 
-    /// 老板在界面上不能直接指挥工单：说话、重试被挡，叫停放行。
+    /// 老板能直接跟工单说话（他是老板），但重跑某一轮、改目标这类会让「谁在指挥」
+    /// 说不清的命令被挡；叫停、普通对话一律放行。
     #[test]
-    fn the_boss_cannot_steer_a_ticket_session_from_the_ui() {
+    fn the_boss_may_speak_but_not_replay_a_ticket_from_the_ui() {
         let dir =
             std::env::temp_dir().join(format!("carter-guard-{}-{}", std::process::id(), now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3356,8 +3392,13 @@ mod live {
             id: None,
             interject: false,
         };
-        let err = guard_ui_command(&shell, "w-1", &say).unwrap_err();
-        assert!(err.contains("跟秘书说"), "{err}");
+        assert!(
+            guard_ui_command(&shell, "w-1", &say).is_ok(),
+            "老板可以在工单里直接说话"
+        );
+        let replay = Command::Regenerate { turn: 1 };
+        let err = guard_ui_command(&shell, "w-1", &replay).unwrap_err();
+        assert!(err.contains("重跑"), "{err}");
         assert!(
             guard_ui_command(&shell, "w-1", &Command::Cancel).is_ok(),
             "叫停是老板的刹车"

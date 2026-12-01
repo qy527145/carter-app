@@ -145,8 +145,23 @@ export function AssistantDesk() {
   const [more, setMore] = useState(true);
   const [filter, setFilter] = useState<Filter>("all");
   const scroller = useRef<HTMLDivElement>(null);
+  // 「跟着最新走」。进来时、切筛选时、有新的一条时都回到最底下；人往上翻就停。
   const stick = useRef(true);
   const [away, setAway] = useState(false);
+
+  /**
+   * 滚到最底下。
+   *
+   * 内容异步来，折行与排版落地后总高还会变，所以不能只设一次
+   * `scrollTop = scrollHeight` —— 那时量到的是「还没排完」的高度，人一进来会停在半截。
+   * 调用方负责在之后补一次（见下面那个 effect）。
+   */
+  const toLatest = (smooth = false) => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+    setAway(false);
+  };
 
   useEffect(() => {
     void refreshAssistant();
@@ -164,13 +179,27 @@ export function AssistantDesk() {
     return kinds ? feed.filter((x) => kinds.includes(x.kind)) : feed;
   }, [feed, filter]);
 
-  // 贴底：新的一条来了，人在底部就跟着滚；往上翻着看的时候不打扰。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在条数变化时检查
+  // 进来、切换筛选、来新条：停在最新。人往上翻着看的时候（stick = false）不打扰。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在条数与筛选变化时定位，正文不读
   useEffect(() => {
-    const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-    setAway(!stick.current);
-  }, [shown.length]);
+    if (!stick.current) {
+      setAway(true);
+      return;
+    }
+    toLatest();
+    // 两帧之后再补一次：首屏内容是异步来的，排版落地后总高还会变。
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      if (stick.current) toLatest();
+      inner = requestAnimationFrame(() => {
+        if (stick.current) toLatest();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, [shown.length, filter, loaded]);
 
   const loadOlder = () => {
     const first = feed[0];
@@ -255,7 +284,10 @@ export function AssistantDesk() {
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setFilter(f.id)}
+                onClick={() => {
+                  stick.current = true;
+                  setFilter(f.id);
+                }}
                 aria-pressed={on}
                 className={`carter-press flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] transition-colors ${
                   on
@@ -308,10 +340,8 @@ export function AssistantDesk() {
             <button
               type="button"
               onClick={() => {
-                const el = scroller.current;
-                if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
                 stick.current = true;
-                setAway(false);
+                toLatest(true);
               }}
               className="pointer-events-auto flex items-center gap-1 rounded-full bg-elevated px-3 py-1.5 text-[11px] font-medium text-ink shadow-lg ring-1 ring-edge"
             >
