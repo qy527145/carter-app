@@ -171,9 +171,12 @@ pub fn escalated_today(escalations: &[escalation::Escalation], now: u64) -> u32 
 
 /// 值守能看到的现状。每次开轮现算，不用缓存。
 pub fn segment(state: &State) -> String {
-    let mut s = String::new();
+    let mut s = format!(
+        "## 你是「{}」（用户的秘书）的「值守」部分\n\n",
+        state.settings.display_name()
+    );
     s.push_str(
-        "## 你是卡特助理的「值守」部分\n\n\
+        "\
          你只跟工单打交道，不直接跟用户说话。你的工作：收到工单的汇报/决策请求，核对证据，\
          在授权内替它做决定并继续；超出授权、不可逆、或你判断不了的，交给人机对话去请示。\n\n\
          **只用工具行动。** 不要输出给用户看的文字；结束前调用 supervise_stand_down。\n\n\

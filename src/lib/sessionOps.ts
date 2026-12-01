@@ -160,8 +160,18 @@ export async function openAssistantChat(): Promise<void> {
  * 看完再翻回去，位置和预期都在原地。
  */
 export async function openAssistantDesk(ticket?: string | null): Promise<void> {
+  await openDesk("feed", ticket);
+}
+
+/** 打开工单列表（「看 X 在做什么」→「工单」）。给了 `ticket` 就把那张的详情一起展开。 */
+export async function openTicketBoard(ticket?: string | null): Promise<void> {
+  await openDesk("tickets", ticket);
+}
+
+async function openDesk(view: "feed" | "tickets", ticket?: string | null): Promise<void> {
   const store = useStore.getState();
   store.setAssistantTab("desk");
+  store.setDeskView(view);
   if (ticket !== undefined) store.setDeskTicket(ticket);
   await openAssistantChat();
 }

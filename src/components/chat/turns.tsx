@@ -31,11 +31,11 @@ import { ConfirmDialog } from "../ui/Panel";
 import { assistantActionSlots, forkTarget, mergeAssistantRuns } from "./changes";
 import { type AssistantTurnT, ItemView, ProcessGroup, segmentsOf } from "./fragments";
 import {
-  BRIEFING_MARK,
   BriefingTurn,
   CompletionTurn,
   EscalationTurn,
   escalationIdOf,
+  isBriefing,
   LegacyReportTurn,
 } from "./secretary";
 
@@ -723,7 +723,7 @@ function TurnView({
   );
   if (turn.role === "user") {
     // 秘书的定期简报。
-    if (turn.text.startsWith(BRIEFING_MARK)) return wrap(<BriefingTurn text={turn.text} />);
+    if (isBriefing(turn.text)) return wrap(<BriefingTurn text={turn.text} />);
     // 秘书记进来的东西：不是老板说的话，不画成用户气泡，也不给重试 / 分叉。
     if (turn.text.startsWith(REPORT_MARK)) {
       // 请示：秘书在问老板。答复交给秘书，不直接碰工单。

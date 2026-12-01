@@ -71,7 +71,13 @@ import {
 import { fullTime, relTime } from "../../lib/format";
 import { isImeComposing } from "../../lib/ime";
 import { useModelCatalog } from "../../lib/modelLabel";
-import { openAssistantDesk, openSecretaryChat, refreshAssistant } from "../../lib/sessionOps";
+import { useSecretaryName } from "../../lib/secretaryName";
+import {
+  openAssistantDesk,
+  openSecretaryChat,
+  openTicketBoard,
+  refreshAssistant,
+} from "../../lib/sessionOps";
 import {
   TICKET_ACTIVE,
   TICKET_NEEDS_PERSON,
@@ -132,6 +138,7 @@ function Disclosure({ title, children }: { title: string; children: ReactNode })
 
 export function AssistantPage() {
   const a = useStore((s) => s.assistant);
+  const name = useSecretaryName();
 
   // 打开面板时拉一次：事件只在变化时来，界面刚挂上时不一定有最新的。
   useEffect(() => {
@@ -185,15 +192,15 @@ export function AssistantPage() {
         <SuperviseSection a={a} />
 
         <p className="mb-6 flex items-center gap-1 text-[11px] text-dim">
-          工单由秘书派、秘书跟进，你不直接管。它正在做什么、替你定了什么，在
+          工单由{name}派、{name}跟进，平时不用你管。它正在做什么、派出了哪些工单，在
           <button
             type="button"
             className="rounded px-1 text-ink underline decoration-edge-strong underline-offset-2 hover:decoration-ink"
             onClick={() => void openAssistantDesk()}
           >
-            秘书在做什么
+            看{name}在做什么
           </button>
-          里看；要改方向，跟秘书说。
+          里看。
         </p>
 
         <SourcesSection
@@ -216,6 +223,9 @@ export function AssistantPage() {
 
 function Header({ settings }: { settings: AssistantSettings }) {
   const [busy, setBusy] = useState(false);
+  const name = useSecretaryName();
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(name);
   const save = (patch: Partial<AssistantSettings>) => {
     setBusy(true);
     saveAssistantSettings({ ...settings, ...patch })
@@ -228,12 +238,51 @@ function Header({ settings }: { settings: AssistantSettings }) {
         <Radar size={18} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2">
-          <h1 className="text-[17px] font-semibold tracking-tight">秘书的设置</h1>
+        <div className="flex items-center gap-2">
+          {renaming ? (
+            <input
+              autoFocus
+              value={draft}
+              maxLength={12}
+              aria-label="助理的名字"
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={() => {
+                setRenaming(false);
+                const next = draft.trim();
+                if (next && next !== name) save({ name: next });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") {
+                  setDraft(name);
+                  setRenaming(false);
+                }
+              }}
+              className="carter-field w-40 rounded-md border border-edge-strong bg-elevated px-1.5 py-0.5 text-[17px] font-semibold tracking-tight outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              title="给你的助理改个名字"
+              onClick={() => {
+                setDraft(name);
+                setRenaming(true);
+              }}
+              className="group/name -ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-ink/[0.045]"
+            >
+              <h1 className="text-[17px] font-semibold tracking-tight">{name}</h1>
+              <Pencil
+                size={12}
+                className="text-dim opacity-0 transition-opacity group-hover/name:opacity-100"
+              />
+            </button>
+          )}
+          <span className="text-[12px] text-dim">你的助理</span>
           {settings.paused && <Badge tone="orange">已暂停</Badge>}
         </div>
         <div className="mt-0.5 text-[12px] leading-relaxed text-dim">
-          它盯什么、怎么接活、能替你定什么。这些配好之后，日常只跟它说话就行。
+          {name}盯什么、怎么接活、能替你定什么。这些配好之后，日常只跟{name}
+          说话就行。点名字可以改名。
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2 pt-0.5">
@@ -253,8 +302,7 @@ function Header({ settings }: { settings: AssistantSettings }) {
           {settings.paused ? "恢复" : "暂停"}
         </Button>
         <Button size="sm" onClick={() => void openSecretaryChat()}>
-          <MessageSquare size={12} />
-          和秘书说话
+          <MessageSquare size={12} />和{name}说话
         </Button>
       </div>
     </div>
@@ -314,10 +362,7 @@ function TicketCard({ t }: { t: AssistantTicket }) {
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {/* 老板不直接指挥工单：只能在工作台看来龙去脉；紧急时可以叫停（这是老板的刹车）。 */}
-          <IconButton
-            title="在「秘书在做什么」里看这张工单"
-            onClick={() => void openAssistantDesk(t.id)}
-          >
+          <IconButton title="在工单列表里看这张工单" onClick={() => void openTicketBoard(t.id)}>
             <MessageSquare size={12} />
           </IconButton>
           {live && (

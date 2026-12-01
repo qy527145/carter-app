@@ -206,7 +206,12 @@ pub fn send_briefing(shell: &Arc<AppShell>, now: u64, force: bool) -> bool {
     if sent {
         shell.emit(AppEvent::AssistantAlert {
             ticket_id: String::new(),
-            title: "秘书简报".into(),
+            title: format!(
+                "{}的简报",
+                shell
+                    .assistant
+                    .read(|s| s.settings.display_name().to_string())
+            ),
             body: clip(
                 &text
                     .trim_start_matches(super::briefing::BRIEFING_MARK)
@@ -892,6 +897,13 @@ pub fn save_memory(
 /// 界面保存设置。规则补 id、去空白；空的规则直接拒，不替用户猜。
 pub fn save_settings(shell: &Arc<AppShell>, mut next: Settings) -> Result<(), String> {
     next.scope = next.scope.trim().to_string();
+    next.name = next.name.trim().to_string();
+    if next.name.chars().count() > 12 {
+        return Err("名字最多 12 个字".into());
+    }
+    if next.name.is_empty() {
+        next.name = super::DEFAULT_NAME.to_string();
+    }
     if !(1..=8).contains(&next.max_running) {
         return Err("同时运行的工单数应在 1 到 8 之间".into());
     }
@@ -1452,7 +1464,12 @@ pub async fn answer_escalation(
             super::feed::FeedActor::Boss,
             format!("你拍板了 · {}", esc.ticket_label),
         )
-        .body(format!("{rendered}\n\n秘书已把批示转达给工单。"))
+        .body(format!(
+            "{rendered}\n\n{}已把批示转达给工单。",
+            shell
+                .assistant
+                .read(|s| s.settings.display_name().to_string())
+        ))
         .escalation(esc.id.clone())
         .tone("ok");
         item.ticket = Some(tid.clone());
@@ -1733,8 +1750,11 @@ fn detect_stalls(shell: &Arc<AppShell>) {
                     format!("没有进展 · {}", t.label()),
                 )
                 .body(format!(
-                    "{} 分钟没有推进，秘书会去看看。",
-                    (now - updated) / 60_000
+                    "{} 分钟没有推进，{}会去看看。",
+                    (now - updated) / 60_000,
+                    shell
+                        .assistant
+                        .read(|s| s.settings.display_name().to_string())
                 ))
                 .tone("warn"),
             );
@@ -2351,18 +2371,20 @@ pub fn guard_ui_command(shell: &AppShell, session_id: &str, cmd: &Command) -> Re
     else {
         return Ok(());
     };
+    let name = shell
+        .assistant
+        .read(|s| s.settings.display_name().to_string());
     let blocked = match cmd {
         Command::Regenerate { .. } | Command::RetryReply { .. } => {
-            Some("重跑某一轮会让已经发生的对外动作重来一次")
+            Some("重跑某一轮会让已经发生的对外动作重来一次".to_string())
         }
-        Command::Goal { .. } => Some("工单的目标由秘书定，改目标请跟秘书说"),
-        Command::AnswerForm { .. } => Some("这不是提问表单能回答的会话"),
+        Command::Goal { .. } => Some(format!("工单的目标由{name}定，改目标请跟{name}说")),
+        Command::AnswerForm { .. } => Some("这不是提问表单能回答的会话".to_string()),
         _ => None,
     };
     if let Some(why) = blocked {
-        return Err(format!("{} 是秘书派的工单：{why}。", t.label()));
+        return Err(format!("{} 是{name}派的工单：{why}。", t.label()));
     }
-    let _ = t;
     Ok(())
 }
 

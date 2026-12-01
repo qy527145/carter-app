@@ -13,6 +13,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { getAssistantEpisode, newAssistantEpisode, sendAssistantBriefing } from "../../lib/api";
 import { fullTime } from "../../lib/format";
 import { displayName, modelTitle, useModelCatalog } from "../../lib/modelLabel";
+import { useSecretaryName } from "../../lib/secretaryName";
 import { ASSISTANT_CHAT_ID, fork, regenerate, retryReply } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
 import { historyToTurns, type Turn, useStore } from "../../store";
@@ -249,15 +250,16 @@ function PastEpisodes({ onGrow }: { onGrow: () => void }) {
 /** 助理对话的开场：说清它是什么，给几句能直接发的话。点一下填进输入框。 */
 function AssistantEmptyState() {
   const setDraft = useStore((s) => s.setComposerDraft);
+  const name = useSecretaryName();
   return (
     <div className="flex flex-col items-center px-2 py-16 text-center">
       <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-tone-blue/10 text-tone-blue ring-1 ring-tone-blue/15">
         <Radar size={24} />
       </div>
-      <div className="mb-1 text-[20px] font-semibold tracking-tight">我是你的秘书</div>
+      <div className="mb-1 text-[20px] font-semibold tracking-tight">我是{name}，你的助理</div>
       <div className="mb-6 max-w-md text-[13px] leading-relaxed text-dim">
         把事交给我：我来派人做、跟进、拍板。只有必须你定的事，我才会来问；
-        平时隔一阵给你一份汇总。我做的每一步，切到「秘书在做什么」都看得到。
+        平时隔一阵给你一份汇总。我做的每一步，切到「看{name}在做什么」都看得到。
       </div>
       <div className="w-full max-w-md">
         <div className="mb-1.5 text-left text-[11px] font-medium text-dim">可以这样交代</div>
@@ -291,6 +293,7 @@ function AssistantEmptyState() {
  */
 export function AssistantHeader() {
   const a = useStore((s) => s.assistant);
+  const name = useSecretaryName();
   const tab = useStore((s) => s.assistantTab);
   const setView = useStore((s) => s.setView);
   const [confirmNew, setConfirmNew] = useState(false);
@@ -305,7 +308,8 @@ export function AssistantHeader() {
       </span>
       <div className="min-w-0 shrink-0">
         <div className="flex items-baseline gap-1.5">
-          <span className="text-[13px] font-semibold leading-tight text-ink">卡特助理</span>
+          <span className="text-[13px] font-semibold leading-tight text-ink">{name}</span>
+          <span className="text-[10px] text-dim">你的助理</span>
           {a?.settings.paused && (
             <span className="rounded bg-ink/[0.06] px-1 text-[10px] text-dim">已暂停</span>
           )}
@@ -322,7 +326,7 @@ export function AssistantHeader() {
       <div className="ml-auto flex shrink-0 items-center gap-1">
         {tab === "desk" ? (
           <IconButton
-            title="让秘书现在汇总一段汇报到对话里"
+            title={`让${name}现在汇总一段汇报到对话里`}
             aria-label="现在汇报"
             onClick={() =>
               sendAssistantBriefing()
@@ -341,7 +345,11 @@ export function AssistantHeader() {
             <Eraser size={15} />
           </IconButton>
         )}
-        <IconButton title="秘书的设置" aria-label="秘书的设置" onClick={() => setView("assistant")}>
+        <IconButton
+          title={`${name}的设置`}
+          aria-label={`${name}的设置`}
+          onClick={() => setView("assistant")}
+        >
           <Settings2 size={15} />
         </IconButton>
       </div>
@@ -352,7 +360,7 @@ export function AssistantHeader() {
           message={
             <>
               之前的对话整理成一条纪要，你说过的偏好记进长期记忆，原话存进往期存档（面板「往期纪要」里能翻）。
-              之后助理只看纪要与记忆，不再带着原话。正在说话的话，等这一轮说完再切。
+              之后{name}只看纪要与记忆，不再带着原话。正在说话的话，等这一轮说完再切。
             </>
           }
           onCancel={() => setConfirmNew(false)}
@@ -368,6 +376,7 @@ export function AssistantHeader() {
 
 /** 药丸切换：老板视角 ↔ 秘书视角。数字跟在这一栏上，切过去就知道该看什么。 */
 function AssistantTabs() {
+  const name = useSecretaryName();
   const tab = useStore((s) => s.assistantTab);
   const setTab = useStore((s) => s.setAssistantTab);
   const a = useStore((s) => s.assistant);
@@ -399,7 +408,7 @@ function AssistantTabs() {
       {item(
         "chat",
         <MessageSquare size={12} />,
-        "和秘书说话",
+        `和${name}说话`,
         asks > 0 && (
           <span className="min-w-4 rounded-full bg-tone-orange px-1 text-center text-[10px] font-medium leading-4 text-white">
             {asks}
@@ -409,7 +418,7 @@ function AssistantTabs() {
       {item(
         "desk",
         <Activity size={12} />,
-        "秘书在做什么",
+        `看${name}在做什么`,
         running > 0 && (
           <span className="flex items-center gap-1 text-[10px] tabular-nums text-dim">
             <span className="size-1.5 animate-pulse rounded-full bg-tone-blue" />

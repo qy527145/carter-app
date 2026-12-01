@@ -378,6 +378,9 @@ type Store = Conv & {
    */
   assistantTab: "chat" | "desk";
   setAssistantTab: (v: "chat" | "desk") => void;
+  /** 「看 X 在做什么」里的两个视角：工作记录（瀑布）/ 工单（全部派出去的单子）。 */
+  deskView: "feed" | "tickets";
+  setDeskView: (v: "feed" | "tickets") => void;
   deskTicket: string | null;
   setDeskTicket: (id: string | null) => void;
   /**
@@ -1207,6 +1210,7 @@ export const useStore = create<Store>((set) => ({
   assistant: null,
   feed: [],
   assistantTab: "chat",
+  deskView: "feed",
   deskTicket: null,
   focusTurn: null,
   queued: [],
@@ -1338,6 +1342,7 @@ export const useStore = create<Store>((set) => ({
       return { feed: [...items.filter((x) => !seen.has(x.id)), ...st.feed] };
     }),
   setAssistantTab: (assistantTab) => set({ assistantTab }),
+  setDeskView: (deskView) => set({ deskView }),
   setDeskTicket: (deskTicket) => set({ deskTicket }),
   // 每次请求换一个新 id —— 见 `focusTurn` 的说明。
   requestTurnFocus: (sessionId, turn) => set({ focusTurn: { sessionId, turn, id: nextFocusId() } }),

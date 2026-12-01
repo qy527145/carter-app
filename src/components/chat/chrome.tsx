@@ -15,12 +15,13 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isImeComposing } from "../../lib/ime";
+import { useSecretaryName } from "../../lib/secretaryName";
 import {
   ASSISTANT_CHAT_ID,
   export_,
   fork,
-  openAssistantDesk,
   openSecretaryChat,
+  openTicketBoard,
   rename,
 } from "../../lib/sessionOps";
 import { openSettings } from "../../lib/settingsTab";
@@ -402,6 +403,7 @@ export function ChatView() {
  * 输入框上方留一条窄提示：这是谁在做、怎么回工作台。不挡输入。
  */
 function ComposerOrTicketNotice() {
+  const name = useSecretaryName();
   const sessionId = useStore((s) => s.sessionId);
   const ticket = useStore((s) =>
     sessionId ? s.assistant?.tickets.find((t) => t.session_id === sessionId) : undefined,
@@ -419,11 +421,11 @@ function ComposerOrTicketNotice() {
               工单 #{ticket.number} · {ticket.title}
             </span>
           </span>
-          <span className="hidden min-w-0 truncate sm:inline">你说的话会同步给秘书</span>
+          <span className="hidden min-w-0 truncate sm:inline">你说的话会同步给{name}</span>
           <span className="ml-auto flex shrink-0 items-center">
             <button
               type="button"
-              onClick={() => void openAssistantDesk(ticket.id)}
+              onClick={() => void openTicketBoard(ticket.id)}
               className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink/5 hover:text-ink"
             >
               来龙去脉
@@ -434,7 +436,7 @@ function ComposerOrTicketNotice() {
               onClick={() => void openSecretaryChat()}
               className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink/5 hover:text-ink"
             >
-              跟秘书说
+              跟{name}说
             </button>
           </span>
         </div>

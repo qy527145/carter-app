@@ -609,8 +609,11 @@ fn to_assistant(shell: &Arc<AppShell>, me: &str, body: &str) -> Result<String, S
         .body(body.to_string()),
     );
     Ok(format!(
-        "已交给助理（秘书）。它不会因此被叫醒，处理到这张工单时会一起看到；不要等回信，手上的事接着做。\n\
+        "已交给{}（用户的秘书）。它不会因此被叫醒，处理到这张工单时会一起看到；不要等回信，手上的事接着做。\n\
          目标会话：{}",
+        shell
+            .assistant
+            .read(|s| s.settings.display_name().to_string()),
         crate::assistant::CHAT_SESSION_ID
     ))
 }

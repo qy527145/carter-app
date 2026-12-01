@@ -46,7 +46,12 @@ export type AssistantSettings = {
   supervisor: SupervisorSettings;
   /** 定期简报：多久汇报一次（分钟），0 = 不定期发。 */
   briefing: { every_minutes: number };
+  /** 秘书的名字。默认「卡特」，用户可以改；界面上所有称呼都跟着它。 */
+  name: string;
 };
+
+/** 秘书的默认名字，与 core 的 `assistant::DEFAULT_NAME` 一致。 */
+export const DEFAULT_SECRETARY_NAME = "卡特";
 
 /** 秘书工作流里的一条。与 `assistant/feed.rs` 一一对应。 */
 export type FeedKind =

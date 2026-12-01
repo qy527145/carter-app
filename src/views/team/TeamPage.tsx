@@ -782,7 +782,7 @@ function InitPanel({
             "确认项目在 git 管理下（没有就 git init）",
             "建好目标 / 任务 / 看板的目录结构与内置技能",
             "把这一份结构提交进 git，团队其他人 clone 下来就有",
-            "有远端时自动建一个同步观察源，由卡特助理定时拉取",
+            "有远端时自动建一个同步观察源，由助理定时拉取",
           ].map((t) => (
             <li key={t} className="flex gap-2">
               <ArrowRight size={12} className="mt-0.5 shrink-0 text-dim" />

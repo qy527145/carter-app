@@ -365,7 +365,7 @@ function AssistantEntry() {
       className={`${NAV_ITEM} ${active ? navState(true) : "text-ink hover:bg-ink/[0.045]"}`}
     >
       <Radar size={14} className="text-tone-blue" />
-      卡特助理
+      助理
       {a?.settings.paused && <span className="text-[10px] text-dim">已暂停</span>}
       <span className="ml-auto flex items-center gap-1.5">
         {running > 0 && asks === 0 && (
@@ -685,11 +685,7 @@ export function Sidebar() {
           <IconButton onClick={newSession} title={`新对话（${MOD}N）`} aria-label="新对话">
             <Plus size={15} />
           </IconButton>
-          <IconButton
-            onClick={() => void openSecretaryChat()}
-            title="卡特助理"
-            aria-label="卡特助理"
-          >
+          <IconButton onClick={() => void openSecretaryChat()} title="助理" aria-label="助理">
             <Radar size={15} />
           </IconButton>
           <IconButton

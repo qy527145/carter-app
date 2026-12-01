@@ -20,7 +20,10 @@ use super::feed::{FeedItem, FeedKind};
 use super::{State, TicketStatus};
 
 /// 简报写进对话时的标记。界面靠它画成简报卡片，模型靠它认出「这是秘书自己记的」。
-pub const BRIEFING_MARK: &str = "【秘书简报】";
+pub const BRIEFING_MARK: &str = "【简报】";
+
+/// 老版本写进历史的简报标记。界面与模型都还要认得它。
+pub const LEGACY_BRIEFING_MARK: &str = "【秘书简报】";
 
 /// 简报的设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]

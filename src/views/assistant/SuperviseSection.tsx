@@ -24,9 +24,11 @@ import {
   saveAssistantSettings,
 } from "../../lib/api";
 import { fullTime } from "../../lib/format";
+import { useSecretaryName } from "../../lib/secretaryName";
 import { toastError, toastOk } from "../../lib/toast";
 
 export function SuperviseSection({ a }: { a: AssistantView }) {
+  const name = useSecretaryName();
   const open = (a.escalations ?? []).filter((e) => e.status === "open");
   const obligations = (a.obligations ?? []).filter(
     (o) => o.state === "active" || o.state === "paused",
@@ -34,7 +36,7 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
   const m = a.metrics;
   return (
     <Section
-      title="秘书的权限与汇报"
+      title={`${name}的权限与汇报`}
       action={
         <Badge tone={a.settings.supervisor?.mode === "assist" ? "green" : "blue"}>
           {a.settings.supervisor?.mode === "assist"
@@ -48,7 +50,7 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
       {m && (
         <>
           <div className="mb-2 flex items-center gap-2">
-            <span className="text-[11px] text-dim">秘书拍板</span>
+            <span className="text-[11px] text-dim">{name}拍板</span>
             <Segmented<SuperviseMode>
               value={a.settings.supervisor?.mode ?? "assist"}
               onChange={(mode) => {
@@ -64,7 +66,7 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
               ]}
             />
             <span className="text-[10px] text-dim">
-              「都先问我」时秘书带着建议来请示，你点一下就照办
+              「都先问我」时{name}带着建议来请示，你点一下就照办
             </span>
           </div>
           <div className="mb-2 flex items-center gap-2">
@@ -221,6 +223,7 @@ function EscalationCard({ e }: { e: Escalation }) {
 }
 
 function Charters({ list }: { list: Charter[] }) {
+  const name = useSecretaryName();
   const [open, setOpen] = useState(false);
   return (
     <div className="mt-1">
@@ -232,7 +235,7 @@ function Charters({ list }: { list: Charter[] }) {
         <ChevronRight size={11} className={`transition-transform ${open ? "rotate-90" : ""}`} />
         授权书
         <span className="opacity-70">
-          秘书能自己决定什么、什么必须问你（发消息、推送也能限期授权）
+          {name}能自己决定什么、什么必须问你（发消息、推送也能限期授权）
         </span>
       </button>
       <Collapse open={open}>
@@ -263,6 +266,7 @@ const GRANT_TERMS: { id: string; label: string; ms: number }[] = [
 ];
 
 function CharterCard({ c }: { c: Charter }) {
+  const name = useSecretaryName();
   const [draft, setDraft] = useState<Charter>(c);
   const [checksText, setChecksText] = useState(c.checks.join("\n"));
   const [term, setTerm] = useState("7d");
@@ -409,7 +413,7 @@ function CharterCard({ c }: { c: Charter }) {
       <Input
         value={checksText}
         onChange={(e) => setChecksText(e.target.value)}
-        placeholder="验证命令，一行一条（如 cargo test / bun run check）；秘书核对证据时会跑"
+        placeholder={`验证命令，一行一条（如 cargo test / bun run check）；${name}核对证据时会跑`}
         mono
         className="text-[11px]"
       />

@@ -4,7 +4,7 @@
 //   「看详情」把完整过程渲染出来。老板默认只看结论，要查随时展开。
 // * 请示（`【助理汇报】等你拍板 · …（请示 esc_…）`）：秘书拿不准、要老板拍板的一件事。
 //   选项画成按钮，点了 = 老板的批示，交给秘书转达给工单 —— 老板不直接碰工单。
-// * 简报（`【秘书简报】`）：秘书定期汇总的工作。
+// * 简报（`【简报】`，老记录是 `【秘书简报】`）：秘书定期汇总的工作。
 //
 // 其它旧格式的汇报（老版本留在历史里的「待查看 · #3」之类）只画成一条安静的记录，
 // 不再给「打开工单对话」与回答框：那会让老板绕过秘书直接指挥工单。
@@ -23,14 +23,22 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { answerAssistantEscalation } from "../../lib/api";
 import { isImeComposing } from "../../lib/ime";
-import { openAssistantDesk } from "../../lib/sessionOps";
+import { useSecretaryName } from "../../lib/secretaryName";
+import { openAssistantDesk, openTicketBoard } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Modal } from "../ui/Panel";
 
-export const BRIEFING_MARK = "【秘书简报】";
+export const BRIEFING_MARK = "【简报】";
+/** 老版本写进历史的简报标记，仍然要认得。 */
+export const LEGACY_BRIEFING_MARK = "【秘书简报】";
+
+/** 这条是不是简报（新旧两种标记都算）。 */
+export function isBriefing(text: string): boolean {
+  return text.startsWith(BRIEFING_MARK) || text.startsWith(LEGACY_BRIEFING_MARK);
+}
 export const REPORT_MARK = "【助理汇报】";
 export const DETAILS_MARK = "【详情】";
 
@@ -143,7 +151,7 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
                 <ChevronRight size={11} />
               </Inline>
             )}
-            <Inline onClick={() => void openAssistantDesk(ticketId)}>
+            <Inline onClick={() => void openTicketBoard(ticketId)}>
               <ListChecks size={11} />
               工单
             </Inline>
@@ -165,11 +173,11 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
                 variant="secondary"
                 onClick={() => {
                   setDetail(false);
-                  void openAssistantDesk(ticketId);
+                  void openTicketBoard(ticketId);
                 }}
               >
                 <ListChecks size={12} />
-                在工作台看这张工单
+                在工单列表里看这张
               </Button>
             </div>
           </div>
@@ -186,13 +194,14 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
   const [picked, setPicked] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const name = useSecretaryName();
 
   if (!e) {
     return (
       <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5 text-sm text-dim">
         <div className="mb-1 flex items-center gap-1.5 text-xs font-medium">
           <HandHelping size={12} />
-          秘书的请示
+          {name}的请示
         </div>
         <div className="whitespace-pre-wrap break-words">{fallback}</div>
       </div>
@@ -206,7 +215,7 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
     setBusy(true);
     answerAssistantEscalation(e.id, picked, said || null)
       .then(() => {
-        toastOk("已经交给秘书，它会转达给工单");
+        toastOk(`已经交给${name}，它会转达给工单`);
         setPicked(null);
         setText("");
       })
@@ -292,7 +301,7 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
               disabled={busy || (!picked && !text.trim())}
               onClick={send}
             >
-              交给秘书
+              交给{name}
             </Button>
           </div>
         </div>
@@ -305,7 +314,9 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
 
 /** 秘书的定期简报。 */
 export function BriefingTurn({ text }: { text: string }) {
-  const rest = text.slice(BRIEFING_MARK.length);
+  const name = useSecretaryName();
+  const mark = text.startsWith(LEGACY_BRIEFING_MARK) ? LEGACY_BRIEFING_MARK : BRIEFING_MARK;
+  const rest = text.slice(mark.length);
   const cut = rest.indexOf("\n");
   const title = cut < 0 ? rest : rest.slice(0, cut);
   const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
@@ -314,10 +325,10 @@ export function BriefingTurn({ text }: { text: string }) {
       <CardHead
         tone="blue"
         icon={<Megaphone size={12} className="shrink-0" />}
-        title={`秘书简报 · ${title}`}
+        title={`${name}的简报 · ${title}`}
         action={
           <Inline onClick={() => void openAssistantDesk()}>
-            看工作台
+            看{name}在做什么
             <ArrowUpRight size={11} />
           </Inline>
         }
@@ -329,6 +340,7 @@ export function BriefingTurn({ text }: { text: string }) {
 
 /** 老版本留在历史里的工单汇报：只读，一条安静的记录。 */
 export function LegacyReportTurn({ title, body }: { title: string; body: string }) {
+  const name = useSecretaryName();
   return (
     <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
       <CardHead
@@ -337,7 +349,7 @@ export function LegacyReportTurn({ title, body }: { title: string; body: string 
         title={title}
         action={
           <Inline onClick={() => void openAssistantDesk()}>
-            看工作台
+            看{name}在做什么
             <ArrowUpRight size={11} />
           </Inline>
         }
