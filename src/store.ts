@@ -275,7 +275,7 @@ type Store = Conv & {
    */
   configNonce: number;
   /** 主区显示哪个视图。默认对话。 */
-  view: "chat" | "settings" | "assistant" | "team" | "desk";
+  view: "chat" | "settings" | "assistant" | "team";
   /**
    * 「目标与任务」页正在看的项目目录。空 = 还没选。
    *
@@ -357,7 +357,7 @@ type Store = Conv & {
   openInspector: (turn?: number | null) => void;
   closeInspector: () => void;
   setInspectorTurn: (turn: number | null) => void;
-  setView: (v: "chat" | "settings" | "assistant" | "team" | "desk") => void;
+  setView: (v: "chat" | "settings" | "assistant" | "team") => void;
   /** 常驻助理的状态（面板与侧栏角标共用一份，`assistant_changed` 时重拉）。 */
   assistant: AssistantView | null;
   setAssistant: (a: AssistantView) => void;
@@ -370,6 +370,14 @@ type Store = Conv & {
   appendFeed: (item: FeedItem) => void;
   prependFeed: (items: FeedItem[]) => void;
   /** 工作台上正在看哪张工单的对话（右侧抽屉）。null = 没开。 */
+  /**
+   * 卡特助理页的两栏：和秘书说话（老板视角）/ 秘书在工作（工作台）。
+   *
+   * 两个视角共用一页，顶部用一颗药丸切换。拆成两个菜单页面时，老板得在两处之间
+   * 来回找；合成一页之后，「它现在在干什么」是对话旁边的一个动作。
+   */
+  assistantTab: "chat" | "desk";
+  setAssistantTab: (v: "chat" | "desk") => void;
   deskTicket: string | null;
   setDeskTicket: (id: string | null) => void;
   /**
@@ -1198,6 +1206,7 @@ export const useStore = create<Store>((set) => ({
   teamCwd: readTeamCwd(),
   assistant: null,
   feed: [],
+  assistantTab: "chat",
   deskTicket: null,
   focusTurn: null,
   queued: [],
@@ -1328,6 +1337,7 @@ export const useStore = create<Store>((set) => ({
       const seen = new Set(st.feed.map((x) => x.id));
       return { feed: [...items.filter((x) => !seen.has(x.id)), ...st.feed] };
     }),
+  setAssistantTab: (assistantTab) => set({ assistantTab }),
   setDeskTicket: (deskTicket) => set({ deskTicket }),
   // 每次请求换一个新 id —— 见 `focusTurn` 的说明。
   requestTurnFocus: (sessionId, turn) => set({ focusTurn: { sessionId, turn, id: nextFocusId() } }),

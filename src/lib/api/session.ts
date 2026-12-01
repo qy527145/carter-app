@@ -52,6 +52,12 @@ export type ReportTag = {
    * 留一条点得过去的记录，不能只有出事时才浮上来。
    */
   dispatch?: boolean;
+  /**
+   * 这条是**一件事做完了**的汇报：第一段是汇总，`【详情】` 之后是完整过程。
+   *
+   * 界面据此画成「做完了」卡片：默认只给那段汇总，详情折在按钮后面。
+   */
+  done?: boolean;
 };
 
 export type CreatedSession = {

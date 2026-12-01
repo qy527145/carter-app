@@ -1,14 +1,14 @@
-// 秘书工作台：秘书在干什么，一条瀑布看全。
+// 秘书在工作：秘书干过的每件事，按时间排成一条瀑布。
 //
 // 老板（用户）和秘书（卡特助理）的分工：
 //
-//   * 「卡特助理」那条对话是老板和秘书说话的地方 —— 只有老板的话、秘书的回复、
+//   * 「和秘书说话」那一栏是老板和秘书说话的地方 —— 只有老板的话、秘书的回复、
 //     请示和简报。
-//   * 这一页是秘书自己的工作记录：接活、派单、工单汇报、核对、替你拍板、向你请示、
+//   * 这一栏是秘书自己的工作记录：接活、派单、工单汇报、核对、替你拍板、向你请示、
 //     收尾……每一件都是一条，新的在下面，实时追加。
 //
-// 老板不需要盯着这里；但想知道「它到底在干嘛」时，这里看得到全部。点一条关联的
-// 工单，右边展开那张工单的来龙去脉，以及它自己的执行对话（只读地看）。
+// 它不是另一个菜单页面，而是助理页的另一面（顶栏的药丸切过来）。老板不需要盯着
+// 这里；但想知道「它到底在干嘛」时，一翻就到，翻回去也还在原来的对话上。
 
 import {
   ArrowDown,
@@ -33,8 +33,9 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { MarkdownBlock } from "../../components/chat/secretary";
 import { Button, IconButton } from "../../components/ui/Button";
-import { Badge, EmptyState, Loading } from "../../components/ui/Panel";
+import { Badge, EmptyState, Loading, Modal } from "../../components/ui/Panel";
 import {
   type AssistantTicket,
   type FeedActor,
@@ -44,7 +45,7 @@ import {
   sendAssistantBriefing,
 } from "../../lib/api";
 import { fullTime, relTime } from "../../lib/format";
-import { openAssistantChat, openSession, refreshAssistant } from "../../lib/sessionOps";
+import { openSecretaryChat, openSession, refreshAssistant } from "../../lib/sessionOps";
 import { TICKET_STATUS_LABEL, TICKET_STATUS_TONE } from "../../lib/ticketUi";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
@@ -84,9 +85,9 @@ const FILTERS: { id: Filter; label: string; kinds: FeedKind[] | null }[] = [
   { id: "all", label: "全部", kinds: null },
   { id: "decided", label: "替你拍板", kinds: ["directive", "proposal"] },
   { id: "asked", label: "向你请示", kinds: ["escalation", "answer"] },
-  { id: "dispatch", label: "派单", kinds: ["dispatch", "intake", "brief"] },
+  { id: "dispatch", label: "派活", kinds: ["dispatch", "intake", "brief"] },
   { id: "report", label: "工单汇报", kinds: ["report", "letter", "verify", "close"] },
-  { id: "alert", label: "异常", kinds: ["alert", "action"] },
+  { id: "alert", label: "出岔子", kinds: ["alert", "action"] },
 ];
 
 function toneClass(item: FeedItem): string {
@@ -96,6 +97,16 @@ function toneClass(item: FeedItem): string {
   if (item.actor === "secretary") return "text-tone-blue";
   if (item.actor === "boss") return "text-tone-violet";
   return "text-dim";
+}
+
+/** 时间线圆点的底色：秘书的事用蓝色，工单的事安静，异常才上色。 */
+function chipClass(item: FeedItem): string {
+  if (item.tone === "error") return "bg-danger/10 text-danger ring-danger/25";
+  if (item.tone === "warn") return "bg-tone-orange/10 text-tone-orange ring-tone-orange/25";
+  if (item.tone === "ok") return "bg-tone-green/10 text-tone-green ring-tone-green/25";
+  if (item.actor === "secretary") return "bg-tone-blue/[0.08] text-tone-blue ring-tone-blue/20";
+  if (item.actor === "boss") return "bg-tone-violet/10 text-tone-violet ring-tone-violet/25";
+  return "bg-card text-dim ring-edge";
 }
 
 function dayLabel(ms: number): string {
@@ -118,12 +129,12 @@ function hhmm(ms: number): string {
 }
 
 // ---------------------------------------------------------------------------
-// 页面
+// 面板
 // ---------------------------------------------------------------------------
 
 const PAGE = 200;
 
-export function DeskPage() {
+export function AssistantDesk() {
   const feed = useStore((s) => s.feed);
   const setFeed = useStore((s) => s.setFeed);
   const prependFeed = useStore((s) => s.prependFeed);
@@ -135,6 +146,7 @@ export function DeskPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const [away, setAway] = useState(false);
 
   useEffect(() => {
     void refreshAssistant();
@@ -157,6 +169,7 @@ export function DeskPage() {
   useEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
+    setAway(!stick.current);
   }, [shown.length]);
 
   const loadOlder = () => {
@@ -175,6 +188,18 @@ export function DeskPage() {
       .catch(toastError);
   };
 
+  const counts = useMemo(() => {
+    const by = (kinds: FeedKind[]) => feed.filter((x) => kinds.includes(x.kind)).length;
+    return {
+      all: feed.length,
+      decided: by(["directive", "proposal"]),
+      asked: by(["escalation"]),
+      dispatch: by(["dispatch", "intake", "brief"]),
+      report: by(["report", "letter", "verify", "close"]),
+      alert: by(["alert", "action"]),
+    } as Record<Filter, number>;
+  }, [feed]);
+
   const open = (a?.escalations ?? []).filter((e) => e.status === "open").length;
   const running =
     a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
@@ -182,57 +207,69 @@ export function DeskPage() {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* 顶栏：秘书此刻在做什么，一眼看完。 */}
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-edge px-4">
-          <Bot size={14} className="shrink-0 text-tone-blue" />
-          <span className="shrink-0 text-sm font-medium text-ink">秘书工作台</span>
-          <span className="truncate text-xs text-dim">
-            {[
-              `${running} 张在做`,
-              ...(queued > 0 ? [`${queued} 张排队`] : []),
-              ...(open > 0 ? [`${open} 件等你拍板`] : []),
-              ...(a?.metrics?.directives_today
-                ? [`今天替你拍板 ${a.metrics.directives_today} 次`]
-                : []),
-            ].join(" · ")}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* 这一栏的头：秘书此刻的节奏 + 筛选。主标题在顶栏，这里只说「现在」。 */}
+        <div className="flex shrink-0 items-center gap-2 px-4 pt-3">
+          <span className="flex items-center gap-1.5 rounded-full bg-ink/[0.045] px-2.5 py-1 text-[11px] text-dim">
+            <span
+              className={`size-1.5 rounded-full ${running > 0 ? "animate-pulse bg-tone-blue" : "bg-dim/60"}`}
+            />
+            {running > 0 ? `${running} 件在做` : "没有在做的"}
+            {queued > 0 && ` · ${queued} 件排队`}
+            {open > 0 && <span className="text-tone-orange">· {open} 件等你拍板</span>}
+          </span>
+          <span className="truncate text-[11px] text-dim">
+            它替你派活、跟进、拍板；这里记着每一步。
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-1">
-            <Button
-              size="sm"
-              variant="ghost"
+            <button
+              type="button"
               onClick={() =>
                 sendAssistantBriefing()
-                  .then((sent) =>
-                    toastOk(sent ? "秘书已把简报发到你们的对话里" : "这段时间没有值得汇报的事"),
-                  )
+                  .then((sent) => toastOk(sent ? "已经汇总到对话里了" : "这段时间没有需要汇报的事"))
                   .catch(toastError)
               }
+              className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+              title="让秘书把这段时间的工作汇总一段发到对话里"
             >
               <Megaphone size={12} />
-              现在汇报
-            </Button>
-            <Button size="sm" onClick={() => void openAssistantChat()}>
+              汇报一下
+            </button>
+            <button
+              type="button"
+              onClick={() => void openSecretaryChat()}
+              className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+            >
               <MessageSquare size={12} />
-              和秘书说话
-            </Button>
+              回到对话
+            </button>
           </span>
         </div>
 
-        {/* 筛选 */}
-        <div className="flex shrink-0 items-center gap-1 border-b border-edge px-4 py-1.5">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => setFilter(f.id)}
-              className={`rounded-md px-2 py-0.5 text-xs ${
-                filter === f.id ? "bg-ink/[0.08] font-medium text-ink" : "text-dim hover:text-ink"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+        {/* 筛选：做成一条能横扫的胶囊行，数量跟着走。 */}
+        <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {FILTERS.map((f) => {
+            const on = filter === f.id;
+            const n = counts[f.id];
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                aria-pressed={on}
+                className={`carter-press flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] transition-colors ${
+                  on
+                    ? "bg-ink text-[var(--accent-contrast)]"
+                    : "bg-ink/[0.045] text-dim hover:bg-ink/[0.08] hover:text-ink"
+                }`}
+              >
+                {f.label}
+                {n > 0 && (
+                  <span className={`tabular-nums ${on ? "opacity-70" : "text-dim/70"}`}>{n}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
         <div
@@ -240,20 +277,21 @@ export function DeskPage() {
           onScroll={(e) => {
             const el = e.currentTarget;
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            setAway(!stick.current);
           }}
           className="min-h-0 flex-1 overflow-y-auto"
         >
-          <div className="mx-auto max-w-3xl px-6 py-4">
+          <div className="mx-auto max-w-3xl px-6 pb-16 pt-1">
             {!loaded ? (
               <Loading />
             ) : shown.length === 0 ? (
-              <EmptyState icon={<Bot size={20} />} title="秘书还没有工作记录">
-                在「卡特助理」里交代一件事，或者配好观察源，它开始干活后每一步都会出现在这里。
+              <EmptyState icon={<Bot size={20} />} title="这里还空着">
+                在「和秘书说话」里交代一件事，或者配好观察源；它开始干活后，每一步都会落到这里。
               </EmptyState>
             ) : (
               <>
                 {more && filter === "all" && (
-                  <div className="mb-3 flex justify-center">
+                  <div className="mb-2 flex justify-center">
                     <Button size="sm" variant="ghost" onClick={loadOlder}>
                       <ChevronUp size={12} />
                       更早的记录
@@ -265,23 +303,25 @@ export function DeskPage() {
             )}
           </div>
         </div>
-        {!stick.current && shown.length > 0 && (
-          <div className="pointer-events-none relative">
-            <IconButton
-              title="回到最新"
-              className="pointer-events-auto absolute -top-10 right-6 bg-card shadow"
+        {away && shown.length > 0 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
+            <button
+              type="button"
               onClick={() => {
                 const el = scroller.current;
-                if (el) el.scrollTop = el.scrollHeight;
+                if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
                 stick.current = true;
+                setAway(false);
               }}
+              className="pointer-events-auto flex items-center gap-1 rounded-full bg-elevated px-3 py-1.5 text-[11px] font-medium text-ink shadow-lg ring-1 ring-edge"
             >
-              <ArrowDown size={14} />
-            </IconButton>
+              <ArrowDown size={12} />
+              回到最新
+            </button>
           </div>
         )}
       </div>
-      {deskTicket && <TicketDrawer id={deskTicket} onClose={() => setDeskTicket(null)} />}
+      {deskTicket && <TicketPanel id={deskTicket} onClose={() => setDeskTicket(null)} />}
     </div>
   );
 }
@@ -308,9 +348,10 @@ function Waterfall({
       rows.push(
         <div
           key={`d-${x.id}`}
-          className="sticky top-0 z-10 -mx-2 mb-2 mt-4 bg-base/90 px-2 py-1 text-[11px] font-medium text-dim backdrop-blur first:mt-0"
+          className="sticky top-0 z-10 -mx-2 mb-1 mt-4 flex items-center gap-2 bg-base/85 px-2 py-1.5 text-[11px] font-medium text-dim backdrop-blur first:mt-0"
         >
           {d}
+          <span className="h-px flex-1 bg-edge" />
         </div>,
       );
     }
@@ -331,31 +372,38 @@ function Entry({
   const Icon = KIND_ICON[x.kind] ?? Bell;
   const [open, setOpen] = useState(false);
   const body = x.body?.trim() ?? "";
-  const long = body.length > 160 || body.split("\n").length > 3;
+  const long = body.length > 180 || body.split("\n").length > 3;
   const selected = !!x.ticket && x.ticket === active;
+  const asked = x.kind === "escalation";
   return (
-    <div className="group relative flex gap-3 pb-3">
-      {/* 时间线：一根竖线串起所有条目。 */}
-      <div className="flex w-12 shrink-0 flex-col items-end pt-0.5">
-        <span className="text-[10px] tabular-nums text-dim" title={fullTime(x.at)}>
+    <div className="group relative flex gap-3">
+      {/* 时间线：一根竖线串起所有条目，时间是安静的那一列。 */}
+      <div className="flex w-10 shrink-0 justify-end pt-1.5">
+        <span className="text-[10px] tabular-nums text-dim/70" title={fullTime(x.at)}>
           {hhmm(x.at)}
         </span>
       </div>
       <div className="relative flex flex-col items-center">
         <span
-          className={`z-[1] flex size-6 items-center justify-center rounded-full bg-card ring-1 ring-edge ${toneClass(x)}`}
+          className={`z-[1] flex size-6 items-center justify-center rounded-full ring-1 ${chipClass(x)}`}
         >
           <Icon size={12} />
         </span>
-        <span className="absolute top-6 bottom-[-12px] w-px bg-edge group-last:hidden" />
+        <span className="absolute bottom-0 top-6 w-px bg-edge group-last:hidden" />
       </div>
       <div
-        className={`min-w-0 flex-1 rounded-lg px-3 py-2 ${
-          selected ? "bg-ink/[0.06]" : "bg-card"
-        } ${x.kind === "escalation" ? "ring-1 ring-tone-orange/40" : ""}`}
+        className={`mb-1.5 min-w-0 flex-1 rounded-lg px-3 py-2 transition-colors ${
+          selected
+            ? "bg-tone-blue/[0.07] ring-1 ring-tone-blue/25"
+            : asked
+              ? "bg-tone-orange/[0.06] ring-1 ring-tone-orange/25"
+              : "bg-card/60 hover:bg-card"
+        }`}
       >
         <div className="flex items-center gap-1.5 text-[12px]">
-          <span className="shrink-0 text-[10px] text-dim">{ACTOR_LABEL[x.actor]}</span>
+          <span className="shrink-0 text-[10px] uppercase tracking-wide text-dim/80">
+            {ACTOR_LABEL[x.actor]}
+          </span>
           <span className={`min-w-0 truncate font-medium ${toneClass(x)}`}>{x.title}</span>
           {x.ticket && (
             <button
@@ -370,7 +418,7 @@ function Entry({
         </div>
         {body && (
           <div
-            className={`mt-1 whitespace-pre-wrap break-words text-[12px] text-ink/85 ${
+            className={`mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink/80 ${
               long && !open ? "line-clamp-3" : ""
             }`}
           >
@@ -383,10 +431,10 @@ function Entry({
             onClick={() => setOpen((o) => !o)}
             className="mt-0.5 text-[11px] text-dim hover:text-ink"
           >
-            {open ? "收起" : "展开"}
+            {open ? "收起" : "展开全部"}
           </button>
         )}
-        {x.kind === "escalation" && x.escalation && <EscalationHint id={x.escalation} />}
+        {asked && x.escalation && <EscalationHint id={x.escalation} />}
       </div>
     </div>
   );
@@ -399,31 +447,32 @@ function EscalationHint({ id }: { id: string }) {
   if (e.status !== "open") {
     return (
       <div className="mt-1 text-[11px] text-dim">
-        {e.status === "answered" ? "已答复" : "已不再等待"}
+        {e.status === "answered" ? "你已经拍板了" : "已不再等待"}
       </div>
     );
   }
   return (
     <button
       type="button"
-      onClick={() => void openAssistantChat()}
-      className="mt-1.5 flex items-center gap-1 text-[11px] text-tone-orange hover:underline"
+      onClick={() => void openSecretaryChat()}
+      className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-tone-orange hover:underline"
     >
       <HandHelping size={11} />
-      等你拍板 —— 去对话里回复秘书
+      等你拍板 —— 回对话里给个准话
     </button>
   );
 }
 
 // ---------------------------------------------------------------------------
-// 工单抽屉：这张工单的来龙去脉
+// 工单详情：这张工单的来龙去脉
 // ---------------------------------------------------------------------------
 
-function TicketDrawer({ id, onClose }: { id: string; onClose: () => void }) {
+function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
   const t: AssistantTicket | undefined = useStore((s) =>
     s.assistant?.tickets.find((x) => x.id === id),
   );
   const [items, setItems] = useState<FeedItem[] | null>(null);
+  const [full, setFull] = useState(false);
   const feedLen = useStore((s) => s.feed.length);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: 工作流有新条目时重拉
@@ -431,11 +480,16 @@ function TicketDrawer({ id, onClose }: { id: string; onClose: () => void }) {
     getAssistantFeed({ ticket: id, limit: 200 }).then(setItems).catch(toastError);
   }, [id, feedLen]);
 
+  const evidence = t?.evidence;
+  const checksOk = evidence?.checks.filter((c) => c.ok).length ?? 0;
+
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col border-l border-edge bg-sidebar">
+    <aside className="flex w-[min(400px,45%)] shrink-0 flex-col border-l border-edge bg-sidebar">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-edge px-3">
-        <ListChecks size={13} className="shrink-0 text-dim" />
-        <span className="min-w-0 truncate text-sm font-medium">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-tone-violet/10 text-tone-violet">
+          <ListChecks size={13} />
+        </span>
+        <span className="min-w-0 truncate text-[13px] font-semibold">
           {t ? `#${t.number} ${t.title}` : "工单"}
         </span>
         {t && <Badge tone={TICKET_STATUS_TONE[t.status]}>{TICKET_STATUS_LABEL[t.status]}</Badge>}
@@ -443,82 +497,116 @@ function TicketDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           <X size={13} />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {t ? (
           <>
-            <section className="space-y-1 text-[12px]">
-              <div className="text-[11px] text-dim">任务</div>
-              <div className="whitespace-pre-wrap break-words">{t.task}</div>
-              {t.acceptance && t.acceptance.length > 0 && (
-                <>
-                  <div className="pt-1 text-[11px] text-dim">验收</div>
-                  <ul className="list-disc pl-4">
-                    {t.acceptance.map((x) => (
-                      <li key={x}>{x}</li>
+            <section className="space-y-2 text-[12px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-dim">
+                <span className="mono max-w-full truncate" title={t.cwd}>
+                  {t.cwd}
+                </span>
+                <span>·</span>
+                <span>第 {t.runs} 次开工</span>
+                <span>·</span>
+                <span>{relTime(t.updated_at)}更新</span>
+              </div>
+              <p className="whitespace-pre-wrap break-words leading-relaxed text-ink">{t.task}</p>
+              {(t.acceptance ?? []).length > 0 && (
+                <div>
+                  <div className="mb-1 text-[11px] font-medium text-dim">验收标准</div>
+                  <ul className="space-y-0.5">
+                    {(t.acceptance ?? []).map((x) => (
+                      <li key={x} className="flex gap-1.5 leading-relaxed">
+                        <ListChecks size={11} className="mt-1 shrink-0 text-dim" />
+                        <span>{x}</span>
+                      </li>
                     ))}
                   </ul>
-                </>
-              )}
-              <div className="pt-1 text-[11px] text-dim">
-                在 <span className="mono">{t.cwd}</span> · 第 {t.runs} 次开工 · 更新于{" "}
-                {relTime(t.updated_at)}
-              </div>
-              {t.summary && (
-                <>
-                  <div className="pt-1 text-[11px] text-dim">最近汇报</div>
-                  <div className="whitespace-pre-wrap break-words">{t.summary}</div>
-                </>
-              )}
-              {t.evidence && (
-                <div className="text-[11px] text-dim">
-                  证据：
-                  {[
-                    t.evidence.checks.filter((c) => c.ok).length > 0 &&
-                      `${t.evidence.checks.filter((c) => c.ok).length} 条检查通过`,
-                    t.evidence.changes.length > 0 && `改了 ${t.evidence.changes.length} 个文件`,
-                    t.evidence.note,
-                  ]
-                    .filter(Boolean)
-                    .join("；") || "无"}
                 </div>
               )}
             </section>
+            {t.summary && (
+              <section>
+                <div className="mb-1 text-[11px] font-medium text-dim">最近一次汇报</div>
+                <p className="whitespace-pre-wrap break-words rounded-lg bg-card px-3 py-2 text-[12px] leading-relaxed">
+                  {t.summary}
+                </p>
+              </section>
+            )}
+            {evidence && (
+              <section>
+                <div className="mb-1 text-[11px] font-medium text-dim">核对过的证据</div>
+                <div className="space-y-1 text-[11px]">
+                  {evidence.checks.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <BadgeCheck
+                        size={12}
+                        className={
+                          checksOk === evidence.checks.length
+                            ? "text-tone-green"
+                            : "text-tone-orange"
+                        }
+                      />
+                      {checksOk}/{evidence.checks.length} 条检查通过
+                    </div>
+                  )}
+                  {evidence.changes.length > 0 && (
+                    <div className="text-dim">改了 {evidence.changes.length} 个文件</div>
+                  )}
+                  {evidence.note && <div className="text-dim">{evidence.note}</div>}
+                </div>
+              </section>
+            )}
             {t.session_id && (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="w-full"
-                onClick={() => t.session_id && openSession(t.session_id)}
-              >
-                <MessageSquare size={12} />
-                看它的执行对话（只读）
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="flex-1"
+                  onClick={() => t.session_id && openSession(t.session_id)}
+                >
+                  <MessageSquare size={12} />
+                  看执行对话（只读）
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setFull(true)}>
+                  全屏
+                </Button>
+              </div>
             )}
           </>
         ) : (
           <div className="text-[12px] text-dim">这张工单已经被清理，只剩下工作记录。</div>
         )}
         <section>
-          <div className="mb-1.5 text-[11px] text-dim">来龙去脉</div>
+          <div className="mb-1.5 text-[11px] font-medium text-dim">来龙去脉</div>
           {!items ? (
             <Loading />
           ) : items.length === 0 ? (
             <div className="text-[12px] text-dim">没有记录。</div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="relative space-y-1.5 border-l border-edge pl-3">
               {items.map((x) => {
                 const Icon = KIND_ICON[x.kind] ?? Bell;
                 return (
-                  <div key={x.id} className="rounded-md bg-card px-2 py-1.5 text-[11px]">
+                  <div key={x.id} className="relative text-[11px]">
+                    <span
+                      className={`absolute -left-[18px] top-1 flex size-3.5 items-center justify-center rounded-full ring-1 ${chipClass(x)}`}
+                    >
+                      <Icon size={8} />
+                    </span>
                     <div className="flex items-center gap-1.5">
-                      <Icon size={11} className={toneClass(x)} />
-                      <span className={`min-w-0 truncate ${toneClass(x)}`}>{x.title}</span>
-                      <span className="ml-auto shrink-0 text-dim" title={fullTime(x.at)}>
+                      <span className={`min-w-0 truncate font-medium ${toneClass(x)}`}>
+                        {x.title}
+                      </span>
+                      <span
+                        className="ml-auto shrink-0 tabular-nums text-dim/70"
+                        title={fullTime(x.at)}
+                      >
                         {hhmm(x.at)}
                       </span>
                     </div>
                     {x.body && (
-                      <div className="mt-0.5 line-clamp-4 whitespace-pre-wrap break-words text-ink/80">
+                      <div className="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words leading-relaxed text-ink/70">
                         {x.body}
                       </div>
                     )}
@@ -529,6 +617,19 @@ function TicketDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           )}
         </section>
       </div>
+      {full && t && (
+        <Modal title={`#${t.number} ${t.title}`} onClose={() => setFull(false)} width={720}>
+          <div className="space-y-3 text-[13px]">
+            <p className="whitespace-pre-wrap break-words leading-relaxed">{t.task}</p>
+            {t.summary && (
+              <div>
+                <div className="mb-1 text-[11px] font-medium text-dim">它报的结果</div>
+                <MarkdownBlock text={t.summary} />
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
     </aside>
   );
 }

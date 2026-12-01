@@ -48,11 +48,16 @@ pub fn due(state: &State, now: u64) -> bool {
 }
 
 /// 拼一段简报。`None` = 这段时间没有值得说的事。
+///
+/// **只看这段时间真动过的工单。** 到了点、但这段时间一张工单都没动（没有派出、
+/// 没有收尾、没有替你拍板、没有异常、也没有新请示），就整段不发 —— 简报讲的是
+/// 「这段时间发生了什么」，不是「现在系统里有什么」。之前按全量状态拼，一张很久
+/// 以前做完、一直没划掉的工单会让它每次都发同一段话。
 pub fn compose(state: &State, items: &[FeedItem]) -> Option<String> {
-    let done: Vec<&FeedItem> = items
-        .iter()
-        .filter(|x| x.kind == FeedKind::Close || (x.kind == FeedKind::Verify && x.tone == "ok"))
-        .collect();
+    // 这段时间里出现过的工作条目。工单状态只用来取标题与结论，是否算数看它有没有条目。
+    let touched: std::collections::HashSet<&str> =
+        items.iter().filter_map(|x| x.ticket.as_deref()).collect();
+    let done: Vec<&FeedItem> = items.iter().filter(|x| x.kind == FeedKind::Close).collect();
     let decided: Vec<&FeedItem> = items
         .iter()
         .filter(|x| x.kind == FeedKind::Directive)
@@ -62,16 +67,26 @@ pub fn compose(state: &State, items: &[FeedItem]) -> Option<String> {
         .filter(|x| x.kind == FeedKind::Dispatch)
         .collect();
     let alerts: Vec<&FeedItem> = items.iter().filter(|x| x.kind == FeedKind::Alert).collect();
-    let open: Vec<_> = state.escalations.iter().filter(|e| e.is_open()).collect();
-    let stuck: Vec<_> = state
-        .tickets
+    // 请示也只认这段时间新开的那几条。
+    let open: Vec<_> = items
         .iter()
-        .filter(|t| matches!(t.status, TicketStatus::Blocked | TicketStatus::Failed))
+        .filter(|x| x.kind == FeedKind::Escalation)
+        .filter_map(|x| {
+            let id = x.escalation.as_deref()?;
+            state.escalations.iter().find(|e| e.id == id && e.is_open())
+        })
         .collect();
     let ready: Vec<_> = state
         .tickets
         .iter()
         .filter(|t| t.status == TicketStatus::Ready && !t.ignored)
+        .filter(|t| touched.contains(t.id.as_str()))
+        .collect();
+    let stuck: Vec<_> = state
+        .tickets
+        .iter()
+        .filter(|t| matches!(t.status, TicketStatus::Blocked | TicketStatus::Failed))
+        .filter(|t| touched.contains(t.id.as_str()))
         .collect();
     let running = state.tickets.iter().filter(|t| t.status.running()).count();
 
@@ -157,6 +172,31 @@ mod tests {
         assert!(compose(&s, &[]).is_none());
     }
 
+    /// 到了点、但这段时间没有任何工单动静：不发。哪怕系统里还挂着一张老早做完、
+    /// 一直没划掉的工单 —— 简报讲这段时间发生了什么，不是复述状态。
+    #[test]
+    fn no_ticket_activity_means_no_briefing() {
+        let mut s = State::default();
+        s.ensure_defaults();
+        let id = s.open_ticket(
+            &crate::assistant::tests::source(),
+            "r",
+            "修登录",
+            "x",
+            vec![],
+        );
+        s.ticket_mut(&id).unwrap().status = TicketStatus::Ready;
+        assert!(compose(&s, &[]).is_none());
+
+        // 这段时间只来了新事件、什么都没派、没做完：也不发。
+        let items = vec![FeedItem::new(
+            FeedKind::Intake,
+            FeedActor::Secretary,
+            "看一眼 · 没有可接的",
+        )];
+        assert!(compose(&s, &items).is_none());
+    }
+
     #[test]
     fn a_briefing_groups_the_work() {
         let mut s = State::default();
@@ -174,12 +214,14 @@ mod tests {
             t.summary = Some("改好了，测试通过".into());
         }
         let items = vec![
-            FeedItem::new(FeedKind::Dispatch, FeedActor::Secretary, "派单 · 修登录"),
+            FeedItem::new(FeedKind::Dispatch, FeedActor::Secretary, "派单 · 修登录")
+                .ticket(&id, "#1 修登录"),
             FeedItem::new(
                 FeedKind::Directive,
                 FeedActor::Secretary,
                 "替你拍板 · #1 用方案 A",
-            ),
+            )
+            .ticket(&id, "#1 修登录"),
         ];
         let text = compose(&s, &items).unwrap();
         assert!(text.starts_with(BRIEFING_MARK));

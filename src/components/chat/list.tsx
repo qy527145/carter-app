@@ -1,11 +1,22 @@
-import { ArrowDown, Bot, Eraser, Radar } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { getAssistantEpisode, newAssistantEpisode } from "../../lib/api";
+import {
+  Activity,
+  ArrowDown,
+  ArrowUpRight,
+  Bot,
+  Eraser,
+  Megaphone,
+  MessageSquare,
+  Radar,
+  Settings2,
+} from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { getAssistantEpisode, newAssistantEpisode, sendAssistantBriefing } from "../../lib/api";
 import { fullTime } from "../../lib/format";
 import { displayName, modelTitle, useModelCatalog } from "../../lib/modelLabel";
 import { ASSISTANT_CHAT_ID, fork, regenerate, retryReply } from "../../lib/sessionOps";
-import { toastError } from "../../lib/toast";
+import { toastError, toastOk } from "../../lib/toast";
 import { historyToTurns, type Turn, useStore } from "../../store";
+import { IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Panel";
 import { CursorLine } from "./fragments";
 import { TurnList } from "./turns";
@@ -239,71 +250,101 @@ function PastEpisodes({ onGrow }: { onGrow: () => void }) {
 function AssistantEmptyState() {
   const setDraft = useStore((s) => s.setComposerDraft);
   return (
-    <div className="flex flex-col items-center py-20 text-center">
-      <div className="mb-5 flex size-11 items-center justify-center rounded-xl bg-ink text-[var(--accent-contrast)]">
-        <Radar size={22} />
+    <div className="flex flex-col items-center px-2 py-16 text-center">
+      <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-tone-blue/10 text-tone-blue ring-1 ring-tone-blue/15">
+        <Radar size={24} />
       </div>
-      <div className="mb-1.5 text-[22px] font-semibold tracking-tight">卡特助理</div>
-      <div className="mb-5 text-sm text-dim">
-        我是你的秘书。把事情交给我，我来派人做、跟进、替你拍板；只有需要你定的事才会来问你。
-        我在做什么，随时可以去「秘书工作台」看。
+      <div className="mb-1 text-[20px] font-semibold tracking-tight">我是你的秘书</div>
+      <div className="mb-6 max-w-md text-[13px] leading-relaxed text-dim">
+        把事交给我：我来派人做、跟进、拍板。只有必须你定的事，我才会来问；
+        平时隔一阵给你一份汇总。我做的每一步，切到「秘书在做什么」都看得到。
       </div>
-      <div className="flex w-full max-w-md flex-col gap-1.5">
-        {ASSISTANT_EXAMPLES.map((x) => (
-          <button
-            key={x}
-            onClick={() => setDraft(x)}
-            className="rounded-lg border border-edge px-3 py-2 text-left text-sm text-dim transition-colors hover:bg-ink/5 hover:text-ink"
-          >
-            {x}
-          </button>
-        ))}
+      <div className="w-full max-w-md">
+        <div className="mb-1.5 text-left text-[11px] font-medium text-dim">可以这样交代</div>
+        <div className="flex flex-col gap-1.5">
+          {ASSISTANT_EXAMPLES.map((x) => (
+            <button
+              key={x}
+              onClick={() => setDraft(x)}
+              className="group flex items-center gap-2 rounded-lg border border-edge bg-card px-3 py-2 text-left text-[13px] text-dim transition-colors hover:border-edge-strong hover:text-ink"
+            >
+              <span className="min-w-0 flex-1">{x}</span>
+              <ArrowUpRight
+                size={12}
+                className="shrink-0 text-dim/50 transition-colors group-hover:text-ink"
+              />
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
 }
 
-/** 老板 ↔ 秘书对话的顶部条：秘书手上有几件事、几件等你拍板，去工作台 / 设置的入口。 */
+/**
+ * 顶部条：左边是「谁在跟你说话」，中间是药丸切换（和秘书说话 / 秘书在做什么），
+ * 右边是这一刻能做的事。
+ *
+ * 两栏共用这一条 —— 换栏时标题、角标、动作都在原地，只有下面的内容换掉。
+ * 之前工作台是一个独立菜单页，老板想知道「它到底在干嘛」得先离开对话再走回去，
+ * 一来一回就把对话里的上下文丢了。
+ */
 export function AssistantHeader() {
   const a = useStore((s) => s.assistant);
+  const tab = useStore((s) => s.assistantTab);
   const setView = useStore((s) => s.setView);
   const [confirmNew, setConfirmNew] = useState(false);
   const running =
     a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
+  const queued = a?.tickets.filter((t) => t.status === "queued").length ?? 0;
   const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
-  const facts = a
-    ? [
-        "你的秘书",
-        ...(a.settings.paused ? ["已暂停"] : []),
-        ...(running > 0 ? [`手上 ${running} 件事在做`] : ["手上没有在做的事"]),
-        ...(asks > 0 ? [`${asks} 件等你拍板`] : []),
-      ]
-    : [];
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-edge px-4">
-      <Radar size={14} className="shrink-0 text-tone-blue" />
-      <span className="shrink-0 text-sm font-medium text-ink">卡特助理</span>
-      <span className="truncate text-xs text-dim">{facts.join(" · ")}</span>
-      <button
-        onClick={() => setConfirmNew(true)}
-        title="之前的对话整理成纪要，不再进上下文"
-        className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-dim transition-colors hover:bg-ink/5 hover:text-ink"
-      >
-        <Eraser size={12} />
-        开新一期
-      </button>
-      <button
-        onClick={() => setView("desk")}
-        className="shrink-0 rounded-md px-2 py-1 text-xs text-dim transition-colors hover:bg-ink/5 hover:text-ink"
-      >
-        看它在做什么
-      </button>
-      <button
-        onClick={() => setView("assistant")}
-        className="shrink-0 rounded-md px-2 py-1 text-xs text-dim transition-colors hover:bg-ink/5 hover:text-ink"
-      >
-        设置
-      </button>
+    <div className="flex h-11 shrink-0 items-center gap-3 border-b border-edge px-4">
+      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-tone-blue/10 text-tone-blue">
+        <Radar size={15} />
+      </span>
+      <div className="min-w-0 shrink-0">
+        <div className="flex items-baseline gap-1.5">
+          <span className="text-[13px] font-semibold leading-tight text-ink">卡特助理</span>
+          {a?.settings.paused && (
+            <span className="rounded bg-ink/[0.06] px-1 text-[10px] text-dim">已暂停</span>
+          )}
+        </div>
+        <div className="truncate text-[11px] leading-tight text-dim">
+          {asks > 0
+            ? `${asks} 件等你拍板`
+            : running > 0
+              ? `手上 ${running} 件在做${queued > 0 ? `，${queued} 件排队` : ""}`
+              : "手上没有在做的事"}
+        </div>
+      </div>
+      <AssistantTabs />
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {tab === "desk" ? (
+          <IconButton
+            title="让秘书现在汇总一段汇报到对话里"
+            aria-label="现在汇报"
+            onClick={() =>
+              sendAssistantBriefing()
+                .then((sent) => toastOk(sent ? "已经汇总到对话里了" : "这段时间没有值得汇报的事"))
+                .catch(toastError)
+            }
+          >
+            <Megaphone size={15} />
+          </IconButton>
+        ) : (
+          <IconButton
+            title="之前的对话整理成纪要，不再进上下文"
+            aria-label="开新一期"
+            onClick={() => setConfirmNew(true)}
+          >
+            <Eraser size={15} />
+          </IconButton>
+        )}
+        <IconButton title="秘书的设置" aria-label="秘书的设置" onClick={() => setView("assistant")}>
+          <Settings2 size={15} />
+        </IconButton>
+      </div>
       {confirmNew && (
         <ConfirmDialog
           title="开新一期对话"
@@ -320,6 +361,61 @@ export function AssistantHeader() {
             newAssistantEpisode().catch(toastError);
           }}
         />
+      )}
+    </div>
+  );
+}
+
+/** 药丸切换：老板视角 ↔ 秘书视角。数字跟在这一栏上，切过去就知道该看什么。 */
+function AssistantTabs() {
+  const tab = useStore((s) => s.assistantTab);
+  const setTab = useStore((s) => s.setAssistantTab);
+  const a = useStore((s) => s.assistant);
+  const running =
+    a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
+  const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
+  const item = (id: "chat" | "desk", icon: ReactNode, label: string, badge?: ReactNode) => (
+    <button
+      key={id}
+      type="button"
+      role="tab"
+      aria-selected={tab === id}
+      onClick={() => setTab(id)}
+      className={`carter-press flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] transition-colors ${
+        tab === id ? "bg-elevated font-medium text-ink shadow-soft" : "text-dim hover:text-ink"
+      }`}
+    >
+      {icon}
+      {label}
+      {badge}
+    </button>
+  );
+  return (
+    <div
+      role="tablist"
+      aria-label="切换视角"
+      className="ml-1 flex shrink-0 items-center gap-0.5 rounded-full bg-ink/[0.045] p-0.5"
+    >
+      {item(
+        "chat",
+        <MessageSquare size={12} />,
+        "和秘书说话",
+        asks > 0 && (
+          <span className="min-w-4 rounded-full bg-tone-orange px-1 text-center text-[10px] font-medium leading-4 text-white">
+            {asks}
+          </span>
+        ),
+      )}
+      {item(
+        "desk",
+        <Activity size={12} />,
+        "秘书在做什么",
+        running > 0 && (
+          <span className="flex items-center gap-1 text-[10px] tabular-nums text-dim">
+            <span className="size-1.5 animate-pulse rounded-full bg-tone-blue" />
+            {running}
+          </span>
+        ),
       )}
     </div>
   );

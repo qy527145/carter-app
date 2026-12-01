@@ -1,5 +1,7 @@
-// 老板 ↔ 秘书对话里，秘书记进来的两种卡片：
+// 老板 ↔ 秘书对话里，秘书记进来的几种卡片：
 //
+// * 做完了（`【助理汇报】做完了 · #3 修登录`，归属带 `done`）：一段汇总打头，
+//   「看详情」把完整过程渲染出来。老板默认只看结论，要查随时展开。
 // * 请示（`【助理汇报】等你拍板 · …（请示 esc_…）`）：秘书拿不准、要老板拍板的一件事。
 //   选项画成按钮，点了 = 老板的批示，交给秘书转达给工单 —— 老板不直接碰工单。
 // * 简报（`【秘书简报】`）：秘书定期汇总的工作。
@@ -7,27 +9,180 @@
 // 其它旧格式的汇报（老版本留在历史里的「待查看 · #3」之类）只画成一条安静的记录，
 // 不再给「打开工单对话」与回答框：那会让老板绕过秘书直接指挥工单。
 
-import { Bot, Check, HandHelping, Megaphone } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowUpRight,
+  Bot,
+  Check,
+  ChevronRight,
+  HandHelping,
+  ListChecks,
+  Megaphone,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { answerAssistantEscalation } from "../../lib/api";
 import { isImeComposing } from "../../lib/ime";
+import { openAssistantDesk } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { Modal } from "../ui/Panel";
 
 export const BRIEFING_MARK = "【秘书简报】";
+export const REPORT_MARK = "【助理汇报】";
+export const DETAILS_MARK = "【详情】";
 
 /** 正文末尾的「（请示 esc_…）」。 */
 export function escalationIdOf(text: string): string | null {
   return /（请示 (esc_[^）\s]+)）\s*$/.exec(text)?.[1] ?? null;
 }
 
+/** 渲染一段 Markdown（详情、工单结论都走它）。样式沿用对话正文的 `.carter-md`。 */
+export function MarkdownBlock({ text }: { text: string }) {
+  const components = useMemo(
+    () => ({
+      a: (props: { href?: string; children?: React.ReactNode }) => (
+        <a
+          href={props.href}
+          target="_blank"
+          rel="noreferrer"
+          className="text-tone-blue hover:underline"
+        >
+          {props.children}
+        </a>
+      ),
+    }),
+    [],
+  );
+  return (
+    <div className="carter-md text-[13px] leading-relaxed">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
+/** 标题行统一的样子：一个小图标 + 一句话 + 右侧动作。 */
+function CardHead({
+  tone,
+  icon,
+  title,
+  action,
+}: {
+  tone: "green" | "orange" | "blue" | "dim";
+  icon: React.ReactNode;
+  title: string;
+  action?: React.ReactNode;
+}) {
+  const color =
+    tone === "green"
+      ? "text-tone-green"
+      : tone === "orange"
+        ? "text-tone-orange"
+        : tone === "blue"
+          ? "text-tone-blue"
+          : "text-dim";
+  return (
+    <div className={`flex items-center gap-1.5 text-[12px] font-medium ${color}`}>
+      <span className="shrink-0">{icon}</span>
+      <span className="min-w-0 truncate">{title}</span>
+      {action && <span className="ml-auto flex shrink-0 items-center gap-1">{action}</span>}
+    </div>
+  );
+}
+
+function Inline({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex items-center gap-0.5 rounded px-1 py-0.5 font-normal text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * 一件事做完了。默认只有结论那一段 —— 老板日常要的就是「做没做完、结果如何」；
+ * 「看详情」里是任务、验收、它报的结果和核对过的证据。
+ */
+export function CompletionTurn({ text, ticketId }: { text: string; ticketId: string }) {
+  const [detail, setDetail] = useState(false);
+  const rest = text.slice(REPORT_MARK.length);
+  const cut = rest.indexOf("\n");
+  const title = cut < 0 ? rest : rest.slice(0, cut);
+  const after = cut < 0 ? "" : rest.slice(cut + 1);
+  const dcut = after.indexOf(DETAILS_MARK);
+  const summary = (dcut < 0 ? after : after.slice(0, dcut)).trim();
+  const details = dcut < 0 ? "" : after.slice(dcut + DETAILS_MARK.length).trim();
+  const ticketLabel = title.split(" · ").slice(1).join(" · ");
+  const dropped = title.startsWith("这件不用做");
+  return (
+    <div className="rounded-xl border border-edge bg-card px-3.5 py-3">
+      <CardHead
+        tone={dropped ? "dim" : "green"}
+        icon={
+          dropped ? (
+            <Check size={12} className="shrink-0" />
+          ) : (
+            <span className="flex size-4 items-center justify-center rounded-full bg-tone-green/15 text-tone-green">
+              <Check size={10} strokeWidth={3} />
+            </span>
+          )
+        }
+        title={title}
+        action={
+          <>
+            {details && (
+              <Inline onClick={() => setDetail(true)}>
+                看详情
+                <ChevronRight size={11} />
+              </Inline>
+            )}
+            <Inline onClick={() => void openAssistantDesk(ticketId)}>
+              <ListChecks size={11} />
+              工单
+            </Inline>
+          </>
+        }
+      />
+      {summary && (
+        <p className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink">
+          {summary}
+        </p>
+      )}
+      {detail && (
+        <Modal title={title} onClose={() => setDetail(false)} width={680}>
+          <div className="space-y-3">
+            <MarkdownBlock text={details || summary} />
+            <div className="flex justify-end gap-2 border-t border-edge pt-3">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setDetail(false);
+                  void openAssistantDesk(ticketId);
+                }}
+              >
+                <ListChecks size={12} />
+                在工作台看这张工单
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {ticketLabel && <div className="sr-only">{ticketLabel}</div>}
+    </div>
+  );
+}
+
 /** 秘书的请示卡片。 */
 export function EscalationTurn({ id, fallback }: { id: string; fallback: string }) {
   const e = useStore((s) => s.assistant?.escalations?.find((x) => x.id === id));
-  const setView = useStore((s) => s.setView);
-  const setDeskTicket = useStore((s) => s.setDeskTicket);
   const [picked, setPicked] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,35 +227,31 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
   return (
     <div
       className={`rounded-xl border bg-card px-3.5 py-3 ${
-        open ? "border-tone-orange/50" : "border-edge"
+        open ? "border-tone-orange/45" : "border-edge"
       }`}
     >
-      <div className="flex items-center gap-1.5 text-xs font-medium text-tone-orange">
-        <HandHelping size={12} className="shrink-0" />
-        <span className="truncate">
-          {open ? "等你拍板" : e.status === "answered" ? "你已拍板" : "已不再等待"} ·{" "}
-          {e.ticket_label}
-        </span>
-        {e.ticket && (
-          <button
-            type="button"
-            onClick={() => {
-              setDeskTicket(e.ticket);
-              setView("desk");
-            }}
-            className="ml-auto shrink-0 rounded px-1.5 py-0.5 font-normal text-dim hover:bg-ink/5 hover:text-ink"
-          >
-            在工作台看来龙去脉
-          </button>
-        )}
-      </div>
-      <div className="mt-1.5 space-y-1.5 text-sm">
-        <p className="whitespace-pre-wrap break-words text-ink">{e.brief.situation}</p>
-        <p className="whitespace-pre-wrap break-words">
-          <span className="text-dim">我的建议：</span>
-          <span className="font-medium">{e.brief.proposal}</span>
+      <CardHead
+        tone={open ? "orange" : "dim"}
+        icon={<HandHelping size={12} className="shrink-0" />}
+        title={`${open ? "等你拍板" : e.status === "answered" ? "你已拍板" : "已不再等待"} · ${e.ticket_label}`}
+        action={
+          e.ticket && (
+            <Inline onClick={() => void openAssistantDesk(e.ticket)}>
+              来龙去脉
+              <ArrowUpRight size={11} />
+            </Inline>
+          )
+        }
+      />
+      <div className="mt-2 space-y-1.5 text-[13px]">
+        <p className="whitespace-pre-wrap break-words leading-relaxed text-ink">
+          {e.brief.situation}
         </p>
-        <p className="text-xs text-dim">你不管的话：{e.brief.if_silent}</p>
+        <p className="rounded-lg bg-tone-orange/[0.06] px-2.5 py-1.5 whitespace-pre-wrap break-words leading-relaxed">
+          <span className="text-[11px] text-dim">我的建议 </span>
+          <span className="font-medium text-ink">{e.brief.proposal}</span>
+        </p>
+        <p className="text-[11px] text-dim">你不管的话：{e.brief.if_silent}</p>
       </div>
       {open ? (
         <div className="mt-2 space-y-1.5">
@@ -146,7 +297,7 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
           </div>
         </div>
       ) : (
-        answered && <div className="mt-2 text-xs text-dim">你的批示：{answered}</div>
+        answered && <div className="mt-2 text-[11px] text-dim">你的批示：{answered}</div>
       )}
     </div>
   );
@@ -158,45 +309,39 @@ export function BriefingTurn({ text }: { text: string }) {
   const cut = rest.indexOf("\n");
   const title = cut < 0 ? rest : rest.slice(0, cut);
   const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
-  const setView = useStore((s) => s.setView);
   return (
-    <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
-      <div className="flex items-center gap-1.5 text-xs font-medium text-tone-blue">
-        <Megaphone size={12} className="shrink-0" />
-        <span className="truncate">秘书简报 · {title}</span>
-        <button
-          type="button"
-          onClick={() => setView("desk")}
-          className="ml-auto shrink-0 rounded px-1.5 py-0.5 font-normal text-dim hover:bg-ink/5 hover:text-ink"
-        >
-          看工作台
-        </button>
-      </div>
-      {body && (
-        <div className="mt-1 whitespace-pre-wrap break-words text-sm text-ink">
-          {body.replace(/\*\*(.+?)\*\*/g, "$1")}
-        </div>
-      )}
+    <div className="rounded-xl border border-edge bg-card px-3.5 py-3">
+      <CardHead
+        tone="blue"
+        icon={<Megaphone size={12} className="shrink-0" />}
+        title={`秘书简报 · ${title}`}
+        action={
+          <Inline onClick={() => void openAssistantDesk()}>
+            看工作台
+            <ArrowUpRight size={11} />
+          </Inline>
+        }
+      />
+      {body && <div className="mt-1.5">{<MarkdownBlock text={body} />}</div>}
     </div>
   );
 }
 
 /** 老版本留在历史里的工单汇报：只读，一条安静的记录。 */
 export function LegacyReportTurn({ title, body }: { title: string; body: string }) {
-  const setView = useStore((s) => s.setView);
   return (
     <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
-      <div className="flex items-center gap-1.5 text-xs font-medium text-dim">
-        <Bot size={12} className="shrink-0" />
-        <span className="truncate">{title}</span>
-        <button
-          type="button"
-          onClick={() => setView("desk")}
-          className="ml-auto shrink-0 rounded px-1.5 py-0.5 font-normal hover:bg-ink/5 hover:text-ink"
-        >
-          看工作台
-        </button>
-      </div>
+      <CardHead
+        tone="dim"
+        icon={<Bot size={12} className="shrink-0" />}
+        title={title}
+        action={
+          <Inline onClick={() => void openAssistantDesk()}>
+            看工作台
+            <ArrowUpRight size={11} />
+          </Inline>
+        }
+      />
       {body && <div className="mt-1 whitespace-pre-wrap break-words text-sm text-ink">{body}</div>}
     </div>
   );

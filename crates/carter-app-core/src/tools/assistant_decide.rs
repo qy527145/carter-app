@@ -744,33 +744,30 @@ impl SupervisorTool {
             }
         };
         let now = now_ms();
-        let _ = self.shell.assistant.with(|s| {
-            if let Some(x) = s.ticket_mut(&t.id) {
-                x.status = status;
-                x.question = None;
-                x.options.clear();
-                x.wait = None;
-                x.pending.clear();
-                x.open_directive = None;
-                x.updated_at = now;
+        let closed = self.shell.assistant.with(|s| {
+            let x = s.ticket_mut(&t.id)?;
+            x.status = status;
+            x.question = None;
+            x.options.clear();
+            x.wait = None;
+            x.pending.clear();
+            x.open_directive = None;
+            x.updated_at = now;
+            // 秘书记的收尾理由比工单最后那句汇报更接近老板想看的结论。
+            if !reason.trim().is_empty() {
+                x.summary = Some(reason.trim().to_string());
             }
+            Some(x.clone())
         });
         self.shell.assistant.ledger.append(
             &LedgerEntry::new(LedgerKind::Outcome, Actor::Supervisor)
                 .ticket(t.id.clone())
                 .data(json!({ "verdict": verdict, "reason": reason })),
         );
-        crate::assistant::runtime::feed(
-            &self.shell,
-            crate::assistant::runtime::ticket_feed(
-                &t,
-                crate::assistant::feed::FeedKind::Close,
-                crate::assistant::feed::FeedActor::Secretary,
-                format!("收尾 · {}（{}）", t.label(), status.label()),
-            )
-            .body(reason.clone())
-            .tone("ok"),
-        );
+        // 收尾 = 这件事有了结论：立刻汇报给老板（工作台那一笔也由它去记）。
+        if let Ok(Some(x)) = closed {
+            crate::assistant::chat::push_completion(&self.shell, &x);
+        }
         ToolResult::ok(format!("{} 已标为{}。", t.label(), status.label()))
     }
 

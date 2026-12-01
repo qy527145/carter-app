@@ -2011,16 +2011,8 @@ async fn on_idle(shell: &Arc<AppShell>, session_id: &str) {
                     ),
                 );
             } else if t.status == TicketStatus::Dropped {
-                feed(
-                    shell,
-                    ticket_feed(
-                        t,
-                        super::feed::FeedKind::Close,
-                        super::feed::FeedActor::Worker,
-                        format!("无需处理 · {}", t.label()),
-                    )
-                    .body(t.summary.clone().unwrap_or_default()),
-                );
+                // 判定不用做也算「这件事有了结论」，立刻说一声；老板不用等简报。
+                super::chat::push_completion(shell, t);
             }
         }
     }
@@ -2111,10 +2103,16 @@ pub(crate) fn ticket_feed(
 
 /// 一张工单停在了要人看一眼的状态（值守关着、或者做完了）。
 ///
-/// **不往老板的对话里写。** 工单是秘书的下属，它的汇报进秘书的工作流；需要老板拍板的
-/// 由秘书整理成一条请示（[`escalate_ticket`]），做完的进下一次简报。
+/// 做完了的立刻汇报给老板；其余的进秘书的工作流。需要老板拍板的由秘书整理成一条
+/// 请示（[`escalate_ticket`]）。
 fn alert(shell: &Arc<AppShell>, t: &Ticket) {
     use super::feed::{FeedActor, FeedKind};
+    // 一件活干完了，是老板最该马上知道的事：不等下一次简报，现在就报一条
+    // 「一段汇总 + 可展开的详情」。工作台里同时留一笔。
+    if t.status == TicketStatus::Ready {
+        super::chat::push_completion(shell, t);
+        return;
+    }
     let body = t
         .question
         .clone()
@@ -3415,5 +3413,46 @@ mod live {
             .expect("有一条开着的请示");
         assert_eq!(esc.brief.options.len(), 2);
         assert!(esc.brief.situation.contains("用 A 还是 B"));
+    }
+
+    /// 做完了：**立刻**进老板的对话（不等下一次简报），工作台上留一笔「做完了」，
+    /// 并且不再生成请示 —— 已经办成的事不该再问老板。
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_finished_ticket_reaches_the_boss_right_away() {
+        let dir =
+            std::env::temp_dir().join(format!("carter-done-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = super::super::AssistantStore::open(dir.join("assistant.json"));
+        let shell = Arc::new(
+            Arc::into_inner(AppShell::new(carter::config::Config::default()))
+                .unwrap()
+                .with_assistant(store.clone()),
+        );
+        let id = store
+            .with(|s| {
+                let id = s.assign_ticket("/tmp", "修登录", "x");
+                let t = s.ticket_mut(&id).unwrap();
+                t.status = TicketStatus::Ready;
+                t.summary = Some("改好了，用例全过。".into());
+                id
+            })
+            .unwrap();
+        let t = store.read(|s| s.ticket(&id).cloned().unwrap());
+        alert(&shell, &t);
+        let items = shell.assistant.feed.tail(10, None);
+        let close = items
+            .iter()
+            .find(|x| x.kind == super::super::feed::FeedKind::Close)
+            .expect("工作台上有「做完了」这一笔");
+        assert!(close.title.contains("做完了"));
+        assert_eq!(close.tone, "ok");
+        assert!(close.body.contains("改好了"));
+        assert!(
+            !items
+                .iter()
+                .any(|x| x.kind == super::super::feed::FeedKind::Escalation),
+            "做完的不用再问老板"
+        );
+        assert!(store.read(|s| s.open_escalation_of(&id).is_none()));
     }
 }

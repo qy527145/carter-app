@@ -33,6 +33,7 @@ import { type AssistantTurnT, ItemView, ProcessGroup, segmentsOf } from "./fragm
 import {
   BRIEFING_MARK,
   BriefingTurn,
+  CompletionTurn,
   EscalationTurn,
   escalationIdOf,
   LegacyReportTurn,
@@ -735,6 +736,10 @@ function TurnView({
       // 「本来会接」的提议还走老卡片（它是请老板批准开工，没有绑工单）。
       const tag = turn.turn !== undefined ? time?.report : undefined;
       if (!tag) return wrap(<ReportTurn mark={REPORT_MARK} text={turn.text} />);
+      // 一件事做完了：一段汇总 + 「看详情」。老板默认只看结论。
+      if (tag.done) {
+        return wrap(<CompletionTurn text={turn.text} ticketId={tag.ticket_id} />);
+      }
       // 老版本留在历史里的工单汇报 / 派单 / 来信：只读地放着。老板不直接回工单。
       const rest = turn.text.slice(REPORT_MARK.length);
       const cut = rest.indexOf("\n");

@@ -153,6 +153,30 @@ export async function openAssistantChat(): Promise<void> {
   }
 }
 
+/**
+ * 打开卡特助理页，并翻到「秘书在工作」那一栏。`ticket` 给了就连那张工单的来龙去脉一起展开。
+ *
+ * 工作台不是另一个菜单页面 —— 它是助理页的另一面。老板从对话里的卡片点过来，
+ * 看完再翻回去，位置和预期都在原地。
+ */
+export async function openAssistantDesk(ticket?: string | null): Promise<void> {
+  const store = useStore.getState();
+  store.setAssistantTab("desk");
+  if (ticket !== undefined) store.setDeskTicket(ticket);
+  await openAssistantChat();
+}
+
+/**
+ * 翻回「和秘书说话」那一栏，没有这条对话就开出来。
+ *
+ * 所有「去跟秘书说」的入口都走它 —— 只调 `openAssistantChat` 的话，刚才翻到
+ * 工作台的人会被留在工作台上，点了「和秘书说话」却还在看瀑布。
+ */
+export async function openSecretaryChat(): Promise<void> {
+  useStore.getState().setAssistantTab("chat");
+  await openAssistantChat();
+}
+
 /** 助理对话的固定会话 id，与后端 `assistant::CHAT_SESSION_ID` 一致。 */
 export const ASSISTANT_CHAT_ID = "assistant";
 

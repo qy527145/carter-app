@@ -68,6 +68,12 @@ pub struct ReportTag {
     /// 的唯一入口，中途那些「我派了谁去做」也得在那儿看得见、点得过去。
     #[serde(default)]
     pub dispatch: bool,
+    /// 这条是**一件事做完了**的汇报：上面一段是汇总，`【详情】` 之后是完整内容。
+    ///
+    /// 界面据此画成「做完了」卡片：默认只显示那段汇总，详情折在按钮后面 ——
+    /// 老板日常只看结论，要查的时候随时展开。
+    #[serde(default)]
+    pub done: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -425,6 +431,7 @@ mod tests {
             session_id: None,
             ask: true,
             dispatch: false,
+            done: false,
         };
         // 这一期两轮：0 号正常，第 1 轮被记成了 2。
         started_at(&path, 0, 100, None).unwrap();
@@ -464,6 +471,7 @@ mod tests {
             session_id: Some("1-abcd-w".into()),
             ask: true,
             dispatch: false,
+            done: false,
         };
         started_at(&path, 0, 100, None).unwrap();
         started_at(&path, 1, 200, Some(tag.clone())).unwrap();

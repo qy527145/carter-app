@@ -15,10 +15,18 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isImeComposing } from "../../lib/ime";
-import { ASSISTANT_CHAT_ID, export_, fork, openAssistantChat, rename } from "../../lib/sessionOps";
+import {
+  ASSISTANT_CHAT_ID,
+  export_,
+  fork,
+  openAssistantDesk,
+  openSecretaryChat,
+  rename,
+} from "../../lib/sessionOps";
 import { openSettings } from "../../lib/settingsTab";
 import { ticketMarkTitle } from "../../lib/ticketUi";
 import { useStore } from "../../store";
+import { AssistantDesk } from "../../views/assistant/DeskPage";
 import { AskForm } from "../AskForm";
 import { BackgroundTasksBar } from "../BackgroundTasksBar";
 import { Composer } from "../Composer";
@@ -348,29 +356,38 @@ function MainChangesPanel() {
 }
 
 export function ChatView() {
+  const desk = useStore((s) => s.assistantTab === "desk" && s.sessionId === ASSISTANT_CHAT_ID);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ChatHeader />
-      {/* 有新版时贴在顶栏下面：一条安静的行，不挡对话，点一下就装。
+      {/* 助理页的另一面：秘书在工作。不是另一个页面 —— 顶栏的药丸一切就过来，
+          翻回去时那边还停在原来的对话上。 */}
+      {desk ? (
+        <AssistantDesk />
+      ) : (
+        <>
+          {/* 有新版时贴在顶栏下面：一条安静的行，不挡对话，点一下就装。
           放在 `NoticeBanner` 之前 —— 通知条讲的是「这一轮发生了什么」，
           它讲的是「这个应用本身」，后者靠上更像系统级的东西。 */}
-      <UpdateNotice />
-      <SetupBanner />
-      <NoticeBanner />
-      <MessageList />
-      <MainChangesPanel />
-      <TodoPanel />
-      {/* 团队待办：贴着输入框，点一条就把它交给这条对话。
+          <UpdateNotice />
+          <SetupBanner />
+          <NoticeBanner />
+          <MessageList />
+          <MainChangesPanel />
+          <TodoPanel />
+          {/* 团队待办：贴着输入框，点一条就把它交给这条对话。
           放在 `TodoPanel` 之后 —— 那一块是「这一轮模型自己列的清单」，
           这一块是「团队账本里归我的活」，前者更临时，后者更持久。 */}
-      <TeamTodoDock />
-      <AskForm />
-      {/* 目标条贴着输入框：它和「我要它干什么」是一件事，读起来是一句话。 */}
-      <GoalBar />
-      {/* 后台任务还在跑：前台这一轮可能已经结束了，这里要一直提醒到它跑完。 */}
-      <BackgroundTasksBar />
-      <MemorySuggestBar />
-      <ComposerOrTicketNotice />
+          <TeamTodoDock />
+          <AskForm />
+          {/* 目标条贴着输入框：它和「我要它干什么」是一件事，读起来是一句话。 */}
+          <GoalBar />
+          {/* 后台任务还在跑：前台这一轮可能已经结束了，这里要一直提醒到它跑完。 */}
+          <BackgroundTasksBar />
+          <MemorySuggestBar />
+          <ComposerOrTicketNotice />
+        </>
+      )}
     </div>
   );
 }
@@ -386,8 +403,6 @@ function ComposerOrTicketNotice() {
   const ticket = useStore((s) =>
     sessionId ? s.assistant?.tickets.find((t) => t.session_id === sessionId) : undefined,
   );
-  const setView = useStore((s) => s.setView);
-  const setDeskTicket = useStore((s) => s.setDeskTicket);
   if (!ticket) return <Composer />;
   return (
     <div className="flex shrink-0 items-center gap-2 border-t border-edge px-4 py-3 text-xs text-dim">
@@ -397,17 +412,14 @@ function ComposerOrTicketNotice() {
       </span>
       <button
         type="button"
-        onClick={() => {
-          setDeskTicket(ticket.id);
-          setView("desk");
-        }}
+        onClick={() => void openAssistantDesk(ticket.id)}
         className="shrink-0 rounded-md px-2 py-1 hover:bg-ink/5 hover:text-ink"
       >
         回工作台
       </button>
       <button
         type="button"
-        onClick={() => void openAssistantChat()}
+        onClick={() => void openSecretaryChat()}
         className="shrink-0 rounded-md bg-ink/[0.06] px-2 py-1 font-medium text-ink hover:bg-ink/10"
       >
         跟秘书说

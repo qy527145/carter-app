@@ -111,7 +111,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `team/skills.rs` | 写进项目的内置技能（carter-team / goal / task / board） |
 | `assistant/` | 卡特助理（秘书）：观察源 → 评估 → 派单 → 值守 → 请示 / 简报。老板只和秘书对话，工单只听秘书的 |
 | `assistant/feed.rs` | 秘书工作流（`assistant-feed.jsonl`）：工作台页面的瀑布消息，派单 / 汇报 / 拍板 / 请示都记在这里 |
-| `assistant/briefing.rs` | 定期简报：从工作流汇总，写进老板 ↔ 秘书对话 |
+| `assistant/briefing.rs` | 定期简报：只汇总这段时间真动过的工单（没动就不发），写进老板 ↔ 秘书对话。做完一件事则立刻由 `chat::push_completion` 单独汇报（汇总 + `【详情】`） |
 | `assistant/runtime.rs` / `eval.rs` / `memory.rs` | 轮询主循环、事件评估、长期记忆 |
 | `assistant/charter.rs` | 授权书：动作类别、风险分级、子工单收窄 |
 | `assistant/ledger.rs` | 决策台账（`ledger.jsonl`，追加写；不作为状态源） |
@@ -174,3 +174,4 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 - **加一个连接器**：`connectors/mod.rs` 的 `VENDORS` 加一项（安装命令、登录方式、技能来源）。
 - **改技能扫描规则**：`skills/scan.rs` 的 `Scan::from_settings_at` 与 `discover_at`。
 - **加一个前端可见状态**：`protocol.rs` → `api.ts` → `events.ts` → store。
+- **改助理页的两栏**：`store.assistantTab` 三处一起改 —— `AssistantHeader` 的药丸（`chat/list.tsx`）、`ChatView` 的 `desk` 分支（`chat/chrome.tsx`）、`sessionOps` 的 `openAssistantDesk` / `openSecretaryChat`。

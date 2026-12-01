@@ -18,7 +18,9 @@ use crate::session::{SessionOptions, StartedSession, start_session};
 use crate::shell::AppShell;
 use crate::timeline::ReportTag;
 
-use super::{CHAT_SESSION_ID, Decision, REPORT_MARK, Ticket, escalation};
+use super::{
+    CHAT_SESSION_ID, DETAILS_MARK, Decision, REPORT_MARK, Ticket, TicketStatus, escalation,
+};
 
 /// 打开或续接助理对话的参数。盘上有就续接，没有就用固定 id 新建。
 pub fn options(model: Option<String>) -> SessionOptions {
@@ -337,6 +339,7 @@ pub fn tag(t: &Ticket) -> ReportTag {
         session_id: t.session_id.clone(),
         ask: false,
         dispatch: false,
+        done: false,
     }
 }
 
@@ -358,6 +361,135 @@ pub fn dispatch_tag(t: &Ticket) -> ReportTag {
         dispatch: true,
         ..tag(t)
     }
+}
+
+/// 一件事做完了的汇报的归属：绑工单，等界面把它画成「做完了」卡片。
+fn completion_tag(t: &Ticket) -> ReportTag {
+    ReportTag {
+        done: true,
+        ..tag(t)
+    }
+}
+
+/// 一件事做完（或判定不用做），秘书**立刻**给老板的一条汇报。
+///
+/// 默认只给一段汇总：结果是什么、在哪看、验证过什么。全部过程收在 [`DETAILS_MARK`]
+/// 之后 —— 界面上折成「看详情」，老板想查再展开；模型读得到全文，追问细节时不用
+/// 重新翻工作台。
+///
+/// 这与定期简报不冲突，两者互补：这一条在事情办完的那个瞬间到，简报在整段时间
+/// 结束时把几件事归拢起来说。简报只汇总这段时间真动过的工单，没有就不发。
+pub fn push_completion(shell: &Arc<AppShell>, t: &Ticket) -> bool {
+    use super::feed::{FeedActor, FeedKind};
+    let dropped = t.status == TicketStatus::Dropped;
+    let title = if dropped {
+        format!("这件不用做 · {}", t.label())
+    } else {
+        format!("做完了 · {}", t.label())
+    };
+    let summary = t
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if dropped {
+            "看过之后判断不需要处理。"
+        } else {
+            "做完了，没有留下说明。"
+        });
+    let text = completion_text(t);
+    super::runtime::feed(
+        shell,
+        super::runtime::ticket_feed(t, FeedKind::Close, FeedActor::Secretary, title.clone())
+            .body(summary.to_string())
+            .tone(if dropped { "warn" } else { "ok" }),
+    );
+    record(shell, text, Some(completion_tag(t)))
+}
+
+/// 一条「做完了」汇报的全文：标题、一段汇总、`【详情】`、全过程。
+fn completion_text(t: &Ticket) -> String {
+    let dropped = t.status == TicketStatus::Dropped;
+    let title = if dropped {
+        format!("这件不用做 · {}", t.label())
+    } else {
+        format!("做完了 · {}", t.label())
+    };
+    let summary = t
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if dropped {
+            "看过之后判断不需要处理。"
+        } else {
+            "做完了，没有留下说明。"
+        });
+    format!(
+        "{REPORT_MARK}{title}\n{summary}\n\n{DETAILS_MARK}\n{}",
+        completion_details(t)
+    )
+}
+
+/// 汇报里 `【详情】` 之后的那段 Markdown：这张工单从交办到收尾的全貌。
+fn completion_details(t: &Ticket) -> String {
+    let mut d = String::new();
+    d.push_str(&format!(
+        "### 交给了谁\n\n{} · 在 `{}` 里做，第 {} 次开工。\n",
+        t.label(),
+        t.cwd,
+        t.runs.max(1)
+    ));
+    if !t.task.trim().is_empty() {
+        d.push_str(&format!("\n### 要它做的\n\n{}\n", t.task.trim()));
+    }
+    if !t.acceptance.is_empty() {
+        d.push_str("\n### 验收标准\n\n");
+        for a in &t.acceptance {
+            d.push_str(&format!("- {a}\n"));
+        }
+    }
+    if let Some(s) = t
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        d.push_str(&format!("\n### 它报的结果\n\n{s}\n"));
+    }
+    if let Some(ev) = &t.evidence {
+        let mut rows: Vec<String> = Vec::new();
+        for c in &ev.checks {
+            let mark = if c.ok { "✅" } else { "❌" };
+            let mut row = format!("- {mark} `{}`", c.cmd);
+            let tail = c.tail.trim();
+            let tail = tail.lines().last().unwrap_or("").trim();
+            if !tail.is_empty() {
+                row.push_str(&format!(" —— {}", super::clip_text(tail, 120)));
+            }
+            rows.push(row);
+        }
+        if !ev.changes.is_empty() {
+            let files = ev
+                .changes
+                .iter()
+                .take(20)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("`、`");
+            rows.push(format!("- 改了 {} 个文件：`{files}`", ev.changes.len()));
+        }
+        let note = ev.note.trim();
+        if !note.is_empty() {
+            rows.push(format!("- {note}"));
+        }
+        if !rows.is_empty() {
+            d.push_str("\n### 核对过的证据\n\n");
+            d.push_str(&rows.join("\n"));
+            d.push('\n');
+        }
+    }
+    d
 }
 
 /// 派单时记进助理对话的那段话。
@@ -520,6 +652,7 @@ mod tests {
                 session_id: Some(format!("{id}-w")),
                 ask,
                 dispatch: false,
+                done: false,
             })
         };
         let times = vec![
@@ -545,6 +678,55 @@ mod tests {
             "用户接着说话，工具就回来了"
         );
         assert!(!is_report_turn(&[]));
+    }
+
+    /// 做完了的汇报：一句汇总打头，过程收在「【详情】」之后 —— 界面默认只显示
+    /// 前面，老板要查再展开。
+    #[test]
+    fn a_finished_ticket_reports_a_summary_then_the_details() {
+        let dir = std::env::temp_dir().join(format!(
+            "carter-completion-{}-{}",
+            std::process::id(),
+            crate::protocol::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = super::super::AssistantStore::open(dir.join("assistant.json"));
+        let id = store
+            .with(|s| {
+                let src = crate::assistant::tests::source();
+                let id = s.open_ticket(&src, "r", "修登录", "把登录接口的用例修好", Vec::new());
+                let t = s.ticket_mut(&id).unwrap();
+                t.cwd = "/tmp/proj".into();
+                t.status = TicketStatus::Ready;
+                t.summary = Some("改了 3 个用例，全部通过。".into());
+                t.acceptance = vec!["cargo test 通过".into()];
+                t.evidence = Some(crate::assistant::verify::Evidence {
+                    checks: vec![crate::assistant::verify::CheckRun {
+                        cmd: "cargo test".into(),
+                        ok: true,
+                        exit: Some(0),
+                        tail: "test result: ok".into(),
+                        at: 0,
+                    }],
+                    changes: vec!["src/login.rs".into()],
+                    ..Default::default()
+                });
+                id
+            })
+            .unwrap();
+        let t = store.read(|s| s.ticket(&id).cloned().unwrap());
+        let text = completion_text(&t);
+        let (head, details) = text.split_once(DETAILS_MARK).expect("汇总与详情分开");
+        assert!(head.starts_with(REPORT_MARK));
+        assert!(head.contains("做完了 · #1 修登录"));
+        assert!(head.contains("改了 3 个用例"));
+        assert!(!head.contains("cargo test"), "默认那一段只有结论");
+        assert!(details.contains("cargo test"));
+        assert!(details.contains("src/login.rs"));
+        // 判定不用做的也一样：结论先行，详情照给。
+        let mut dropped = t.clone();
+        dropped.status = TicketStatus::Dropped;
+        assert!(completion_text(&dropped).contains("这件不用做"));
     }
 
     #[test]

@@ -1453,6 +1453,12 @@ pub const REPORT_MARK: &str = "【助理汇报】";
 /// 里面是外部文字，会话也不按用户输入展开它（`@文件`、`/命令`）。
 pub const EVENT_MARK: &str = "【新事件】";
 
+/// 做完一件事的汇报里，汇总与详情之间的分隔。
+///
+/// 前面是给老板一眼看完的那一段，后面是完整的过程、证据与改动。界面默认只显示
+/// 前面，点「看详情」才把后面渲染出来；模型读整条，老板追问细节时答得上来。
+pub const DETAILS_MARK: &str = "【详情】";
+
 /// 这段输入是助理送进来的（汇报或事件），不是用户打的字。
 pub fn is_injected(text: &str) -> bool {
     text.starts_with(REPORT_MARK) || text.starts_with(EVENT_MARK)

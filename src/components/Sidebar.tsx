@@ -6,7 +6,6 @@
 
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
-  Bot,
   ChevronRight,
   Copy,
   Folder,
@@ -37,7 +36,7 @@ import { modelSearchText, useModelCatalog } from "../lib/modelLabel";
 import {
   ASSISTANT_CHAT_ID,
   newSession,
-  openAssistantChat,
+  openSecretaryChat,
   removeProject,
   startInDirectory,
 } from "../lib/sessionOps";
@@ -347,10 +346,10 @@ function ProjectGroups({
 }
 
 /**
- * 卡特助理（秘书）的两个入口：
+ * 卡特助理（秘书）的入口。
  *
- * - 「卡特助理」：老板和秘书的对话。角标 = 等你拍板的请示数，只有这个才需要你。
- * - 「秘书工作台」：秘书的工作瀑布。小点 = 有工单在跑。不给角标 —— 那是秘书的事。
+ * 角标 = 等你拍板的请示数，只有这个才需要你；还有工单在跑时右侧点一颗安静的小点。
+ * 「秘书在做什么」不再单开一个菜单项 —— 它是助理页里的另一栏，顶栏药丸一切就过去。
  */
 function AssistantEntry() {
   const view = useStore((s) => s.view);
@@ -358,15 +357,23 @@ function AssistantEntry() {
   const a = useStore((s) => s.assistant);
   const active = view === "assistant" || (view === "chat" && sessionId === ASSISTANT_CHAT_ID);
   const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
+  const running =
+    a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
   return (
     <button
-      onClick={() => void openAssistantChat()}
+      onClick={() => void openSecretaryChat()}
       className={`${NAV_ITEM} ${active ? navState(true) : "text-ink hover:bg-ink/[0.045]"}`}
     >
       <Radar size={14} className="text-tone-blue" />
       卡特助理
       {a?.settings.paused && <span className="text-[10px] text-dim">已暂停</span>}
       <span className="ml-auto flex items-center gap-1.5">
+        {running > 0 && asks === 0 && (
+          <span
+            title={`${running} 件事在做`}
+            className="size-1.5 animate-pulse rounded-full bg-tone-blue"
+          />
+        )}
         {asks > 0 && (
           <span
             title={`${asks} 件事等你拍板`}
@@ -374,28 +381,6 @@ function AssistantEntry() {
           >
             {asks}
           </span>
-        )}
-      </span>
-    </button>
-  );
-}
-
-function DeskEntry() {
-  const view = useStore((s) => s.view);
-  const setView = useStore((s) => s.setView);
-  const a = useStore((s) => s.assistant);
-  const running =
-    a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
-  return (
-    <button onClick={() => setView("desk")} className={`${NAV_ITEM} ${navState(view === "desk")}`}>
-      <Bot size={14} className={view === "desk" ? "text-tone-blue" : ""} />
-      秘书工作台
-      <span className="ml-auto flex items-center gap-1.5">
-        {running > 0 && (
-          <>
-            <span className="text-[10px] font-normal text-dim">{running} 张在做</span>
-            <span className="size-1.5 animate-pulse rounded-full bg-tone-blue" />
-          </>
         )}
       </span>
     </button>
@@ -593,7 +578,6 @@ export function Sidebar() {
             </Button>
             <div className="mt-1.5 space-y-0.5">
               <AssistantEntry />
-              <DeskEntry />
               <TeamEntry />
             </div>
           </div>
@@ -702,19 +686,11 @@ export function Sidebar() {
             <Plus size={15} />
           </IconButton>
           <IconButton
-            onClick={() => void openAssistantChat()}
+            onClick={() => void openSecretaryChat()}
             title="卡特助理"
             aria-label="卡特助理"
           >
             <Radar size={15} />
-          </IconButton>
-          <IconButton
-            onClick={() => setView("desk")}
-            title="秘书工作台"
-            aria-label="秘书工作台"
-            className={view === "desk" ? "bg-ink/[0.08] text-ink" : ""}
-          >
-            <Bot size={15} />
           </IconButton>
           <IconButton
             onClick={() => setView("team")}

@@ -71,7 +71,7 @@ import {
 import { fullTime, relTime } from "../../lib/format";
 import { isImeComposing } from "../../lib/ime";
 import { useModelCatalog } from "../../lib/modelLabel";
-import { openAssistantChat, refreshAssistant } from "../../lib/sessionOps";
+import { openAssistantDesk, openSecretaryChat, refreshAssistant } from "../../lib/sessionOps";
 import {
   TICKET_ACTIVE,
   TICKET_NEEDS_PERSON,
@@ -81,7 +81,6 @@ import {
 } from "../../lib/ticketUi";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
-import { PageIntro } from "../settings/AsyncBody";
 import { SuperviseSection } from "./SuperviseSection";
 
 // ---------------------------------------------------------------------------
@@ -162,19 +161,12 @@ export function AssistantPage() {
       <div className="mx-auto max-w-3xl px-6 py-6">
         <Header settings={a.settings} />
 
-        <PageIntro>
-          这里是秘书的设置：它盯哪些观察源、按什么规则接活、能替你决定什么（授权书）、记着你的哪些偏好。
-          秘书按这些规则自己派工单、跟进、拍板，只在需要你的时候回到对话里找你。关掉窗口它也在托盘里接着干；
-          数据存在 <span className="mono">~/.carter-app/assistant.json</span>。
-        </PageIntro>
-
         <FirstRun
           hasSources={a.sources.length > 0}
           hasRules={a.settings.rules.some((r) => r.enabled)}
         />
 
-        <SuperviseSection a={a} />
-
+        {/* 先列要人处理的：有就放最上面，没有就整块不出现。 */}
         {(approvals.length > 0 || broken.length > 0) && (
           <Section title="等你处理">
             <div className="space-y-2">
@@ -190,17 +182,19 @@ export function AssistantPage() {
           </Section>
         )}
 
-        <Banner kind="info">
-          工单由秘书派、秘书跟进，你不直接管它们。它们在做什么、秘书替你定了什么，去
+        <SuperviseSection a={a} />
+
+        <p className="mb-6 flex items-center gap-1 text-[11px] text-dim">
+          工单由秘书派、秘书跟进，你不直接管。它正在做什么、替你定了什么，在
           <button
             type="button"
-            className="mx-1 underline"
-            onClick={() => useStore.getState().setView("desk")}
+            className="rounded px-1 text-ink underline decoration-edge-strong underline-offset-2 hover:decoration-ink"
+            onClick={() => void openAssistantDesk()}
           >
-            秘书工作台
+            秘书在做什么
           </button>
-          看；要改方向，跟秘书说。
-        </Banner>
+          里看；要改方向，跟秘书说。
+        </p>
 
         <SourcesSection
           sources={a.sources}
@@ -229,27 +223,40 @@ function Header({ settings }: { settings: AssistantSettings }) {
       .finally(() => setBusy(false));
   };
   return (
-    <div className="mb-4 flex items-center gap-2">
-      <Radar size={16} className="text-tone-blue" />
-      <h1 className="text-[16px] font-semibold">常驻助理</h1>
-      {settings.paused && <Badge tone="orange">已暂停</Badge>}
-      <span className="ml-auto flex items-center gap-2">
-        <Button size="sm" onClick={() => void openAssistantChat()}>
-          和助理聊
-        </Button>
-        <Segmented<"observe" | "auto">
-          value={settings.mode}
-          onChange={(mode) => save({ mode })}
-          options={[
-            { id: "observe", label: "只观察" },
-            { id: "auto", label: "自动接单" },
-          ]}
-        />
+    <div className="mb-5 flex items-start gap-3">
+      <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-tone-blue/10 text-tone-blue">
+        <Radar size={18} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2">
+          <h1 className="text-[17px] font-semibold tracking-tight">秘书的设置</h1>
+          {settings.paused && <Badge tone="orange">已暂停</Badge>}
+        </div>
+        <div className="mt-0.5 text-[12px] leading-relaxed text-dim">
+          它盯什么、怎么接活、能替你定什么。这些配好之后，日常只跟它说话就行。
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2 pt-0.5">
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-dim">接活</span>
+          <Segmented<"observe" | "auto">
+            value={settings.mode}
+            onChange={(mode) => save({ mode })}
+            options={[
+              { id: "observe", label: "先问我" },
+              { id: "auto", label: "自己接" },
+            ]}
+          />
+        </div>
         <Button size="sm" disabled={busy} onClick={() => save({ paused: !settings.paused })}>
           {settings.paused ? <Play size={12} /> : <Pause size={12} />}
           {settings.paused ? "恢复" : "暂停"}
         </Button>
-      </span>
+        <Button size="sm" onClick={() => void openSecretaryChat()}>
+          <MessageSquare size={12} />
+          和秘书说话
+        </Button>
+      </div>
     </div>
   );
 }
@@ -308,11 +315,8 @@ function TicketCard({ t }: { t: AssistantTicket }) {
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {/* 老板不直接指挥工单：只能在工作台看来龙去脉；紧急时可以叫停（这是老板的刹车）。 */}
           <IconButton
-            title="在秘书工作台看这张工单"
-            onClick={() => {
-              useStore.getState().setDeskTicket(t.id);
-              useStore.getState().setView("desk");
-            }}
+            title="在「秘书在做什么」里看这张工单"
+            onClick={() => void openAssistantDesk(t.id)}
           >
             <MessageSquare size={12} />
           </IconButton>
