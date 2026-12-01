@@ -1,8 +1,12 @@
 /**
- * 由提交记录生成一版的更新说明（Markdown，打到标准输出）。
+ * 一版的更新说明（Markdown，打到标准输出）。
  *
  *   bun run release:notes            # 预览：上一个 tag 到 HEAD
  *   bun run release:notes v0.3.7     # v0.3.7 相对它前一个 tag
+ *
+ * 优先用手写的 `docs/releases/<tag>.md`（有就原样输出），没有才由提交标题生成。
+ * 大改版时提交标题是写给开发者的（模块名、内部叫法），手写一份更能说清「这一版
+ * 对你有什么不同」；日常小版本不用写，生成的就够了。
  *
  * 发布流水线（.github/workflows/release.yml）用它写 Release 正文，应用里的
  * 「更新内容」读的就是这段正文 —— 所以这里的输出是**给用户看的**：
@@ -58,8 +62,27 @@ function git(args: string[]): string | null {
   return proc.exitCode === 0 ? proc.stdout.toString().trim() : null;
 }
 
+/** 手写说明的位置。tag 形如 `v0.4.0`。 */
+export function handWrittenPath(tag: string): string {
+  return `${import.meta.dir}/../docs/releases/${tag}.md`;
+}
+
 if (import.meta.main) {
   const tag = process.argv[2];
+  if (tag) {
+    const file = Bun.file(handWrittenPath(tag));
+    if (await file.exists()) {
+      const text = (await file.text()).trim();
+      if (text.includes(INSTALLERS_MARK)) {
+        console.error(`${tag}.md 里不能出现 ${INSTALLERS_MARK}：应用会把它之后的内容截掉`);
+        process.exit(1);
+      }
+      if (text) {
+        console.log(text);
+        process.exit(0);
+      }
+    }
+  }
   // tag 还没打（本地预览，或手动触发流水线时 tag 由 `gh release create` 现建）
   // 就按 HEAD 算。
   const tagExists = tag ? git(["rev-parse", "--verify", "--quiet", `refs/tags/${tag}`]) : null;
