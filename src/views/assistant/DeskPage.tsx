@@ -593,10 +593,11 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
                   size="sm"
                   variant="secondary"
                   className="flex-1"
+                  title="进入这张工单的执行对话，可以直接给它交代；你说的话会同步给秘书"
                   onClick={() => t.session_id && openSession(t.session_id)}
                 >
                   <MessageSquare size={12} />
-                  看执行对话（只读）
+                  进执行对话（可直接交代）
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setFull(true)}>
                   全屏

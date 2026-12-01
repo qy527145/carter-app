@@ -409,25 +409,35 @@ function ComposerOrTicketNotice() {
   if (!ticket) return <Composer />;
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2 border-t border-edge bg-sidebar/60 px-4 py-1.5 text-[11px] text-dim">
-        <ListChecks size={11} className="shrink-0 text-tone-violet" />
-        <span className="min-w-0 truncate">
-          秘书派给 #{ticket.number} 的执行对话 · 你说的话会记进工作台，秘书也会知道
-        </span>
-        <button
-          type="button"
-          onClick={() => void openAssistantDesk(ticket.id)}
-          className="ml-auto shrink-0 rounded px-1.5 py-0.5 hover:bg-ink/5 hover:text-ink"
-        >
-          回工作台
-        </button>
-        <button
-          type="button"
-          onClick={() => void openSecretaryChat()}
-          className="shrink-0 rounded px-1.5 py-0.5 hover:bg-ink/5 hover:text-ink"
-        >
-          跟秘书说
-        </button>
+      {/* 贴着输入卡片的一枚小签：和输入框同宽、同一列，读起来是「你在跟谁说话」，
+          而不是横贯整屏的一道分隔条。 */}
+      <div className="shrink-0 px-4">
+        <div className="mx-auto flex max-w-3xl items-center gap-1.5 px-2 pb-1 text-[11px] text-dim">
+          <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-tone-violet/10 px-2 py-0.5 text-tone-violet">
+            <ListChecks size={11} className="shrink-0" />
+            <span className="truncate">
+              工单 #{ticket.number} · {ticket.title}
+            </span>
+          </span>
+          <span className="hidden min-w-0 truncate sm:inline">你说的话会同步给秘书</span>
+          <span className="ml-auto flex shrink-0 items-center">
+            <button
+              type="button"
+              onClick={() => void openAssistantDesk(ticket.id)}
+              className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink/5 hover:text-ink"
+            >
+              来龙去脉
+            </button>
+            <span className="text-dim/40">·</span>
+            <button
+              type="button"
+              onClick={() => void openSecretaryChat()}
+              className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink/5 hover:text-ink"
+            >
+              跟秘书说
+            </button>
+          </span>
+        </div>
       </div>
       <Composer />
     </>
