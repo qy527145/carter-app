@@ -1226,6 +1226,13 @@ async fn start(shell: &Arc<AppShell>, l: &Launch, model: Option<String>) -> Resu
             (started.handle, true)
         }
     };
+    // 助理自己开的这条不是用户点开的：即便刚才是按 id 续接的文件，工具表也按
+    // 「没人看」装配（见 `SessionHandle::user_resumed`）。
+    if ours {
+        handle
+            .user_resumed
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 
     // 先记下会话 id 再发消息：工具表是在这一轮开始时装配的，`assistant_report` 靠
     // 「这条会话属于哪张工单」才挂得上。
@@ -1236,6 +1243,10 @@ async fn start(shell: &Arc<AppShell>, l: &Launch, model: Option<String>) -> Resu
         }
     })?;
     shell.assistant.remember_worker(handle.clone(), ours);
+    // 借用的是用户正开着的那条：照旧记下，跟在工单里派活的工具表装配之间不留缝。
+    if !ours {
+        shell.assistant.note_user_open(&sid);
+    }
     if !handle.send(Command::SendPrompt {
         text: l.message.clone(),
         id: None,
@@ -2553,16 +2564,38 @@ pub fn note_boss_spoke(shell: &Arc<AppShell>, session_id: &str, text: &str) {
     changed(shell);
 }
 
-/// 执行会话这一轮的工具表要不要挂 `assistant_report`、要不要拿掉 `ask_user_question`。
+/// 会话文件里记的目录属于哪张工单（用来挂 `assistant_report`）。
 ///
-/// 返回 `(工单 id, 是不是助理在后台跑的)`。后者为真时没有人在场，提问表单会把这一轮
-/// 永远卡住；用户自己打开会话接着聊时（句柄不是助理开的那个）照常给。
+/// 返回 `(工单 id, 是不是助理在后台推着这一轮)`。后者只说明「这一轮是谁推起来的」，
+/// **不再**决定给不给提问表单 —— 工单执行会话一律不给，理由见 `turn_tools`。
+///
+/// 按 id 续接工单会话时工单状态里还没有 `session_id`（它要等 `start` 借用完那个句柄
+/// 才写回），所以这里按目录加上「用户点名续接」认一次，并顺手把 `session_id` 补上。
 pub fn ticket_for_session(shell: &AppShell, handle: &Arc<SessionHandle>) -> Option<(String, bool)> {
-    let id = shell
+    let id = match shell
         .assistant
-        .read(|s| s.ticket_by_session(&handle.id).map(|t| t.id.clone()))?;
-    let unattended = shell.assistant.is_unattended(&handle.id, handle);
-    Some((id, unattended))
+        .read(|s| s.ticket_by_session(&handle.id).map(|t| t.id.clone()))
+    {
+        Some(id) => id,
+        None if handle
+            .user_resumed
+            .load(std::sync::atomic::Ordering::SeqCst) =>
+        {
+            shell
+                .assistant
+                .with(|s| {
+                    let t = s
+                        .tickets
+                        .iter_mut()
+                        .find(|t| t.cwd == handle.cwd.to_string_lossy() && !t.status.ended())?;
+                    t.session_id = Some(handle.id.clone());
+                    Some(t.id.clone())
+                })
+                .ok()??
+        }
+        None => return None,
+    };
+    Some((id, shell.assistant.is_unattended(&handle.id, handle)))
 }
 
 #[cfg(test)]

@@ -1134,6 +1134,13 @@ pub struct AssistantStore {
     /// 不落盘：只用来认「这一轮是不是助理推起来的」。用户在界面里点开同一条会话时，
     /// 界面「按 id 打开」会关掉旧任务另起一个，句柄换了 —— 靠指针比较就分得出来。
     workers: Mutex<HashMap<String, (Arc<SessionHandle>, bool)>>,
+    /// 用户开过的会话（按 id 续接、或点开在后台跑的它）—— 「别给它提问表单」的凭据。
+    ///
+    /// `workers` 认的是「这一轮是不是助理推起来的」，它靠指针比较，界面换句柄后就认
+    /// 不出来了。工具表却在那一轮开始时装配：若按「有人看着」放行提问表单，用户之后
+    /// 换走，答案再也送不回这一轮，那一轮就卡在 `ask_user_question` 上。
+    /// 所以用户开过就记下，runner 退出时由 `forget_user_open` 摘掉。
+    user_open: Mutex<std::collections::HashSet<String>>,
     /// 执行会话这一轮报过的错（`Idle` 来的时候用它判失败）。
     errors: Mutex<HashMap<String, String>>,
     /// 正在轮询 / 评估的来源。同一个来源同一时刻只跑一份 —— 原型里「一个 Thread
@@ -1195,6 +1202,7 @@ impl AssistantStore {
             supervising: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::default(),
             workers: Mutex::default(),
+            user_open: Mutex::default(),
             errors: Mutex::default(),
             busy: Mutex::default(),
             triggers: trigger::TriggerTable::default(),
@@ -1271,6 +1279,31 @@ impl AssistantStore {
             .iter()
             .map(|(k, (h, _))| (k.clone(), h.clone()))
             .collect()
+    }
+
+    /// 用户打开了一条会话（按 id 续接、或点开在后台跑的它）：之后它的工具表一律按
+    /// 「不发提问表单」装配，直到 [`Self::forget_user_open`]。见 `user_open` 字段。
+    pub(crate) fn note_user_open(&self, session_id: &str) {
+        self.user_open
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string());
+    }
+
+    /// 这条会话的 runner 退出了（界面关掉、或被换走）。再打开会重新记。
+    pub(crate) fn forget_user_open(&self, session_id: &str) {
+        self.user_open.lock().unwrap().remove(session_id);
+    }
+
+    /// 这条会话此刻该按「有人在看、但别弹表单」装配：助理在跑，或用户开过它。
+    pub fn is_user_open(&self, session_id: &str) -> bool {
+        self.user_open.lock().unwrap().contains(session_id)
+            || self
+                .workers
+                .lock()
+                .unwrap()
+                .get(session_id)
+                .is_some_and(|(h, _)| !h.close.is_cancelled())
     }
 
     /// 这条会话此刻是不是助理在后台推着跑、没人在看（自己开的那个句柄）。

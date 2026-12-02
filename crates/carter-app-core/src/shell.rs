@@ -132,6 +132,13 @@ pub struct SessionHandle {
     /// 界面此刻是不是连着它。换走时置 `false`，重新接上时置 `true` ——
     /// [`AppShell::detach_session`] 跑完一轮后据此决定还关不关。
     pub attached: std::sync::atomic::AtomicBool,
+    /// 这份句柄背后是一条**用户按 id 打开**的会话（界面里的「点开」都是按 id）。
+    ///
+    /// 工具表在每一轮开始时装配，而用户可能中途换走：届时界面 `detach` 掉的是这份
+    /// 句柄，`attached` 变成 `false`。装配时看它就知道这一轮**一开始**是用户在看的。
+    /// 开工单执行会话（`assistant::runtime::start`）会把它清掉 —— 那条由助理驱动，
+    /// 装配时没人看。
+    pub user_resumed: std::sync::atomic::AtomicBool,
     /// 测试用：判断「空闲多久」时把现在往后拨这么多毫秒。生产路径上永远是 0。
     pub clock_skew_ms: std::sync::atomic::AtomicU64,
     /// 别的会话发来的信（见 `peers.rs`）。放在句柄上而不走命令通道：正在跑的那一轮
@@ -180,6 +187,7 @@ impl SessionHandle {
             done: CancelToken::new(),
             busy: std::sync::atomic::AtomicBool::new(false),
             attached: std::sync::atomic::AtomicBool::new(false),
+            user_resumed: std::sync::atomic::AtomicBool::new(false),
             clock_skew_ms: std::sync::atomic::AtomicU64::new(0),
             inbox: Arc::default(),
             steer: Arc::default(),

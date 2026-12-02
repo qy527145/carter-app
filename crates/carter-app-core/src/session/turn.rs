@@ -197,7 +197,7 @@ impl Runner {
 
     /// 这一轮的系统提示。主会话每轮现算（技能会变、目标会变），侧边会话是固定部分
     /// 加上主对话的最新状态。
-    pub(super) fn turn_system(&self, git: Option<&carter::session::GitInfo>) -> Vec<String> {
+    pub(super) fn turn_system(&self, git: Option<&carter::session::GitInfo>) -> Vec<SystemSeg> {
         use crate::assistant::memory::{self, Surface};
         let project = memory::project_key(&self.ctx.cwd);
         match &self.fixed_system {
@@ -207,8 +207,11 @@ impl Runner {
                 // 放在最后 —— 它是最「当下」的东西，也是每轮都会变的那段。
                 if let Some(parent) = self.ctx.handle.parent_id.as_deref() {
                     match crate::side::parent_context(&self.ctx.shell, parent) {
-                        Some(c) => s.push(c),
-                        None => s.push("## 主对话\n\n（主对话已经关闭，看不到了。）".into()),
+                        Some(c) => s.push(SystemSeg::new(SegKind::Side, c)),
+                        None => s.push(SystemSeg::new(
+                            SegKind::Side,
+                            "## 主对话\n\n（主对话已经关闭，看不到了。）",
+                        )),
                     }
                 }
                 // 记忆每轮现取：侧边会话挂着不关的这段时间里，用户可能在别处纠正过、
@@ -216,14 +219,17 @@ impl Runner {
                 let memories = self.ctx.shell.assistant.read(|st| st.memories.clone());
                 let seg = memory::inject(&memories, Some(&project), Surface::Chat);
                 if !seg.is_empty() {
-                    s.push(seg);
+                    s.push(SystemSeg::new(SegKind::Memory, seg));
                 }
                 s
             }
             None => {
                 let mut s = self.ctx.system(git);
                 if self.ctx.handle.id == crate::assistant::CHAT_SESSION_ID {
-                    s.push(crate::assistant::chat_segment(&self.ctx.shell.assistant));
+                    s.push(SystemSeg::new(
+                        SegKind::Assistant,
+                        crate::assistant::chat_segment(&self.ctx.shell.assistant),
+                    ));
                 } else {
                     // 工单会话只带 worker 的规矩与本项目的坑；跟人说话的会话带全部
                     // 偏好，外加与 cwd 相关的事实。没有可带的内容时不加空标题。
@@ -239,21 +245,21 @@ impl Runner {
                     let memories = self.ctx.shell.assistant.read(|st| st.memories.clone());
                     let seg = memory::inject(&memories, Some(&project), surface);
                     if !seg.is_empty() {
-                        s.push(seg);
+                        s.push(SystemSeg::new(SegKind::Memory, seg));
                     }
                 }
                 if crate::assistant::supervise::is_session(&self.ctx.handle.id) {
                     let snap = self.ctx.shell.assistant.snapshot();
-                    s.push(crate::assistant::supervise::segment_for(
-                        &self.ctx.shell,
-                        &snap,
+                    s.push(SystemSeg::new(
+                        SegKind::Assistant,
+                        crate::assistant::supervise::segment_for(&self.ctx.shell, &snap),
                     ));
                 }
                 // 目标段接在最后：它是最「当下」的指令，而且（将来 carter 打开
                 // cache 断点后）末段正是断点位置 —— 所以它必须是稳定的，
                 // 见 `goal.rs` 模块头。
                 if let Some(seg) = self.goal.as_ref().and_then(goal::system_segment) {
-                    s.push(seg);
+                    s.push(SystemSeg::new(SegKind::Goal, seg));
                 }
                 s
             }
@@ -261,7 +267,7 @@ impl Runner {
     }
 
     /// 这一轮的工具表（工具开关、MCP、子 agent 都在这里装配）。
-    pub(super) fn turn_tools(&self, system: &[String]) -> carter::tools::ToolRegistry {
+    pub(super) fn turn_tools(&self, system: &[SystemSeg]) -> carter::tools::ToolRegistry {
         let is_chat = self.ctx.handle.id == crate::assistant::CHAT_SESSION_ID;
         let is_supervisor = crate::assistant::supervise::is_session(&self.ctx.handle.id);
         // 汇报推起来的那一轮只给一个只读工具：汇报里有外部事件的文字，这一轮只该转述。
@@ -276,11 +282,29 @@ impl Runner {
             ));
             return self.recorded(bare);
         }
-        // 常驻助理的工单会话：挂上 `assistant_report`；助理在后台推着跑、没人在看时，
-        // 不给提问表单（没人回答，这一轮会永远卡住）。用户自己打开会话接着聊时照常给。
+        // 常驻助理的工单会话：挂上 `assistant_report`，但不给提问表单 —— 不管这一轮是不是
+        // 助理推起来的，见下。
+        // 工单执行会话**一律不给**提问表单。
+        //
+        // 原先只按「助理在后台推起来的」判（`unattended`）。但那个判定只认助理自己开的
+        // 那个句柄：老板点开工单时界面会按 id 另开一个新句柄，于是这一轮被当成「有人看」，
+        // 表单挂上了。之后老板换走会话，界面 `detach` 掉的是它自己那个句柄 —— 回答表单
+        // 的命令再也送不回这一轮；`pendingForm` 又是整个 store 一份，在别的会话里按
+        // 「提交」只会把答案 `answer_form` 成那边的问题，最后没人答。
+        // 表单没答，`ask_user_question` 就永远 await 在 oneshot 上：这一轮不结束、不汇报，
+        // 工单一直挂在「进行中」。这不是跨会话通信那套「排队」，而是同一个工具在等一个
+        // 永远不来的 oneshot。
+        //
+        // 所以按「助理开着、或用户开过」判（`is_user_open`），不看当下有没有人在看；
+        // 句柄上的 `user_resumed` 兜「按 id 重新打开」那一步 —— 新句柄已经先于
+        // `is_user_open` 的登记装配出工具表。
+        //
+        // 就算答得上也没有意义：老板直接打在输入框里的话，本来就会作为一条消息进这一轮
+        // （见 `ComposerOrTicketNotice`），问一句再等一轮只会慢一拍。要问的写进
+        // `assistant_report` 的 summary —— 秘书会整理成请示交给老板。
+        //
         let ticket =
             crate::assistant::runtime::ticket_for_session(&self.ctx.shell, &self.ctx.handle);
-        let unattended = ticket.as_ref().is_some_and(|(_, u)| *u);
         // 助理对话同样可能没人在看（汇报推起来的那一轮）：表单没人答，这一轮卡住，
         // 后面的汇报就全堵在队列里。要问什么直接写在回复里。
         let bare = build_tools(
@@ -288,18 +312,33 @@ impl Runner {
                 provider: self.ctx.provider.clone(),
                 model: self.ctx.model.clone(),
                 agent_cfg: self.ctx.config.agent.clone(),
-                base_system: system.join("\n"),
+                base_system: system
+                    .iter()
+                    .map(|s| s.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
                 cancel: self.ctx.handle.cancel.clone(),
                 mcp_tools: self.mcp_tools.clone(),
                 cwd: self.ctx.cwd.clone(),
                 skills_enabled: self.ctx.config.skills.enabled,
                 tool_tx: self.tool_tx.clone().expect("事件通道在 run() 里建好"),
-                ask_tx: if self.ctx.include_task && !unattended && !is_chat && !is_supervisor {
+                ask_tx: if self.ctx.include_task
+                    && ticket.is_none()
+                    && !self
+                        .ctx
+                        .handle
+                        .user_resumed
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                    && !self.ctx.shell.assistant.is_user_open(&self.ctx.handle.id)
+                    && !is_chat
+                    && !is_supervisor
+                {
                     self.ask_tx.clone()
                 } else {
                     // 侧边聊天不挂 ask_user：抽屉里再套一层提问表单，与「临时问一句」
                     // 的定位不符，而且那套回答链路要单独接一遍。
                     // 值守也不挂：它是后台跑的一轮，没人回答表单。
+                    // 工单执行会话不挂：理由见上。
                     None
                 },
                 include_task: self.ctx.include_task && !is_supervisor,
@@ -391,13 +430,13 @@ impl Runner {
     /// 偏小一大截。这两样每轮才变一次，所以在装配时顺手量一下存起来。
     pub(super) fn measure_overhead(
         &mut self,
-        system: &[String],
+        system: &[SystemSeg],
         tools: &carter::tools::ToolRegistry,
     ) {
-        let tokenizer = &self.ctx.model.tokenizer;
-        let specs = serde_json::to_string(&tools.specs()).unwrap_or_default();
-        self.overhead = carter::tokens::count_text(&system.join("\n"), tokenizer)
-            + carter::tokens::count_text(&specs, tokenizer);
+        let (total, breakdown) =
+            super::context_breakdown::build(system, tools, &self.ctx.model.tokenizer);
+        self.overhead = total;
+        self.breakdown = Some(breakdown);
     }
 
     /// 跑一轮：交给 carter 的 `run_turn`（发请求 → 流式 → 执行工具 → 回灌），
@@ -443,7 +482,7 @@ impl Runner {
 
         let run_opts = carter::agent::RunOptions {
             show_thinking: true,
-            system,
+            system: system.iter().map(|seg| seg.text.clone()).collect(),
             compact_model,
             hooks,
             purpose: carter::provider::RequestPurpose::MainTurn,

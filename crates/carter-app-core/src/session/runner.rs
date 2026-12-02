@@ -39,7 +39,7 @@ pub(super) struct Runner {
     /// 生成中收到的、要等这一轮跑完再处理的命令。
     pub(super) queued: VecDeque<Command>,
     /// 侧边会话的系统提示固定部分（见 [`SideWiring`]），主会话每轮现算。
-    pub(super) fixed_system: Option<Vec<String>>,
+    pub(super) fixed_system: Option<Vec<SystemSeg>>,
     /// 还欠这条会话一个自动标题（首轮开始时去生成，见 [`Runner::spawn_title`]）。
     pub(super) title_pending: bool,
     /// 起标题用的那句话。`None` = 用这一轮用户刚发的那句。
@@ -58,6 +58,8 @@ pub(super) struct Runner {
     pub(super) changes: Option<ChangeWatch>,
     /// 系统提示 + 工具声明的 token 数（见 [`Runner::measure_overhead`]）。
     pub(super) overhead: u64,
+    /// 上面那块的构成（上下文面板的类目与明细）。每轮装配时刷新一次。
+    pub(super) breakdown: Option<crate::protocol::ContextBreakdown>,
     /// 最近一次主对话请求、上游回报的上下文占用（见 [`Runner::run_one_turn`] 里
     /// 处理 `StreamChunk::Usage` 那一段）。0 = 还没有
     /// （刚打开 / 刚续接，或历史刚被改写过），这时百分比环回落到估算值。
@@ -70,6 +72,18 @@ pub(super) struct Runner {
 }
 
 impl Runner {
+    /// 这条会话的 runner 退出了：把「用户开过它」的登记摘掉。
+    ///
+    /// 登记只活到这一份 runner 为止：再打开（`user_resumed` / `attach_session`）会重新记。
+    /// 不摘的话，界面上那条会话以后每次被打开都会当成「用户开的」，一问一答的会话
+    /// 从此永远没有提问表单。
+    pub(super) fn forget_user_open(&self) {
+        self.ctx
+            .shell
+            .assistant
+            .forget_user_open(&self.ctx.handle.id);
+    }
+
     pub(super) async fn run(mut self) {
         let session_id = self.ctx.handle.id.clone();
 
@@ -215,6 +229,9 @@ impl Runner {
             .sessions
             .remove_if(&session_id, |_, h| Arc::ptr_eq(h, &self.ctx.handle));
         self.ctx.shell.mark_closed(&session_id);
+        // 「用户开过」的登记只活到这一份 runner：界面换走时认的是 `workers`与句柄自身
+        // 的 `user_resumed`，不看这里。见 `AssistantStore::user_open`。
+        self.forget_user_open();
         // **最后**一句：告诉 `close_session` 那个等待方「文件与 Thread 都放掉了」。
         // 放在 remove 之后，保证它醒来时注册表里已经没有这条会话。
         self.ctx.handle.done.set();
