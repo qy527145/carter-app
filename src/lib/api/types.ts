@@ -253,6 +253,34 @@ export type ContextView = {
   threshold: number;
   /** 自动压缩开着没有。 */
   auto: boolean;
+  /**
+   * 系统提示 + 工具声明按来源拆开的固定部分。
+   *
+   * 只有装配过工具的那一路（就绪 / 每轮结束 / 压缩之后）才带；上游每回报一次 usage
+   * 的 `context` 事件只更新 `used`，这时要沿用上一次的这一份。
+   */
+  breakdown?: ContextBreakdown | null;
+};
+
+/** 上下文里「每轮都要带、但不属于历史」的那部分，与后端 `protocol.rs` 一一对应。 */
+export type ContextBreakdown = {
+  /** 固定类目，按显示顺序排列。`id` 是取色与排序的稳定标识。 */
+  parts: ContextPart[];
+  /** 记忆文件逐份的 token。 */
+  memory_files: ContextItem[];
+  /** 技能目录逐条的 token。 */
+  skills: ContextItem[];
+};
+
+export type ContextPart = {
+  id: string;
+  label: string;
+  tokens: number;
+};
+
+export type ContextItem = {
+  label: string;
+  tokens: number;
 };
 
 /** 用量视图。`input_tokens` 是**未命中缓存**的输入，缓存单列 —— 界面要显示命中情况。 */

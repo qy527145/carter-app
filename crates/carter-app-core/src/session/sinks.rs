@@ -165,6 +165,9 @@ pub(super) fn context_view(
         window,
         threshold: (window as f64 * ratio) as u64,
         auto: agent.compact_enabled && window > 0,
+        // 这条路只有上游回报的 `used`，没有固定部分的构成 —— 缺省即「沿用界面
+        // 上一次拿到的那份」（见 `compact.rs::Runner::context_view`）。
+        breakdown: None,
     }
 }
 

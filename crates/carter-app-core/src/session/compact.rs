@@ -17,7 +17,7 @@ impl Runner {
             self.apply_compaction(result.turns_before, now, tier, true);
         }
         let ctx = self.context_view();
-        self.emit(SessionEvent::Context(ctx));
+        self.emit(SessionEvent::Context(ctx.clone()));
         if ctx.auto && ctx.threshold > 0 && ctx.used > ctx.threshold && !result.user_cancelled {
             self.compact(true).await;
         }
@@ -176,7 +176,7 @@ impl Runner {
     /// 以上游回报的为准；还没有回报（刚打开、刚压缩完）时才用估算。
     pub(super) fn context_view(&self) -> ContextView {
         let reported = self.reported.load(Ordering::Relaxed);
-        context_view(
+        let mut view = context_view(
             if reported > 0 {
                 reported
             } else {
@@ -184,7 +184,11 @@ impl Runner {
             },
             self.ctx.model.context_window,
             &self.ctx.config.agent,
-        )
+        );
+        // 固定部分（系统提示 / 工具 / 技能 / 记忆）的构成。上游每回报一次 usage 就
+        // 发一次 `context`，那条路没有这份数据 —— 前端收到缺省时会保留上一次的值。
+        view.breakdown = self.breakdown.clone();
+        view
     }
 
     /// 历史被我们自己改写过（压缩、回退）：上游上次回报的占用不再对得上，

@@ -774,8 +774,13 @@ export function reduceConv(c: Conv, e: SessionEvent, sessionId?: string): Partia
     case "context": {
       // 压缩收尾时后端总会补发一次占用 —— 摘要没生成出来时没有 `compacted`，
       // 转圈靠这里收。
+      //
+      // `breakdown` 只有装配过工具的那一路才带（就绪 / 每轮结束 / 压缩之后）；
+      // 上游每回报一次 usage 的这条只更新 `used`。缺省时沿用上一次那份，
+      // 否则面板会在每轮中途突然变空。
       const { type: _, ...context } = e;
-      return { context, compacting: false };
+      const breakdown = context.breakdown ?? c.context?.breakdown ?? null;
+      return { context: { ...context, breakdown }, compacting: false };
     }
     case "compact_started":
       return { compacting: true };

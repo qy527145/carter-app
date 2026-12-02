@@ -187,7 +187,7 @@ fn side_system(
     settings: &AppSettings,
     cwd: &std::path::Path,
     model: &ModelInfo,
-) -> Vec<String> {
+) -> Vec<crate::session::SystemSeg> {
     let skill_metas = if config.skills.enabled {
         // 项目级技能跟着 cwd 走 —— 侧边会话与主会话在同一个项目里。
         crate::skills::union_metas(&crate::skills::Scan::from_settings_at(settings, Some(cwd)))
@@ -196,11 +196,17 @@ fn side_system(
     };
     // git 传 None：侧边会话不该为了拿它去读一遍父会话的会话文件。少一段
     // 「分支 / commit」不影响问答。
-    let mut system =
-        carter::prompt::assemble_system(config, cwd, &model.key, None, &skill_metas, true);
+    use crate::session::{SegKind, SystemSeg};
+    let mut system = crate::session::assemble_labeled(config, cwd, &model.key, None, &skill_metas);
     // 侧边抽屉里同样是图形界面 —— 「能直接给图 / 给网页」这条能力说明一样成立。
-    system.push(crate::session::GUI_INSTRUCTIONS.to_string());
-    system.push(carter::side::INSTRUCTIONS.to_string());
+    system.push(SystemSeg::new(
+        SegKind::Gui,
+        crate::session::GUI_INSTRUCTIONS,
+    ));
+    system.push(SystemSeg::new(
+        SegKind::Assistant,
+        carter::side::INSTRUCTIONS,
+    ));
     system
 }
 

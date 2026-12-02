@@ -33,6 +33,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `views/assistant/` | `DeskPage` 秘书工作台（工作瀑布 + 工单抽屉）；`AssistantPage` 秘书设置（要处理的 / 观察源 / 接单规则）；`SuperviseSection` 折叠的拍板与汇报配置 |
 | `lib/sourceTemplates.ts` | 观察源模板：点一下带到助理对话，让卡特先跑出真实输出再存 |
 | `components/chat/secretary.tsx` | 老板对话里的请示卡片与简报卡片 |
+| `components/ContextPanel.tsx` | 上下文面板：点输入框旁的占用环打开，按类目拆开窗口占用（堆叠条 + 表格 + 记忆/技能明细） |
 | `components/` | 输入框、侧栏、更新提示条、工具卡片渲染；`BackgroundTasksBar` 是后台任务条（后台命令 + 后台子 agent 组，含「终止」） |
 | `components/toolcards/ToolCard.tsx` | 按工具名分派的卡片；`AgentCard` / `AgentRows` 是 `task` 的三层呈现（卡 → 子 agent 行 → 它的工具卡），行里的工具卡从 store 的 `agentTools[agent_id]` 取 |
 | `components/ChatView.tsx` | 再导出 `components/chat/*` |
@@ -49,6 +50,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `session/runner.rs` | `Runner` 结构体、主循环、命令分发、提交 |
 | `session/turn.rs` | 跑一轮：系统提示、工具池、`run_one_turn`、目标驱动 |
 | `session/compact.rs` | 压缩与上下文占用 |
+| `session/context_breakdown.rs` | 上下文面板的固定部分：系统提示 / 技能 / 记忆 / 工具 / MCP 按来源拆开计数 |
 | `session/events.rs` | 文件变更监听、事件发射、轮末钩子 |
 | `session/helpers.rs` | 自由函数：目标落盘、插队 / 撤回、输入展开、续接 |
 | `steer.rs` | 插话：一轮进行中用户补的话，下一次请求就带给模型（carter 的 `RunOptions.steer`） |

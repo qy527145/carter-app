@@ -501,7 +501,7 @@ pub enum SessionEvent {
 ///
 /// 还没有回报时（刚打开、刚压缩完、刚回退）才退回估算：历史 + 系统提示 + 工具声明，
 /// 按模型的 tokenizer 数。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextView {
     pub used: u64,
     /// 模型的上下文窗口（`ModelInfo::context_window`）。0 = 不知道。
@@ -510,6 +510,42 @@ pub struct ContextView {
     pub threshold: u64,
     /// 自动压缩开着没有（`agent.compact_enabled`）。
     pub auto: bool,
+    /// 「系统提示 + 工具声明」按来源拆开的固定部分。
+    ///
+    /// 消息与空闲不在这里：它们是 `used` 与 `window` 的函数，前端现算才能跟百分比环
+    /// 永远一致。上游每回报一次 usage 都会发一次 `context`，那时只有 `used` 变了，
+    /// 拆好的固定部分照用；所以这一项缺省时前端要保留上一次的值（见 `store.ts`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breakdown: Option<ContextBreakdown>,
+}
+
+/// 上下文里「每轮都要带、但不属于历史」的那部分，按来源拆开。
+///
+/// 数都是本地按模型 tokenizer 估的。上游回报的 `used` 才是准的，面板把差额并进
+/// 「消息」一行 —— 于是每一行的口径仍然是「这一行占了窗口多少」。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextBreakdown {
+    /// 固定类目，按显示顺序排列（系统提示 / 技能 / 记忆文件 / 长期记忆 / 工具 / MCP 工具）。
+    pub parts: Vec<ContextPart>,
+    /// 记忆文件逐份的 token（`CARTER.md` / `AGENTS.md` / 全局 facts 等）。
+    pub memory_files: Vec<ContextItem>,
+    /// 技能目录逐条的 token。
+    pub skills: Vec<ContextItem>,
+}
+
+/// 固定类目的一行。`id` 是稳定标识，前端按它取色 —— 颜色跟着类目走，不跟着排序走。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextPart {
+    pub id: String,
+    pub label: String,
+    pub tokens: u64,
+}
+
+/// 明细列表里的一行（一份记忆文件、一条技能）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextItem {
+    pub label: String,
+    pub tokens: u64,
 }
 
 /// `task` 工具里一个子 agent 的当前状态。整表随 [`SessionEvent::AgentProgress`] 下发。

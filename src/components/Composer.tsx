@@ -56,6 +56,7 @@ import * as ops from "../lib/sessionOps";
 import { toastError } from "../lib/toast";
 import { type QueuedPrompt, useStore } from "../store";
 import { ContextChips } from "./ContextChip";
+import { ContextPanel } from "./ContextPanel";
 import { Glyph } from "./toolcards/ToolCard";
 
 // ---------------------------------------------------------------------------
@@ -989,6 +990,7 @@ function ContextRing() {
   const context = useStore((s) => s.context);
   const compacting = useStore((s) => s.compacting);
   const sessionId = useStore((s) => s.sessionId);
+  const [open, setOpen] = useState(false);
   if (!sessionId || !context || context.window <= 0) return null;
 
   const ratio = Math.min(1, context.used / context.window);
@@ -1008,42 +1010,46 @@ function ContextRing() {
     context.auto
       ? `超过 ${Math.round(line * 100)}%（${fmtTokens(context.threshold)}）时自动压缩`
       : "自动压缩已关闭（设置 → 模型）",
-    compacting ? "正在压缩…" : "点击立即压缩（/compact）",
+    compacting ? "正在压缩…" : "点开看是谁占了窗口，可以在里面立即压缩",
   ].join("\n");
 
   return (
-    <button
-      onClick={() => !compacting && ops.compact(sessionId)}
-      title={title}
-      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] tabular-nums text-dim transition-colors hover:bg-ink/5 hover:text-ink"
-    >
-      {compacting ? (
-        <LoaderCircle size={14} className="animate-spin" />
-      ) : (
-        <svg width="14" height="14" viewBox="0 0 16 16" className="-rotate-90">
-          <circle
-            cx="8"
-            cy="8"
-            r={R}
-            fill="none"
-            stroke="currentColor"
-            strokeOpacity="0.18"
-            strokeWidth="2.2"
-          />
-          <circle
-            cx="8"
-            cy="8"
-            r={R}
-            fill="none"
-            stroke={color}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeDasharray={`${C * ratio} ${C}`}
-          />
-        </svg>
-      )}
-      {compacting ? "压缩中" : `${pct}%`}
-    </button>
+    <>
+      <button
+        onClick={() => setOpen(true)}
+        title={title}
+        aria-haspopup="dialog"
+        className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] tabular-nums text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+      >
+        {compacting ? (
+          <LoaderCircle size={14} className="animate-spin" />
+        ) : (
+          <svg width="14" height="14" viewBox="0 0 16 16" className="-rotate-90">
+            <circle
+              cx="8"
+              cy="8"
+              r={R}
+              fill="none"
+              stroke="currentColor"
+              strokeOpacity="0.18"
+              strokeWidth="2.2"
+            />
+            <circle
+              cx="8"
+              cy="8"
+              r={R}
+              fill="none"
+              stroke={color}
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeDasharray={`${C * ratio} ${C}`}
+            />
+          </svg>
+        )}
+        {compacting ? "压缩中" : `${pct}%`}
+      </button>
+      <ContextPanel open={open} onClose={() => setOpen(false)} />
+    </>
   );
 }
 

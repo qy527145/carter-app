@@ -58,6 +58,18 @@
   --tone-pink: #e0489b;
   --tone-pink-soft: #fdecf5;
 
+  /* 上下文面板的类目色：按固定顺序分配，跟着类目走、不跟着排序走。
+     七色在亮色底（#fff）上过了 CVD 与「相邻两色可分辨」的校验；其中橙 / 青 /
+     黄 / 品红对白底的对比度不足 3:1，所以面板必须带完整表格（标签 + 数值），
+     不能只靠颜色认。 */
+  --ctx-messages: #257de0;
+  --ctx-system: #f47230;
+  --ctx-skills: #00b894;
+  --ctx-memory: #f2a600;
+  --ctx-memory-app: #ee7fac;
+  --ctx-tools: #008a17;
+  --ctx-mcp: #6a4ce2;
+
   --ok: #1a7f37;
   --warn-bg: #fff8e6;
   --warn-border: #f0d48a;
@@ -103,6 +115,15 @@
   --tone-violet-soft: rgba(167, 148, 255, 0.14);
   --tone-pink: #f07ab8;
   --tone-pink-soft: rgba(240, 122, 184, 0.14);
+
+  /* 深色不是自动翻转，是按深色底（#262625）重新选的一档。 */
+  --ctx-messages: #338ced;
+  --ctx-system: #e76624;
+  --ctx-skills: #00a888;
+  --ctx-memory: #d28e05;
+  --ctx-memory-app: #e24d8b;
+  --ctx-tools: #0aac23;
+  --ctx-mcp: #9887ef;
 
   --ok: #4ac26b;
   --warn-bg: #2e2716;

@@ -425,6 +425,7 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
         changes: None,
         changes_turn: 0,
         overhead: 0,
+        breakdown: None,
         reported: Arc::default(),
     };
     // 待办在 `thread` 移进 runner 之前取一份：续接时底栏要直接显示已有的那份。
@@ -473,7 +474,7 @@ pub(crate) struct SideWiring {
     pub thread: Thread,
     /// 系统提示的固定部分（父会话那一套 + 侧边那一段说明）。主对话的内容每轮现取、
     /// 接在它后面，见 [`Runner::run_one_turn`]。
-    pub system: Vec<String>,
+    pub system: Vec<SystemSeg>,
 }
 
 /// 起一个不落盘的侧边会话。返回的句柄照常可以投递命令。
@@ -531,6 +532,7 @@ pub(crate) fn start_side(w: SideWiring, id: String, parent_id: String) -> Arc<Se
         changes: None,
         changes_turn: 0,
         overhead: 0,
+        breakdown: None,
         reported: Arc::default(),
     };
     tokio::spawn(runner.run());
@@ -571,6 +573,48 @@ fn side_meta(handle: &SessionHandle) -> session::SessionMeta {
         carter_version: env!("CARGO_PKG_VERSION").to_string(),
         model: handle.model.load().key.clone(),
         created_at: crate::protocol::now_ms(),
+    }
+}
+
+/// 系统提示里一段话的来源。
+///
+/// 上下文面板按它把「系统提示 + 工具声明」拆成类目（见 [`Runner::measure_overhead`]）。
+/// 这些标签只服务界面，不随请求发出去 —— 分组错了是图不好看，分组崩了是编译不过。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SegKind {
+    /// 人设 / 系统提示（carter 的 `base`，或用户自定义的 system.md）。
+    Persona,
+    /// 技能目录（只有名字与一句话说明，正文按需加载）。
+    Skills,
+    /// 项目与全局记忆文件（`CARTER.md` / `AGENTS.md` / facts / profile）。
+    MemoryFiles,
+    /// 运行环境（日期、目录、模型、git）。
+    Env,
+    /// 「这个界面能直接看见图与网页」那一段。
+    Gui,
+    /// 助理对话 / 值守 / 工单注入的说明。
+    Assistant,
+    /// 应用自己的长期记忆（`assistant.json` 里那几条）。
+    Memory,
+    /// 长任务目标。
+    Goal,
+    /// 侧边聊天带上的主对话最新状态。
+    Side,
+}
+
+/// 系统提示的一段：文本 + 来源。
+#[derive(Clone)]
+pub(crate) struct SystemSeg {
+    pub(crate) kind: SegKind,
+    pub(crate) text: String,
+}
+
+impl SystemSeg {
+    pub(crate) fn new(kind: SegKind, text: impl Into<String>) -> Self {
+        Self {
+            kind,
+            text: text.into(),
+        }
     }
 }
 
@@ -710,7 +754,7 @@ impl SessionCtx {
     ///
     /// 项目级技能由会话的 cwd 定位：同一个设置在别的项目里打开的会话看到的是那个项目
     /// 的 `.carter/skills`，所以这里**必须**带上 cwd，不能复用一份全局扫描。
-    fn system(&self, git: Option<&carter::session::GitInfo>) -> Vec<String> {
+    fn system(&self, git: Option<&carter::session::GitInfo>) -> Vec<SystemSeg> {
         let skill_metas = if self.config.skills.enabled {
             crate::skills::union_metas(&crate::skills::Scan::from_settings_at(
                 &self.settings,
@@ -719,17 +763,37 @@ impl SessionCtx {
         } else {
             Vec::new()
         };
-        let mut system = carter::prompt::assemble_system(
-            &self.config,
-            &self.cwd,
-            &self.model.key,
-            git,
-            &skill_metas,
-            true,
-        );
-        system.push(GUI_INSTRUCTIONS.to_string());
+        let mut system =
+            assemble_labeled(&self.config, &self.cwd, &self.model.key, git, &skill_metas);
+        system.push(SystemSeg::new(SegKind::Gui, GUI_INSTRUCTIONS));
         system
     }
+}
+
+/// carter 的 `assemble_system` 结果按来源标注。
+///
+/// 它给的是**顺序固定**的四段：人设 → 技能目录 → 记忆 → 运行环境，哪一段没有就
+/// 不出现。这里按顺序对位，而不是按内容猜 —— 记忆段永远非空（哪怕没记忆也会说
+/// 往哪写），运行环境也是。主会话与侧边会话共用这一份，免得两边各写一遍标注。
+pub(crate) fn assemble_labeled(
+    config: &Config,
+    cwd: &std::path::Path,
+    model_key: &str,
+    git: Option<&carter::session::GitInfo>,
+    skill_metas: &[carter::skills::SkillMeta],
+) -> Vec<SystemSeg> {
+    let texts = carter::prompt::assemble_system(config, cwd, model_key, git, skill_metas, true);
+    let mut kinds = vec![SegKind::Persona];
+    if config.skills.enabled && !skill_metas.is_empty() {
+        kinds.push(SegKind::Skills);
+    }
+    kinds.push(SegKind::MemoryFiles);
+    kinds.push(SegKind::Env);
+    kinds
+        .into_iter()
+        .zip(texts)
+        .map(|(kind, text)| SystemSeg::new(kind, text))
+        .collect()
 }
 
 /// 告诉模型「这个界面能直接看见东西」。
@@ -752,6 +816,7 @@ pub(crate) const GUI_INSTRUCTIONS: &str = "\
 - 相对路径的链接按同一个工作目录解析；本地 `.html` 链接点了会就地渲染。";
 
 mod compact;
+mod context_breakdown;
 mod events;
 mod helpers;
 mod runner;

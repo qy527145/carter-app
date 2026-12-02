@@ -751,13 +751,17 @@ mod live_turn {
             downgraded_goal: false,
             queued: VecDeque::new(),
             // 固定系统提示：不去读用户机器上的 `~/.carter/system.md` / 技能目录。
-            fixed_system: Some(vec!["测试系统提示".into()]),
+            fixed_system: Some(vec![crate::session::SystemSeg::new(
+                crate::session::SegKind::Persona,
+                "测试系统提示",
+            )]),
             title_pending: false,
             title_seed: None,
             last_message_at: None,
             changes: None,
             changes_turn: 0,
             overhead: 0,
+            breakdown: None,
             reported: Arc::default(),
         };
         Fixture {
