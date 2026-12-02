@@ -241,15 +241,20 @@ export function sendCommand(sessionId: string, command: Command): Promise<void> 
   return invoke<void>("send_command", { sessionId, command });
 }
 
-/** 一条候选记忆。字段与 `save_memory` 的参数同名同义。 */
+/** 一条候选记忆。字段与 `assistant_memory` 的参数同名同义。 */
 export type MemoryCandidate = {
   content: string;
-  kind: "facts" | "profile";
-  /** `profile` 时恒为 `user`。 */
+  /** `prefer` 偏好 / 纠正；`pitfall` 踩过的坑；`fact` 项目事实。 */
+  kind: "prefer" | "pitfall" | "fact";
+  /** 这条该在哪儿生效：只管跟助理说话，还是派出去的工单也要遵守。 */
+  audience: "assistant" | "worker";
   scope: "project" | "user";
 };
 
-/** 把用户确认过的一条候选写进记忆。项目级的写进 `cwd/CARTER.md`。返回给用户看的一句话。 */
+/**
+ * 把用户确认过的一条候选写进统一的长期记忆（`assistant.json`）。
+ * `cwd` 只决定这条记在哪个项目下；全局记忆不带项目。返回给用户看的一句话。
+ */
 export function acceptMemory(cwd: string, candidate: MemoryCandidate): Promise<string> {
   return invoke<string>("accept_memory", { cwd, candidate });
 }

@@ -1072,11 +1072,12 @@ function MemorySection({
       }
     >
       <p className="mb-2 text-[11px] text-dim">
-        助理对话每天（或空闲几小时后）整理成一期：原话进往期存档，只把你说过的偏好与约定记在这里，
-        每轮都会带给模型。也可以在对话里直接说「记住……」。
+        这是**所有会话共用的一份记忆**：主对话、助理对话、工单都读同一份，按项目过滤后每轮注入。
+        老板的偏好与纠正来自对话，坑来自工单收尾时的复盘；助理对话每天（或空闲几小时后）还会
+        整理成一期，原话进往期存档。也可以在对话里直接说「记住……」。
         <br />
-        标了「工单也遵守」的，还会随任务书发给派出去干活的会话 —— 工单是另开的会话，
-        看不到这里的内容，「对外发消息用什么口吻」这类要求必须标成它才生效。
+        「偏好」跟人走；「坑」与「事实」跟项目走，只在那个项目里注入。标了「工单也遵守」的偏好，
+        派出去的工单同样读得到。
       </p>
       {adding && (
         <div className="mb-2 flex gap-2">
@@ -1137,11 +1138,19 @@ const AUDIENCE_OPTIONS = [
   { value: "worker", label: "工单也遵守", hint: "对外发消息的口吻、做事方式" },
 ];
 
+/** 记忆的类别。与后端 `memory::Kind` 一一对应。 */
+const KIND_LABEL: Record<NonNullable<AssistantMemory["kind"]>, string> = {
+  prefer: "偏好",
+  pitfall: "坑",
+  fact: "事实",
+};
+
 function MemoryRow({ m }: { m: AssistantMemory }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(m.text);
   const [confirm, setConfirm] = useState(false);
   const audience = m.audience ?? "assistant";
+  const kind = m.kind ?? "prefer";
   const save = () => {
     const t = text.trim();
     if (!t || t === m.text) {
@@ -1174,6 +1183,9 @@ function MemoryRow({ m }: { m: AssistantMemory }) {
           <div className="text-sm text-ink">{m.text}</div>
         )}
         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-dim">
+          <span className="shrink-0 rounded bg-ink/[0.06] px-1 py-0.5 text-[10px]">
+            {KIND_LABEL[kind]}
+          </span>
           <button
             type="button"
             title="切换这条记忆由谁遵守"
@@ -1190,6 +1202,16 @@ function MemoryRow({ m }: { m: AssistantMemory }) {
           >
             {AUDIENCE_OPTIONS.find((o) => o.value === audience)?.label ?? audience}
           </button>
+          {m.project && (
+            <span className="shrink-0 truncate" title={m.project}>
+              {m.project.split("/").filter(Boolean).pop()}
+            </span>
+          )}
+          {typeof m.confidence === "number" && m.confidence < 100 && (
+            <span className="shrink-0" title="这条是推断出来的，可以改或删">
+              推断
+            </span>
+          )}
           <span className="truncate" title={m.source}>
             {m.source}
           </span>

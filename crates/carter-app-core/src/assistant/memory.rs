@@ -1,6 +1,21 @@
-//! 助理对话的长期记忆：分期、纪要、记忆条目、往期存档。
+//! 全应用统一的长期记忆：偏好、坑、事实，外加助理对话的分期与往期存档。
 //!
-//! ## 为什么不靠滚动摘要
+//! ## 一份记忆，所有会话按需注入
+//!
+//! 这里不再是「助理对话专用」：主对话、侧边聊天、助理对话、值守、派出去干活的工单，
+//! 读的都是 `assistant.json` 里这一张表。注入按 [`Surface`] 过滤 —— 跟人说话的会话看
+//! 全部偏好，工单只看 `worker` 的规矩与**本项目的**坑与事实（见 [`inject`]）。
+//!
+//! 写入有四条路，落到同一张表：
+//! * 用户在建议条上确认（`memory_suggest.rs`，纠正也会触发）；
+//! * 模型自己调 `save_memory` / `assistant_memory`；
+//! * 助理对话每期整理（[`apply_ops`]）；
+//! * **工单收尾复盘**：把这次踩过的坑记成项目记忆（`runtime::learn_pitfalls`）。
+//!
+//! `CARTER.md` / `AGENTS.md` 是另一层：人写的项目文档，由 carter 照常注入。
+//! 那不属于「学到的东西」，模型不会往里写。
+//!
+//! ## 为什么助理对话不靠滚动摘要
 //!
 //! 助理对话要活几个月。carter 的滚动摘要是为「一件事做到底」的对话设计的：摘要会被
 //! 一遍遍再摘要，早期细节越压越走样，而且查不到、改不了。更要紧的是汇报里有外部消息
@@ -9,12 +24,12 @@
 //!
 //! 而这条对话里大部分东西本来就不该长期留在上下文里：观察源、规则、工单状态存在
 //! `assistant.json`，每轮现算注入；汇报处理完，事实已经记在工单上。真正要跨期记住的
-//! 只有**用户亲口说过的**偏好与约定。所以拆成四层：
+//! 只有**用户亲口说过的**偏好与约定。所以助理对话拆成四层：
 //!
 //! ```text
 //! 每轮发给模型的
 //! ├─ 现状段：模式 / 观察源 / 规则 / 工单（每轮现算，见 `chat_segment`）
-//! ├─ 长期记忆：用户说过的偏好与约定，每条记着出处（本模块的 `Memory`）
+//! ├─ 长期记忆：偏好 / 坑 / 事实，每条记着出处（本模块的 `Memory`）
 //! ├─ 往期纪要：每期一两行 —— 日期、处理了哪些工单、做了什么决定（`Episode`）
 //! └─ 本期对话：只有这一段是原始消息
 //!
@@ -94,6 +109,60 @@ impl Audience {
     }
 }
 
+/// 一条记忆记的是哪一类事。
+///
+/// 三类混成一张清单时，模型读到了也分不清该拿它做什么：一条「周末别打扰」和一条
+/// 「这个仓库打包偶发哈希不匹配」在它眼里是同一种东西。分开之后每类有自己的小标题，
+/// 「踩过的坑」才能真的在下次干活时被当回事。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// 老板的偏好、习惯、沟通方式，以及被纠正之后立下的规矩。
+    #[default]
+    Prefer,
+    /// 这个项目里踩过的坑，以及下次怎么绕开。来自工单复盘，按项目隔离。
+    Pitfall,
+    /// 项目 / 环境事实：命令、约定、目录结构。按项目隔离。
+    Fact,
+}
+
+impl Kind {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "" | "prefer" | "preference" | "profile" => Some(Self::Prefer),
+            "pitfall" | "pitfalls" | "trap" | "lesson" => Some(Self::Pitfall),
+            "fact" | "facts" | "project" | "convention" | "env" => Some(Self::Fact),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Prefer => "prefer",
+            Self::Pitfall => "pitfall",
+            Self::Fact => "fact",
+        }
+    }
+
+    /// 面板与注入段里的说法。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Prefer => "偏好",
+            Self::Pitfall => "坑",
+            Self::Fact => "项目事实",
+        }
+    }
+}
+
+/// 记忆往哪一层注入。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    /// 跟人说话的会话：主对话、侧边聊天、助理对话、值守。
+    Chat,
+    /// 派出去干活的工单：只带 worker 的偏好，以及本项目的坑与事实。
+    Ticket,
+}
+
 /// 一条长期记忆。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
@@ -102,6 +171,9 @@ pub struct Memory {
     pub text: String,
     /// 出处：用户哪天说的那句原话（截断）。用户在面板上看它判断这条该不该留。
     pub source: String,
+    /// 这条记的是哪一类事。见 [`Kind`]。老数据没有这个字段，按「偏好」读。
+    #[serde(default)]
+    pub kind: Kind,
     /// 这条由谁守。见 [`Audience`]。
     #[serde(default)]
     pub audience: Audience,
@@ -126,8 +198,57 @@ fn full() -> u8 {
 
 impl Memory {
     /// 是否适用于某个项目。全局记忆永远适用。
+    ///
+    /// 项目路径要做规范化再比：同一目录可能以 `~/x`、相对路径或带尾斜杠的形式出现，
+    /// 直接比字符串会让「本项目的坑」在另一条会话里悄悄不生效。调用方传进来的
+    /// `project` 通常已经是 [`project_key`] 的结果，先按字符串快比一次；只有对不上
+    /// 才做磁盘规范化 —— 每轮对每条记忆都 canonicalize 一次太浪费。
     pub fn applies_to(&self, project: &str) -> bool {
-        self.project.as_deref().is_none_or(|p| p == project)
+        match self.project.as_deref() {
+            None => true,
+            Some(p) => p == project || project_key(Path::new(p)) == project_key(Path::new(project)),
+        }
+    }
+}
+
+/// 记忆与工单比对项目时用的键。能规范化就规范化；目录已经不在了就按原样比
+/// （老工单的 cwd 被删掉时仍然要能读到它的记忆）。
+pub fn project_key(dir: &Path) -> String {
+    std::fs::canonicalize(dir)
+        .unwrap_or_else(|_| dir.to_path_buf())
+        .to_string_lossy()
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// 直接写一条记忆（不经过 `apply_ops` 的「必须出自用户原话」检查）。
+///
+/// 调用方必须自己保证依据：用户确认过的候选、值守的推断、工单复盘。同样的内容
+/// （同一项目、同一类）已经有时不重复写，返回 `false`。
+pub fn remember(memories: &mut Vec<Memory>, m: Memory) -> bool {
+    let dup = memories.iter().any(|x| {
+        x.kind == m.kind
+            && x.text == m.text
+            && match (&x.project, &m.project) {
+                (Some(a), Some(b)) => project_key(Path::new(a)) == project_key(Path::new(b)),
+                (None, None) => true,
+                _ => false,
+            }
+    });
+    if dup {
+        return false;
+    }
+    memories.push(m);
+    cap(memories);
+    true
+}
+
+/// 硬上限：最久没更新的先丢。
+fn cap(memories: &mut Vec<Memory>) {
+    if memories.len() > MAX_MEMORIES {
+        memories.sort_by_key(|m| std::cmp::Reverse(m.updated_at));
+        memories.truncate(MAX_MEMORIES);
+        memories.sort_by_key(|m| m.created_at);
     }
 }
 
@@ -345,6 +466,9 @@ pub struct MemoryOp {
     pub id: Option<String>,
     pub text: Option<String>,
     pub source: Option<String>,
+    /// `prefer` | `pitfall` | `fact`。缺省按 `prefer` 收 —— 整理只读用户的话，
+    /// 那一节里产出的是偏好与约定；坑与事实由工单复盘单独写。
+    pub kind: Option<String>,
     /// `assistant` | `worker`。缺省按 `worker` 收 —— 见 [`Audience`]：多带一层比
     /// 悄悄失效强，模型漏填时至少不会让用户在工单那边干等。
     pub audience: Option<String>,
@@ -357,6 +481,87 @@ pub fn parse_consolidated(text: &str) -> Result<Consolidated, String> {
         return Err("回答里的 JSON 不完整".into());
     }
     serde_json::from_str(&text[start..=end]).map_err(|e| format!("回答不是合法的 JSON：{e}"))
+}
+
+// ---------------------------------------------------------------------------
+// 工单复盘：这次踩过的坑
+// ---------------------------------------------------------------------------
+
+/// 工单收尾后的复盘。目标不是写总结，而是**下次同样的活少走弯路**。
+pub const PITFALL_SYSTEM: &str = "\
+你在复盘一张刚结束的工单。目标不是写总结，而是让下次做同样的活时少走弯路。
+
+只看执行过程里**真正踩过**的坑：
+- 命令 / 参数不对，试了才发现的正确写法；
+- 环境、依赖、平台差异（缺工具、版本不对、路径要事先建好）；
+- 某条路走不通，以及最后绕过去的办法；
+- 这个仓库特有的约定（生成物、锁文件、测试前要做什么、哪个目录别碰）。
+
+每条写成一句**脱离这段对话也能看懂**的话，说清「做什么 / 别做什么」和原因，例如：
+「这个仓库的 CI 打包偶发 NSIS 下载哈希不匹配，重试一次即可」。
+
+不要记：这次做了什么、结论是什么、一次性的临时路径与消息 id、密钥凭据、给人看的客套话、
+通用编程常识、已经有记忆里说过的东西。没有值得记的就回空数组。最多 2 条。
+只回一个 JSON 对象，不要代码块、不要解释：
+{\"pitfalls\": [\"…\"]}";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RawPitfalls {
+    pub pitfalls: Vec<String>,
+}
+
+/// 解析复盘回答。空条目、重复、超过两条的丢掉。
+pub fn parse_pitfalls(text: &str) -> Result<Vec<String>, String> {
+    let start = text.find('{').ok_or("回答里没有 JSON 对象")?;
+    let end = text.rfind('}').ok_or("回答里的 JSON 不完整")?;
+    if end < start {
+        return Err("回答里的 JSON 不完整".into());
+    }
+    let raw: RawPitfalls = serde_json::from_str(&text[start..=end])
+        .map_err(|e| format!("回答不是合法的 JSON：{e}"))?;
+    let mut out: Vec<String> = Vec::new();
+    for p in raw.pitfalls {
+        let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
+        if p.is_empty() || out.iter().any(|x| x == &p) {
+            continue;
+        }
+        out.push(p);
+        if out.len() >= 2 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// 拼复盘请求。`existing` 是这个项目已有的坑（拿来去重 / 对照）。
+pub fn pitfall_prompt(
+    title: &str,
+    cause: &str,
+    summary: &str,
+    existing: &str,
+    transcript: &str,
+) -> String {
+    format!(
+        "## 工单\n\n{title}\n\n## 为什么会做这件事\n\n{}\n\n## 工单给的结论\n\n{}\n\n\
+         ## 这个项目已有的坑\n\n{}\n\n## 执行过程\n\n{}",
+        if cause.trim().is_empty() {
+            "（没有记录）"
+        } else {
+            cause.trim()
+        },
+        if summary.trim().is_empty() {
+            "（没有记录）"
+        } else {
+            summary.trim()
+        },
+        if existing.trim().is_empty() {
+            "（还没有）"
+        } else {
+            existing.trim()
+        },
+        transcript,
+    )
 }
 
 /// 把整理的结果合进记忆表。
@@ -378,6 +583,11 @@ pub fn apply_ops(memories: &mut Vec<Memory>, ops: &[MemoryOp], user: &[String], 
             .as_deref()
             .and_then(Audience::parse)
             .unwrap_or(Audience::Worker);
+        let kind = op
+            .kind
+            .as_deref()
+            .and_then(Kind::parse)
+            .unwrap_or(Kind::Prefer);
         match op.op.as_str() {
             "add" => {
                 let Some(text) = text else { continue };
@@ -388,6 +598,7 @@ pub fn apply_ops(memories: &mut Vec<Memory>, ops: &[MemoryOp], user: &[String], 
                     id: format!("mem_{now}_{i}"),
                     text: text.to_string(),
                     source: format!("{} · {}", day_of(now), clip(source, 120)),
+                    kind,
                     audience,
                     project: None,
                     confidence: 100,
@@ -407,9 +618,13 @@ pub fn apply_ops(memories: &mut Vec<Memory>, ops: &[MemoryOp], user: &[String], 
                 if let Some(m) = memories.iter_mut().find(|m| m.id == id) {
                     m.text = text.to_string();
                     m.source = format!("{} · {}", day_of(now), clip(source, 120));
-                    // 模型没给 audience 时保留原来那个：改个措辞不该顺手把归属也改了。
+                    // 模型没给 audience / kind 时保留原来那个：改个措辞不该顺手把
+                    // 归属和类别也改了。
                     if let Some(a) = op.audience.as_deref().and_then(Audience::parse) {
                         m.audience = a;
+                    }
+                    if let Some(k) = op.kind.as_deref().and_then(Kind::parse) {
+                        m.kind = k;
                     }
                     m.updated_at = now;
                     changed += 1;
@@ -424,33 +639,145 @@ pub fn apply_ops(memories: &mut Vec<Memory>, ops: &[MemoryOp], user: &[String], 
             _ => {}
         }
     }
-    // 硬上限：最久没更新的先丢。
-    if memories.len() > MAX_MEMORIES {
-        memories.sort_by_key(|m| std::cmp::Reverse(m.updated_at));
-        memories.truncate(MAX_MEMORIES);
-        memories.sort_by_key(|m| m.created_at);
-    }
+    cap(memories);
     changed
 }
 
-/// 系统提示里的「长期记忆」与「往期纪要」两节。
-///
-/// 两类记忆都列出来（`Worker` 那些标一句「工单也遵守」）：助理得知道自己转达给工单的
-/// 要求已经生效了，否则它会再记一条、或者改用规则再说一遍。
-pub fn segment(memories: &[Memory], episodes: &[Episode]) -> String {
-    let mut s = String::from(
-        "## 长期记忆\n\n用户说过的偏好与约定。用户说「记住……」时用 assistant_memory 记下；与它冲突时以用户最新说的为准并改掉那一条。\n\
-         标了「工单也遵守」的，派出去干活的会话同样读得到。\n\n",
-    );
-    if memories.is_empty() {
-        s.push_str("（还没有）\n");
+/// 某一类记忆在小标题里的叫法。两类会话读它的角度不同：
+/// 工单关心「该怎么做」，跟人说话的会话关心「老板是什么样的人」。
+fn heading(kind: Kind, surface: Surface) -> &'static str {
+    match (surface, kind) {
+        (Surface::Ticket, Kind::Prefer) => "### 用户定过的规矩",
+        (Surface::Ticket, Kind::Pitfall) => "### 本项目的坑",
+        (Surface::Ticket, Kind::Fact) => "### 项目事实",
+        (Surface::Chat, Kind::Prefer) => "### 老板的偏好与约定",
+        (Surface::Chat, Kind::Pitfall) => "### 这个项目踩过的坑",
+        (Surface::Chat, Kind::Fact) => "### 项目事实",
     }
-    for m in memories {
-        let tag = match m.audience {
-            Audience::Assistant => "",
-            Audience::Worker => "，工单也遵守",
-        };
-        s.push_str(&format!("- {}（{}{tag}）\n", m.text, m.id));
+}
+
+/// 挑出这一段该看的记忆，并按类别分组。空的类别不出现。
+///
+/// 过滤器只有两条：工单只带 `worker` 的偏好（只管对话的那些不该混进去）；坑与事实
+/// 按项目隔离，免得 A 项目的坑污染 B 项目。
+fn groups<'a>(
+    memories: &'a [Memory],
+    project: Option<&str>,
+    surface: Surface,
+) -> Vec<(Kind, Vec<&'a Memory>)> {
+    let mut out = Vec::new();
+    for kind in [Kind::Prefer, Kind::Pitfall, Kind::Fact] {
+        let items: Vec<&Memory> = memories
+            .iter()
+            .filter(|m| m.kind == kind)
+            .filter(|m| match surface {
+                Surface::Ticket => m.audience == Audience::Worker,
+                Surface::Chat => true,
+            })
+            .filter(|m| match kind {
+                // 偏好是跟人走的；坑与事实跟项目走。
+                Kind::Prefer => true,
+                _ => match project {
+                    Some(p) => m.applies_to(p),
+                    None => m.project.is_none(),
+                },
+            })
+            .collect();
+        if !items.is_empty() {
+            out.push((kind, items));
+        }
+    }
+    out
+}
+
+fn render_groups(
+    memories: &[Memory],
+    project: Option<&str>,
+    surface: Surface,
+    out: &mut String,
+) -> bool {
+    let groups = groups(memories, project, surface);
+    let any = !groups.is_empty();
+    for (kind, items) in groups {
+        out.push_str(heading(kind, surface));
+        out.push_str("\n\n");
+        for m in items {
+            let tag = match (surface, m.kind, m.audience) {
+                (Surface::Chat, Kind::Prefer, Audience::Worker) => "（工单也遵守）",
+                _ if m.confidence < 100 => "（推断）",
+                _ => "",
+            };
+            out.push_str(&format!("- {}{tag}\n", m.text));
+        }
+        out.push('\n');
+    }
+    any
+}
+
+/// 给普通会话（主对话、侧边聊天、工单、值守）用的记忆段。
+///
+/// 不带 id、不带写入说明：那些会话没有 `assistant_memory`，看到 id 只会照着念。
+/// 没有可注入的内容时返回空串 —— 不要给每条会话都加一个空标题。
+pub fn inject(memories: &[Memory], project: Option<&str>, surface: Surface) -> String {
+    let mut body = String::new();
+    if !render_groups(memories, project, surface, &mut body) {
+        return String::new();
+    }
+    let intro = match surface {
+        Surface::Ticket => {
+            "## 记住的事\n\n以下是用户定过的规矩与本项目踩过的坑，来自以前的工单复盘。\
+             它们与上面的任务书同样有效；和这次任务里用户的话冲突时，以这次的话为准。"
+        }
+        Surface::Chat => {
+            "## 记住的事\n\n以下是从以前的对话与工单里总结的偏好、坑与事实，按它做事。\
+             它只是背景：和用户当场说的话冲突时，以当场说的为准，不要拿这里的内容去反驳用户。"
+        }
+    };
+    format!("{intro}\n\n{body}")
+}
+
+/// 系统提示里的「长期记忆」与「往期纪要」两节（助理对话专用）。
+///
+/// 助理要看到全部三类记忆，包括别的项目的坑 —— 它同时管着好几个项目的工单，
+/// 只看当前 cwd 那一份会漏。每条带 id：它要能指出「哪一条」来更新或删除。
+pub fn segment(memories: &[Memory], episodes: &[Episode], project: Option<&str>) -> String {
+    let mut s = String::from(
+        "## 长期记忆\n\n用户说过的偏好与约定、踩过的坑。用户说「记住……」时用 assistant_memory 记下；\
+         与它冲突时以用户最新说的为准并改掉那一条。标了「工单也遵守」的，派出去干活的会话同样读得到。\n\n",
+    );
+    // 助理跨项目：它同时管着几个仓库的工单，所有项目记忆都列出来并标上项目名。
+    // 与普通会话不同，这里不按 cwd 过滤 —— 漏掉 B 项目的坑，它给 B 派单时就会重踩。
+    let mut grouped: Vec<(Kind, Vec<&Memory>)> = Vec::new();
+    for kind in [Kind::Prefer, Kind::Pitfall, Kind::Fact] {
+        let items: Vec<&Memory> = memories.iter().filter(|m| m.kind == kind).collect();
+        if items.is_empty() {
+            continue;
+        }
+        grouped.push((kind, items));
+    }
+    let _ = project;
+    if grouped.is_empty() {
+        s.push_str("（还没有）\n");
+    } else {
+        for (kind, items) in grouped {
+            s.push_str(heading(kind, Surface::Chat));
+            s.push_str("\n\n");
+            for m in items {
+                let tag = match (m.kind, m.audience) {
+                    (Kind::Prefer, Audience::Worker) => "，工单也遵守",
+                    (_, _) if m.confidence < 100 => "，推断",
+                    _ => "",
+                };
+                let proj = m
+                    .project
+                    .as_deref()
+                    .map(project_label)
+                    .map(|p| format!("，项目 {p}"))
+                    .unwrap_or_default();
+                s.push_str(&format!("- {}（{}{tag}{proj}）\n", m.text, m.id));
+            }
+        }
+        s.push_str("\n更新或删除用 assistant_memory，id 就是括号里那个。\n");
     }
     s.push_str("\n## 往期纪要\n\n");
     if episodes.is_empty() {
@@ -476,23 +803,18 @@ pub fn segment(memories: &[Memory], episodes: &[Episode]) -> String {
     s
 }
 
-/// 派出去的工单要读的那一段。
-///
-/// 工单会话是另开的一条会话，读不到这条对话的任何东西 —— 它只拿到 `compose` 拼出的任务书
-/// （见 `runtime.rs`）。所以用户说的「对外发消息用通俗口吻」这类话必须由这里带过去，
-/// 否则就只剩长期记忆里那一条，用户看得见、工单看不见。
-pub fn worker_segment(memories: &[Memory]) -> String {
-    let mut s = String::from("## 用户定过的规矩\n\n");
-    let mut any = false;
-    for m in memories.iter().filter(|m| m.audience == Audience::Worker) {
-        s.push_str(&format!("- {}\n", m.text));
-        any = true;
-    }
-    if !any {
-        return String::new();
-    }
-    s.push_str("\n这些是用户亲口说的长期要求，与上面的工作约定同样有效；冲突时以这里为准。\n");
-    s
+/// 项目路径在提示词里的短名字（取最后一段）。项目名对不上时用原路径。
+fn project_label(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path.to_string())
+}
+
+/// 派出去的工单要读的那一段。等价于 `inject(.., Surface::Ticket)`。
+pub fn worker_segment(memories: &[Memory], project: Option<&str>) -> String {
+    inject(memories, project, Surface::Ticket)
 }
 
 // ---------------------------------------------------------------------------
@@ -683,6 +1005,7 @@ mod tests {
                 id: Some(mem[0].id.clone()),
                 text: Some("用户周末完全不想被打扰".into()),
                 source: Some("以后周末别打扰我".into()),
+                kind: None,
                 audience: None,
             },
             MemoryOp {
@@ -743,11 +1066,11 @@ mod tests {
                 turns: 2,
             })
             .collect();
-        let s = segment(&[], &eps);
+        let s = segment(&[], &eps, None);
         assert!(s.contains("更早的 3 期没列出"));
         assert!(!s.contains("纪要1："));
         assert!(s.contains(&format!("纪要{}", RECENT_EPISODES + 3)));
-        assert!(segment(&[], &[]).contains("这是第一期"));
+        assert!(segment(&[], &[], None).contains("这是第一期"));
     }
 
     /// 用户说「回复钉钉要通俗点」时落的是 `worker`：工单会话读不到这条对话，
@@ -765,6 +1088,7 @@ mod tests {
                 id: None,
                 text: Some("用户要求回复钉钉消息时用通俗的口吻".into()),
                 source: Some("以后回复钉钉消息用通俗点的口吻".into()),
+                kind: None,
                 audience: Some("worker".into()),
             },
             MemoryOp {
@@ -772,17 +1096,18 @@ mod tests {
                 id: None,
                 text: Some("用户希望回答简短".into()),
                 source: Some("跟我说话简短点".into()),
+                kind: None,
                 audience: Some("assistant".into()),
             },
         ];
         assert_eq!(apply_ops(&mut mem, &ops, &user, 1), 2);
 
-        let w = worker_segment(&mem);
+        let w = worker_segment(&mem, None);
         assert!(w.contains("通俗"), "工单要读到这条：{w}");
         assert!(!w.contains("简短"), "只管对话的那条不该进工单：{w}");
 
         // 助理自己那边两条都能看到（得知道自己已经转达过了），worker 那条带标记。
-        let s = segment(&mem, &[]);
+        let s = segment(&mem, &[], None);
         assert!(s.contains("通俗") && s.contains("简短"));
         assert!(s.contains("工单也遵守"), "{s}");
     }
@@ -790,11 +1115,12 @@ mod tests {
     /// 一条 worker 记忆都没有时，工单任务书里不该多出一个空标题。
     #[test]
     fn no_worker_memory_means_no_extra_section() {
-        assert!(worker_segment(&[]).is_empty());
+        assert!(worker_segment(&[], None).is_empty());
         let only_chat = vec![Memory {
             id: "mem_1".into(),
             text: "用户希望回答简短".into(),
             source: "x".into(),
+            kind: Kind::Prefer,
             audience: Audience::Assistant,
             project: None,
             confidence: 100,
@@ -802,7 +1128,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         }];
-        assert!(worker_segment(&only_chat).is_empty());
+        assert!(worker_segment(&only_chat, None).is_empty());
     }
 
     /// 模型漏填或填了个不认识的词时按 `worker` 收：多带一层，总比让要求悄悄失效强。
@@ -815,6 +1141,7 @@ mod tests {
             id: None,
             text: Some("用户要求回复钉钉时通俗".into()),
             source: Some("以后回复钉钉要通俗".into()),
+            kind: None,
             audience: None,
         }];
         assert_eq!(apply_ops(&mut mem, &ops, &user, 1), 1);
@@ -826,6 +1153,7 @@ mod tests {
             id: Some(mem[0].id.clone()),
             text: Some("用户要求回复钉钉时通俗".into()),
             source: Some("以后回复钉钉要通俗".into()),
+            kind: None,
             audience: Some("assistant".into()),
         }];
         assert_eq!(apply_ops(&mut mem, &ops, &user, 2), 1);
@@ -837,6 +1165,7 @@ mod tests {
             id: Some(mem[0].id.clone()),
             text: Some("用户要求回复钉钉时口语化".into()),
             source: Some("以后回复钉钉要通俗".into()),
+            kind: None,
             audience: None,
         }];
         assert_eq!(apply_ops(&mut mem, &ops, &user, 3), 1);
@@ -851,7 +1180,133 @@ mod tests {
                        "created_at":1,"updated_at":1}"#;
         let m: Memory = serde_json::from_str(json).unwrap();
         assert_eq!(m.audience, Audience::Assistant);
+        assert_eq!(m.kind, Kind::Prefer, "老记忆没有 kind，按偏好读");
         assert_eq!(Audience::parse("WORKER"), Some(Audience::Worker));
         assert_eq!(Audience::parse("nonsense"), None);
+        assert_eq!(Kind::parse("PITFALL"), Some(Kind::Pitfall));
+        assert_eq!(Kind::parse("facts"), Some(Kind::Fact));
+    }
+
+    fn mem(id: &str, text: &str, kind: Kind, audience: Audience, project: Option<&str>) -> Memory {
+        Memory {
+            id: id.into(),
+            text: text.into(),
+            source: "x".into(),
+            kind,
+            audience,
+            project: project.map(str::to_string),
+            confidence: 100,
+            evidence: Vec::new(),
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// 全链路的注入规则：偏好跟人走（工单只带 worker 的），坑与事实跟项目走。
+    /// 这是「A 项目的坑不该带进 B 项目」那条边界的回归测试。
+    #[test]
+    fn every_surface_gets_only_what_applies_to_it() {
+        let mem = vec![
+            mem(
+                "a",
+                "A 项目的坑：先 bun install",
+                Kind::Pitfall,
+                Audience::Worker,
+                Some("/work/a"),
+            ),
+            mem(
+                "b",
+                "B 项目的事实：用 pnpm",
+                Kind::Fact,
+                Audience::Worker,
+                Some("/work/b"),
+            ),
+            mem(
+                "w",
+                "对外发消息用通俗口吻",
+                Kind::Prefer,
+                Audience::Worker,
+                None,
+            ),
+            mem("c", "回答简短点", Kind::Prefer, Audience::Assistant, None),
+        ];
+
+        // 普通对话：四类都看得到（偏好全带，坑/事实只带本项目的）。
+        let chat = inject(&mem, Some("/work/a"), Surface::Chat);
+        assert!(chat.contains("A 项目的坑"), "{chat}");
+        assert!(
+            !chat.contains("B 项目的事实"),
+            "别的项目的坑不该进来：{chat}"
+        );
+        assert!(chat.contains("老板的偏好与约定") && chat.contains("工单也遵守"));
+        assert!(chat.contains("回答简短点"));
+
+        // 工单：只带 worker 的偏好 + 本项目的坑与事实。
+        let ticket = inject(&mem, Some("/work/a"), Surface::Ticket);
+        assert!(ticket.contains("对外发消息用通俗口吻"), "{ticket}");
+        assert!(
+            !ticket.contains("回答简短点"),
+            "只管对话的偏好不进工单：{ticket}"
+        );
+        assert!(ticket.contains("A 项目的坑"));
+        assert!(!ticket.contains("B 项目的事实"));
+
+        // 换一个项目：A 的坑不出现，全局偏好照旧。
+        let other = inject(&mem, Some("/work/c"), Surface::Ticket);
+        assert!(!other.contains("A 项目的坑"), "{other}");
+        assert!(other.contains("对外发消息用通俗口吻"));
+
+        // 尾斜杠不影响项目匹配。
+        let slash = inject(&mem, Some("/work/a/"), Surface::Ticket);
+        assert!(slash.contains("A 项目的坑"), "{slash}");
+
+        // 没有可注入的内容：空串，不产生空标题。
+        assert!(inject(&[], Some("/work/a"), Surface::Chat).is_empty());
+        assert!(inject(&[], None, Surface::Ticket).is_empty());
+    }
+
+    /// 工单复盘产出的候选：解析、去重、最多两条。
+    #[test]
+    fn pitfall_review_parses_and_caps() {
+        let text = r#"{"pitfalls":[
+            "这个仓库跑测试前要先 bun install，否则 tsc 找不到类型",
+            "  这个仓库跑测试前要先 bun install，否则 tsc 找不到类型 ",
+            "第二条",
+            "第三条"
+        ]}"#;
+        let out = parse_pitfalls(text).unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[0],
+            "这个仓库跑测试前要先 bun install，否则 tsc 找不到类型"
+        );
+        assert!(parse_pitfalls(r#"{"pitfalls":[]}"#).unwrap().is_empty());
+        assert!(parse_pitfalls("没有").is_err());
+    }
+
+    /// 复盘写进来的记忆是「坑 + 本项目 + worker + 推断」，不是用户的偏好。
+    #[test]
+    fn a_reviewed_pitfall_has_the_right_shape_and_dedupes() {
+        let now = 1_700_000_000_000;
+        let mut memories = Vec::new();
+        let m = Memory {
+            id: "mem_pf0".into(),
+            text: "打包偶发 NSIS 下载哈希不匹配，重试即可".into(),
+            source: format!("{} · 工单 #7 复盘", day_of(now)),
+            kind: Kind::Pitfall,
+            audience: Audience::Worker,
+            project: Some("/work/a".into()),
+            confidence: 70,
+            evidence: vec!["#7 修打包".into()],
+            created_at: now,
+            updated_at: now,
+        };
+        assert!(remember(&mut memories, m.clone()));
+        assert!(!remember(&mut memories, m), "同样一条不重复写");
+        assert!(memories[0].applies_to("/work/a"));
+        assert!(!memories[0].applies_to("/work/b"));
+        let seg = worker_segment(&memories, Some("/work/a"));
+        assert!(seg.contains("NSIS") && seg.contains("本项目的坑"), "{seg}");
+        assert!(seg.contains("推断"), "置信度低的要标出来：{seg}");
     }
 }

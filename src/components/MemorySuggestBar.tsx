@@ -13,10 +13,11 @@ import { toastError, toastOk } from "../lib/toast";
 import { useStore } from "../store";
 import { IconButton } from "./ui/Button";
 
-/** 写到哪里 —— 用户要知道这条记住之后在哪些地方生效。 */
+/** 记的是哪一类、在哪儿生效 —— 用户要知道这条记住之后会影响什么。 */
 function where(c: MemoryCandidate): string {
-  if (c.kind === "profile") return "个人偏好";
-  return c.scope === "user" ? "所有项目" : "本项目";
+  if (c.kind === "pitfall") return "本项目的坑";
+  if (c.kind === "fact") return "项目事实";
+  return c.scope === "user" ? "个人偏好" : "本项目偏好";
 }
 
 export function MemorySuggestBar() {

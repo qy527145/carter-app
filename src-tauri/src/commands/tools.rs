@@ -50,7 +50,16 @@ pub(crate) fn list_tools(shell: State<'_, Arc<AppShell>>, cwd: Option<String>) -
         .unwrap_or_else(carter::config::paths::carter_home);
     let mut rows: Vec<ToolRow> = Vec::new();
     for t in registry.tools() {
-        let t = carter_app_core::tools::substitute(t.clone(), &settings, &cwd, timeout);
+        // `save_memory` 实际装配用的是应用自己那一份（写统一长期记忆），设置页也要
+        // 显示同一份说明，否则用户按旧文档去 `CARTER.md` 里找，什么也找不到。
+        let t: Arc<dyn carter::tools::Tool> = if t.name() == "save_memory" {
+            Arc::new(carter_app_core::tools::remember::RememberTool::new(
+                shell.assistant.clone(),
+                cwd.clone(),
+            ))
+        } else {
+            carter_app_core::tools::substitute(t.clone(), &settings, &cwd, timeout)
+        };
         let name = t.name().to_string();
         let note = match name.as_str() {
             "bash" => Some(carter_app_core::platform::os_label().to_string()),

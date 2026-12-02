@@ -67,6 +67,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | ---- | ---- |
 | `tools/mod.rs` | 工具池装配：按会话 cwd 包路径解析、套用户开关、外包记录层。**bash / grep / ask_user / 后台命令 / 并发 task（前台 + 后台）/ goal_update 都在 carter 里**，这里只重建 `task` 的工具快照让子 agent 也遵守开关，并把句柄上的 `background_agents` 登记表挂给它 |
 | `tools/record.rs` | 记录包装层：完整参数 / 结果 / 耗时 → 界面；从 carter 的 task-local 取 `agent_id` 标在事件上，界面据此把子 agent 的调用收进它那一行 |
+| `tools/remember.rs` | `save_memory` 的应用版：写统一长期记忆（`assistant.json`），不再写 `CARTER.md` |
 | `tools/multi_skill.rs` | 多根 `skill` 工具 |
 | `tools/cwd.rs` / `control.rs` / `record.rs` | 相对路径解析、按调用控制（实现 carter 的 `CommandControl`）、调用记录 |
 | `tools/schedule.rs` | 定时任务 |
@@ -112,7 +113,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `assistant/` | 卡特助理（秘书）：观察源 → 评估 → 派单 → 值守 → 请示 / 简报。老板只和秘书对话，工单只听秘书的 |
 | `assistant/feed.rs` | 秘书工作流（`assistant-feed.jsonl`）：工作台页面的瀑布消息，派单 / 汇报 / 拍板 / 请示都记在这里 |
 | `assistant/briefing.rs` | 定期简报：只汇总这段时间真动过的工单（没动就不发），写进老板 ↔ 秘书对话。做完一件事则立刻由 `chat::push_completion` 单独汇报（汇总 + `【详情】`） |
-| `assistant/runtime.rs` / `eval.rs` / `memory.rs` | 轮询主循环、事件评估、长期记忆 |
+| `assistant/runtime.rs` / `eval.rs` / `memory.rs` | 轮询主循环、事件评估、**统一长期记忆**（偏好 / 坑 / 事实；所有会话按 cwd 注入，工单收尾自动复盘） |
 | `assistant/charter.rs` | 授权书：动作类别、风险分级、子工单收窄 |
 | `assistant/ledger.rs` | 决策台账（`ledger.jsonl`，追加写；不作为状态源） |
 | `assistant/escalation.rs` | 请示：四段式、期限、答复状态机 |

@@ -111,6 +111,11 @@ fn yes() -> bool {
     true
 }
 
+/// `skip_serializing_if` 用：`false` 不落盘，老文件保持原样。
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -504,6 +509,12 @@ pub struct Ticket {
     /// 开单时的一句话起因（接单评估写的）。旧工单没有，显示时从事件原文里取。
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub why: String,
+    /// 这张单收尾后做过一次复盘（把踩过的坑记进项目记忆）。
+    ///
+    /// 不收尾就复盘没有意义；收尾后重复复盘等于把同一段弯路记两遍。旧工单没有这个
+    /// 字段，读出来是 `false`，下次收尾时会补做一次。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub learned: bool,
     pub created_at: u64,
     pub updated_at: u64,
     pub status: TicketStatus,
@@ -985,6 +996,7 @@ impl State {
             cwd: cwd.to_string(),
             events,
             why: String::new(),
+            learned: false,
             created_at: now,
             updated_at: now,
             status: TicketStatus::Queued,
@@ -1750,8 +1762,22 @@ pub fn chat_segment(store: &AssistantStore) -> String {
     out.push_str(&recent_work(store));
     let (memories, episodes) = store.read(|s| (s.memories.clone(), s.episodes.clone()));
     out.push('\n');
-    out.push_str(&memory::segment(&memories, &episodes));
+    // 助理跨项目：它手里的工单散在几个仓库里，只看当前 cwd 那一份会漏掉别的项目的坑。
+    let project = project_hint(store);
+    out.push_str(&memory::segment(&memories, &episodes, project.as_deref()));
     out
+}
+
+/// 助理对话的 cwd：最近一张工单的目录。没有工单时没有「当前项目」，
+/// 只列全局记忆。
+fn project_hint(store: &AssistantStore) -> Option<String> {
+    store.read(|s| {
+        s.tickets
+            .iter()
+            .rev()
+            .map(|t| t.cwd.clone())
+            .find(|c| !c.trim().is_empty())
+    })
 }
 
 /// 秘书最近做过的事（工作流尾巴）。老板问「那件事怎么样了」时，秘书靠它答。

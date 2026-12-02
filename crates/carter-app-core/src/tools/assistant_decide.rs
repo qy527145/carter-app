@@ -875,6 +875,7 @@ impl SupervisorTool {
                 id: format!("mem_{now}_s"),
                 text: clip(&text, 200),
                 source: format!("{} · 值守推断", crate::assistant::memory::day_of(now)),
+                kind: crate::assistant::memory::Kind::Prefer,
                 audience: crate::assistant::memory::Audience::Worker,
                 project,
                 // 推断不是授权：置信度封顶 60。

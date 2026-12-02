@@ -371,12 +371,21 @@ export type AssistantWait = {
  */
 export type AssistantAudience = "assistant" | "worker";
 
+/** 这条记忆记的是哪一类事。与后端 `memory::Kind` 一一对应。 */
+export type AssistantMemoryKind = "prefer" | "pitfall" | "fact";
+
 export type AssistantMemory = {
   id: string;
   text: string;
   source: string;
+  /** 缺省是 `prefer`（老数据反序列化出来的都按它）。 */
+  kind?: AssistantMemoryKind;
   /** 缺省是 `assistant`（老数据反序列化出来的都按它）。 */
   audience?: AssistantAudience;
+  /** 项目记忆带这个（目录）；全局记忆没有。 */
+  project?: string | null;
+  /** 置信度 0–100。推断出来的会低于 100。 */
+  confidence?: number;
   created_at: number;
   updated_at: number;
 };

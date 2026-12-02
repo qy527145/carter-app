@@ -252,16 +252,18 @@ pub(crate) async fn detach_session(
     Ok(())
 }
 
-/// 用户在记忆建议条上点了「记住」。项目级记忆写进会话的工作目录（`cwd`）。
+/// 用户在记忆建议条上点了「记住」。写进统一的长期记忆（`assistant.json`），
+/// 所有会话共用同一份 —— 主对话、助理对话、工单都读得到。
 ///
-/// 不经过会话任务：写一个文件不需要排在正在跑的那一轮后面，而且建议可能在会话
-/// 已经关掉之后才被点。
+/// 不经过会话任务：写一条记忆不需要排在正在跑的那一轮后面，而且建议可能在会话
+/// 已经关掉之后才被点。`cwd` 只用来决定「这条记在哪个项目下」。
 #[tauri::command]
 pub(crate) fn accept_memory(
+    shell: State<'_, Arc<AppShell>>,
     cwd: String,
     candidate: carter_app_core::memory_suggest::MemoryCandidate,
 ) -> Result<String, String> {
-    carter_app_core::memory_suggest::accept(Path::new(&cwd), &candidate)
+    carter_app_core::memory_suggest::accept(&shell.assistant, Path::new(&cwd), &candidate)
 }
 
 /// 列举会话。`all = false` 只看 `cwd`（不给就是默认目录），`true` 跨所有项目。

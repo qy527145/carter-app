@@ -130,15 +130,18 @@ impl Runner {
     /// 轮末看看用户这句话里有没有值得长期记住的东西，有就交给界面请用户确认
     /// （见 `memory_suggest.rs`）。与标题一样**不挡下一轮**、失败就静默。
     ///
-    /// 只在用户亲自打字的主会话里做：侧边聊天、助理对话、工单会话里的话不是
-    /// 「用户对这个项目的长期要求」，后两者还常常没人在看，弹了也没人点。
+    /// 所有「用户亲自打字」的会话都做：主对话、助理对话、用户打开工单会话直接说话。
+    /// 助理派出工单时推起来的轮次（`unattended`）、汇报推起来的一轮、侧边聊天与值守
+    /// 不做 —— 那些要么没人在看、要么话不是用户说的。
     pub(super) fn spawn_memory_suggest(&mut self, user_text: &str, turn: u32, turn_start: usize) {
         use crate::memory_suggest as ms;
+        let ticket =
+            crate::assistant::runtime::ticket_for_session(&self.ctx.shell, &self.ctx.handle);
+        let unattended = ticket.as_ref().is_some_and(|(_, u)| *u);
         if self.fixed_system.is_some()
-            || self.ctx.handle.id == crate::assistant::CHAT_SESSION_ID
             || crate::assistant::supervise::is_session(&self.ctx.handle.id)
-            || crate::assistant::runtime::ticket_for_session(&self.ctx.shell, &self.ctx.handle)
-                .is_some()
+            || unattended
+            || crate::assistant::is_injected(user_text)
             || user_text.starts_with(crate::peers::PEER_MARK)
             || !ms::worth_checking(user_text)
         {
@@ -155,7 +158,15 @@ impl Runner {
         let model = self
             .ctx
             .helper_model(crate::scene_models::Scene::MemorySuggest);
-        let existing = carter::memory::load(&self.ctx.cwd);
+        // 拿统一记忆（助理那份）来去重，不再读 `CARTER.md` —— 那已经是另一层
+        // 手写文档，用户确认的记忆不该再分散到两个地方。
+        let existing = self.ctx.shell.assistant.read(|s| {
+            s.memories
+                .iter()
+                .map(|m| format!("- [{}] {}", m.kind.as_str(), m.text))
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
         let shell = self.ctx.shell.clone();
         let session_id = self.ctx.handle.id.clone();
         let user_text = user_text.to_string();
@@ -187,6 +198,8 @@ impl Runner {
     /// 这一轮的系统提示。主会话每轮现算（技能会变、目标会变），侧边会话是固定部分
     /// 加上主对话的最新状态。
     pub(super) fn turn_system(&self, git: Option<&carter::session::GitInfo>) -> Vec<String> {
+        use crate::assistant::memory::{self, Surface};
+        let project = memory::project_key(&self.ctx.cwd);
         match &self.fixed_system {
             Some(s) => {
                 let mut s = s.clone();
@@ -198,12 +211,36 @@ impl Runner {
                         None => s.push("## 主对话\n\n（主对话已经关闭，看不到了。）".into()),
                     }
                 }
+                // 记忆每轮现取：侧边会话挂着不关的这段时间里，用户可能在别处纠正过、
+                // 派过工单。固定提示是创建时算的，记忆不能跟着一起冻住。
+                let memories = self.ctx.shell.assistant.read(|st| st.memories.clone());
+                let seg = memory::inject(&memories, Some(&project), Surface::Chat);
+                if !seg.is_empty() {
+                    s.push(seg);
+                }
                 s
             }
             None => {
                 let mut s = self.ctx.system(git);
                 if self.ctx.handle.id == crate::assistant::CHAT_SESSION_ID {
                     s.push(crate::assistant::chat_segment(&self.ctx.shell.assistant));
+                } else {
+                    // 工单会话只带 worker 的规矩与本项目的坑；跟人说话的会话带全部
+                    // 偏好，外加与 cwd 相关的事实。没有可带的内容时不加空标题。
+                    let ticket = crate::assistant::runtime::ticket_for_session(
+                        &self.ctx.shell,
+                        &self.ctx.handle,
+                    );
+                    let surface = if ticket.is_some() {
+                        Surface::Ticket
+                    } else {
+                        Surface::Chat
+                    };
+                    let memories = self.ctx.shell.assistant.read(|st| st.memories.clone());
+                    let seg = memory::inject(&memories, Some(&project), surface);
+                    if !seg.is_empty() {
+                        s.push(seg);
+                    }
                 }
                 if crate::assistant::supervise::is_session(&self.ctx.handle.id) {
                     let snap = self.ctx.shell.assistant.snapshot();
@@ -282,6 +319,9 @@ impl Runner {
                 supervise: is_supervisor.then(|| self.ctx.shell.clone()),
                 peers: (self.ctx.include_task && !is_chat && !is_supervisor)
                     .then(|| self.ctx.shell.clone()),
+                // `save_memory` 写进统一的长期记忆：与建议条、assistant_memory、工单复盘
+                // 共用一张表，所有会话按 cwd 过滤后都读得到。
+                memory: Some(self.ctx.shell.assistant.clone()),
             },
             &self.ctx.settings,
         );

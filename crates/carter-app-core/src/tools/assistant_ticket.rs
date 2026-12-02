@@ -296,6 +296,12 @@ impl Tool for AssistantMemoryTool {
                 "id": { "type": "string", "description": "update / delete 时：记忆的 id（mem_...）" },
                 "text": { "type": "string", "description": "add / update 时：一句第三人称的话" },
                 "source": { "type": "string", "description": "add / update 时：用户的原话" },
+                "kind": {
+                    "type": "string",
+                    "enum": ["prefer", "pitfall", "fact"],
+                    "description": "记的是哪一类：prefer = 老板的偏好、习惯、纠正后立的规矩；\
+                                    pitfall = 踩过的坑与下次怎么绕开；fact = 项目命令、约定等事实。拿不准填 prefer"
+                },
                 "audience": {
                     "type": "string",
                     "enum": ["assistant", "worker"],
@@ -314,6 +320,7 @@ impl Tool for AssistantMemoryTool {
             id: field(&args, "id"),
             text: field(&args, "text"),
             source: field(&args, "source"),
+            kind: field(&args, "kind"),
             audience: field(&args, "audience"),
         };
         if !matches!(op.op.as_str(), "add" | "update" | "delete") {

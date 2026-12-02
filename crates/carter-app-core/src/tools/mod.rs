@@ -18,7 +18,8 @@
 //!   路径，换成 [`multi_skill::MultiRootSkill`] 之后那些根里的技能才加载得到。
 //!   刻意走「换实现」而不是「再 push 一个」：工具池里两个同名工具会让 `specs()` 下发
 //!   两条，上游直接 400。
-//! * **`save_memory`** —— 项目级记忆默认跟随进程 cwd，桌面里换成绑定会话 cwd 的那份。
+//! * **`save_memory`** —— 换成写统一长期记忆（`assistant.json`）的那一份：模型自己记的、
+//!   建议条确认的、助理对话记的、工单复盘，都落到同一张表（见 [`remember`]）。
 //!
 //! ## 为什么不用 carter 自带的 `task`
 //!
@@ -53,6 +54,7 @@ pub mod guard;
 pub mod multi_skill;
 pub mod peer;
 pub mod record;
+pub mod remember;
 pub mod schedule;
 
 use std::path::Path;
@@ -141,6 +143,9 @@ pub struct ToolBuildArgs {
     /// 挂上跨会话的三个工具（`list_sessions` / `send_message` / `read_session`）。
     /// 只有主对话给：子 agent、侧边聊天都不该替这条会话对外说话。
     pub peers: Option<Arc<crate::shell::AppShell>>,
+    /// 统一长期记忆。给了就把 carter 的 `save_memory`（写 `CARTER.md`）换成本应用
+    /// 那一份（写 `assistant.json`），让模型自己记的和对话里确认的是同一张表。
+    pub memory: Option<Arc<crate::assistant::AssistantStore>>,
 }
 
 /// 按设置挑出要保留的工具（不含 `task`、不含 `ask_user_question`）。
@@ -302,6 +307,7 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
         assistant_chat,
         supervise,
         peers,
+        memory,
     } = args;
 
     let seq = Arc::new(AtomicU64::new(0));
@@ -402,6 +408,16 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
         // carter 的 `task` 握着的是**未过开关**的全量快照：这里按自己的规矩重建一个，
         // 让子 agent 也遵守开关并带上记录包装（见下面的 `snapshot`）。
         if t.name() == "task" {
+            continue;
+        }
+        // `save_memory` 换成本应用那一份：写统一长期记忆，不再散落到 `CARTER.md`。
+        if t.name() == "save_memory"
+            && let Some(store) = memory.clone()
+        {
+            push(
+                Arc::new(remember::RememberTool::new(store, cwd.clone())),
+                &mut tools,
+            );
             continue;
         }
         push(
