@@ -120,7 +120,31 @@ jobs:
       - name: 打安装包
         # 前端由 tauri.conf.json 的 beforeBuildCommand 自己构建，不用另跑
         # `bun run web:build`。
-        run: bun x tauri build --bundles ${{ matrix.bundles }}
+        #
+        # Windows 上 tauri-bundler 打包前会从 GitHub 下载 NSIS 工具链并校验
+        # SHA1。GitHub 的 release 资源偶尔返回截断的内容或错误页，直接报
+        # `hash mismatch of downloaded file` 把整个发版打挂（v0.4.0 就是这么挂的）。
+        # 重跑一次即可：cargo 产物已有缓存，第二次只重新打包，不重新编译。
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Windows 的 tauri 缓存目录在 %LOCALAPPDATA%\tauri，其他平台在 ~/.cache/tauri。
+          cache="$HOME/.cache/tauri"
+          if [ -n "${LOCALAPPDATA:-}" ] && command -v cygpath >/dev/null 2>&1; then
+            cache="$(cygpath -u "$LOCALAPPDATA")/tauri"
+          fi
+          for attempt in 1 2 3; do
+            if bun x tauri build --bundles ${{ matrix.bundles }}; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::打包失败（第 $attempt 次），清掉 tauri 工具缓存后重试"
+              rm -rf "$cache"
+              sleep $((attempt * 5))
+            fi
+          done
+          echo "::error::打包重试 3 次仍然失败"
+          exit 1
       - name: 收集安装包
         shell: bash
         run: |
