@@ -444,8 +444,14 @@ export function saveAssistantMemory(
   id: string | null,
   text: string,
   audience?: AssistantAudience,
+  kind?: AssistantMemoryKind,
 ): Promise<void> {
-  return invoke<void>("save_assistant_memory", { id, text, audience: audience ?? null });
+  return invoke<void>("save_assistant_memory", {
+    id,
+    text,
+    audience: audience ?? null,
+    kind: kind ?? null,
+  });
 }
 
 export function getAssistantEpisode(number: number): Promise<MessageView[]> {

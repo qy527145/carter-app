@@ -1,7 +1,7 @@
-// 值守面板：请示、授权书、台账、指标。
+// 值守配置：拍板模式、汇报节奏、授权书、台账。
 //
-// 放在助理页最上面一块 —— 这是用户与「助理的另一半」唯一的直接接触面。
-// 原则同整页：先列要人处理的，健康的状态只占一行数字。
+// 整块默认折起来。它不是日常要看的东西 —— 日常只有「有没有事等我」和「它在盯什么」。
+// 头一行把当前口径说完（授权内自己定 · 每 4 小时汇报 · 授权书与台账），要改才展开。
 
 import { ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -29,34 +29,47 @@ import { toastError, toastOk } from "../../lib/toast";
 
 export function SuperviseSection({ a }: { a: AssistantView }) {
   const name = useSecretaryName();
-  const open = (a.escalations ?? []).filter((e) => e.status === "open");
+  const [open, setOpen] = useState(false);
   const obligations = (a.obligations ?? []).filter(
     (o) => o.state === "active" || o.state === "paused",
   );
-  const m = a.metrics;
+  const mode = a.settings.supervisor?.mode ?? "assist";
+  const briefing = a.settings.briefing?.every_minutes ?? 240;
+  const modeLabel = mode === "assist" ? "授权内自己定" : mode === "off" ? "不替我判断" : "都先问我";
+  const briefLabel =
+    briefing === 0
+      ? "不定期汇报"
+      : briefing % 1440 === 0
+        ? `每 ${briefing / 1440} 天汇报`
+        : briefing % 60 === 0
+          ? `每 ${briefing / 60} 小时汇报`
+          : `每 ${briefing} 分钟汇报`;
   return (
-    <Section
-      title={`${name}的权限与汇报`}
-      action={
-        <Badge tone={a.settings.supervisor?.mode === "assist" ? "green" : "blue"}>
-          {a.settings.supervisor?.mode === "assist"
-            ? "授权内自决"
-            : a.settings.supervisor?.mode === "off"
-              ? "已关闭"
-              : "只写建议"}
-        </Badge>
-      }
-    >
-      {m && (
-        <>
-          <div className="mb-2 flex items-center gap-2">
+    <Section>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left hover:bg-ink/[0.03]"
+      >
+        <ChevronRight
+          size={12}
+          className={`shrink-0 text-dim transition-transform ${open ? "rotate-90" : ""}`}
+        />
+        <span className="text-sm font-medium">怎么拍板和汇报</span>
+        <span className="min-w-0 truncate text-[11px] text-dim">
+          {modeLabel} · {briefLabel} · 授权书与台账
+        </span>
+      </button>
+      <Collapse open={open}>
+        <div className="mt-3 space-y-3 border-l border-edge pl-3">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-dim">{name}拍板</span>
             <Segmented<SuperviseMode>
-              value={a.settings.supervisor?.mode ?? "assist"}
-              onChange={(mode) => {
+              value={mode}
+              onChange={(next) => {
                 saveAssistantSettings({
                   ...a.settings,
-                  supervisor: { ...a.settings.supervisor, mode },
+                  supervisor: { ...a.settings.supervisor, mode: next },
                 }).catch(toastError);
               }}
               options={[
@@ -69,10 +82,10 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
               「都先问我」时{name}带着建议来请示，你点一下就照办
             </span>
           </div>
-          <div className="mb-2 flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-dim">定期汇报</span>
             <Segmented<string>
-              value={String(a.settings.briefing?.every_minutes ?? 240)}
+              value={String(briefing)}
               onChange={(v) => {
                 saveAssistantSettings({
                   ...a.settings,
@@ -88,74 +101,35 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
             />
             <span className="text-[10px] text-dim">这段时间没事就不发</span>
           </div>
-          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-            <Stat label="今天请示" value={m.escalations_today} />
-            <Stat label="今天自决" value={m.directives_today} />
-            <Stat
-              label="自决率"
-              value={m.self_resolved === null ? "—" : `${Math.round(m.self_resolved * 100)}%`}
-            />
-            <Stat label="未决请示" value={m.open_escalations} />
-            <Stat label="在办工单" value={m.open_tickets} />
-          </div>
-        </>
-      )}
 
-      {open.length === 0 ? (
-        <p className="mb-3 text-[12px] text-dim">
-          没有等你拍板的事。工单的汇报先由值守消化，能自决的不会来打扰你。
-        </p>
-      ) : (
-        <div className="mb-3 space-y-2">
-          {open.map((e) => (
-            <EscalationCard key={e.id} e={e} />
-          ))}
-        </div>
-      )}
-
-      {obligations.length > 0 && (
-        <div className="mb-3">
-          <div className="mb-1 text-[11px] text-dim">长期事项</div>
-          <div className="space-y-1">
-            {obligations.map((o) => (
-              <div
-                key={o.id}
-                className="flex items-center gap-2 rounded bg-card px-2 py-1 text-[11px]"
-              >
-                <Badge>{o.state === "paused" ? "暂停" : "进行中"}</Badge>
-                <span className="min-w-0 flex-1 truncate" title={o.text}>
-                  {o.text}
-                </span>
+          {obligations.length > 0 && (
+            <div>
+              <div className="mb-1 text-[11px] text-dim">长期事项</div>
+              <div className="space-y-1">
+                {obligations.map((o) => (
+                  <div
+                    key={o.id}
+                    className="flex items-center gap-2 rounded bg-card px-2 py-1 text-[11px]"
+                  >
+                    <Badge>{o.state === "paused" ? "暂停" : "进行中"}</Badge>
+                    <span className="min-w-0 flex-1 truncate" title={o.text}>
+                      {o.text}
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </div>
-      )}
+            </div>
+          )}
 
-      <Charters list={a.charters ?? []} />
-      <LedgerBox />
+          <Charters list={a.charters ?? []} />
+          <LedgerBox />
+        </div>
+      </Collapse>
     </Section>
   );
 }
 
-function Stat({ label, value }: { label: string; value: number | string }) {
-  return (
-    <div className="rounded-lg bg-card px-3 py-2">
-      <div className="text-[16px] font-semibold tabular-nums">{value}</div>
-      <div className="text-[10px] text-dim">{label}</div>
-    </div>
-  );
-}
-
-function remaining(ms: number): string {
-  const left = ms - Date.now();
-  if (left <= 0) return "已过期";
-  const min = Math.ceil(left / 60_000);
-  if (min < 60) return `${min} 分钟后搁置`;
-  return `${Math.ceil(min / 60)} 小时后搁置`;
-}
-
-function EscalationCard({ e }: { e: Escalation }) {
+export function EscalationCard({ e }: { e: Escalation }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const send = (choice: string | null) => {
@@ -220,6 +194,14 @@ function EscalationCard({ e }: { e: Escalation }) {
       )}
     </Card>
   );
+}
+
+function remaining(ms: number): string {
+  const left = ms - Date.now();
+  if (left <= 0) return "已过期";
+  const min = Math.ceil(left / 60_000);
+  if (min < 60) return `${min} 分钟后搁置`;
+  return `${Math.ceil(min / 60)} 小时后搁置`;
 }
 
 function Charters({ list }: { list: Charter[] }) {

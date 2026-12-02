@@ -136,20 +136,35 @@ async function replaceSession(
  * 不重开（重开会把正在流式输出的那一轮丢掉）。其余与 `replaceSession` 一样先关掉
  * 当前会话再开。
  */
-export async function openAssistantChat(): Promise<void> {
+export async function openAssistantChat(draft?: string): Promise<void> {
   const store = useStore.getState();
   store.setView("chat");
-  if (store.sessionId === ASSISTANT_CHAT_ID) return;
+  if (store.sessionId === ASSISTANT_CHAT_ID) {
+    // 已经在助理对话里：把话摆进去就够了。会话是活的，输入框会自己取走。
+    if (draft !== undefined) store.setComposerDraft(draft);
+    return;
+  }
   const prev = store.sessionId;
   cwdBeforeChat = store.cwd;
   store.resetSession();
+  // 草稿先摆进去，会话后到 —— 与「交给卡特」同一条路径：飞进来的卡片要立刻有落点，
+  // 不能悬在半空等后端把会话开出来。
+  if (draft !== undefined) {
+    store.setOpening(true);
+    store.setComposerDraft(draft);
+  }
   await closeUnlessChat(prev);
   try {
     const created = await api.openAssistantChat();
-    useStore.getState().beginSession(created);
+    useStore.getState().beginSession(created, { keepComposer: draft !== undefined });
     await refreshSessions();
   } catch (e) {
     toastError(e);
+    if (draft !== undefined) {
+      const s = useStore.getState();
+      s.setOpening(false);
+      landFlight(null);
+    }
   }
 }
 
@@ -185,6 +200,17 @@ async function openDesk(view: "feed" | "tickets", ticket?: string | null): Promi
 export async function openSecretaryChat(): Promise<void> {
   useStore.getState().setAssistantTab("chat");
   await openAssistantChat();
+}
+
+/**
+ * 带着一段话进助理对话：切到「和秘书说话」那一栏，把话摆进输入框。
+ *
+ * 观察源模板走这里 —— 模板是一段写给卡特的话（让它先跑命令、把真实输出摆出来），
+ * 不是一条可以直接存下的命令。飞入动画由调用方负责。
+ */
+export async function openSecretaryChatWithDraft(draft: string): Promise<void> {
+  useStore.getState().setAssistantTab("chat");
+  await openAssistantChat(draft);
 }
 
 /** 助理对话的固定会话 id，与后端 `assistant::CHAT_SESSION_ID` 一致。 */

@@ -8,6 +8,7 @@
 // 明暗两个主题下「选中 = 比周围亮」的关系一致，不需要分隔线。
 
 import {
+  Brain,
   Cable,
   ChevronLeft,
   Clock,
@@ -33,6 +34,7 @@ import { ChangesPage } from "./ChangesPage";
 import { ChannelsPage } from "./ChannelsPage";
 import { ConnectorsPage } from "./ConnectorsPage";
 import { McpPage } from "./McpPage";
+import { MemoryPage } from "./MemoryPage";
 import { ModelsPage } from "./ModelsPage";
 import { ScenesPage } from "./ScenesPage";
 import { SchedulesPage } from "./SchedulesPage";
@@ -65,6 +67,7 @@ const GROUPS = [
     label: "记录",
     tabs: [
       { id: "sessions", label: "会话", icon: MessagesSquare },
+      { id: "memory", label: "记忆", icon: Brain },
       { id: "changes", label: "变更", icon: FileDiff },
       { id: "captures", label: "报文", icon: Radio },
     ],
@@ -202,6 +205,7 @@ export function SettingsPage() {
           {tab === "skills" && <SkillsPage />}
           {tab === "mcp" && <McpPage />}
           {tab === "sessions" && <SessionsPage />}
+          {tab === "memory" && <MemoryPage />}
           {tab === "appearance" && <AppearancePage />}
           {tab === "about" && <AboutPage />}
         </div>

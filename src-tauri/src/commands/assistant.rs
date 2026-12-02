@@ -17,8 +17,9 @@ pub(crate) fn save_assistant_memory(
     id: Option<String>,
     text: String,
     audience: Option<String>,
+    kind: Option<String>,
 ) -> Result<(), String> {
-    assistant::save_memory(shell.inner(), id, text, audience)
+    assistant::save_memory(shell.inner(), id, text, audience, kind)
 }
 
 /// 往期存档里第 `number` 期的原始对话（面板上展开那一期时看）。

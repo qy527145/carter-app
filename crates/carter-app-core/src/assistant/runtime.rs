@@ -857,12 +857,15 @@ pub async fn ticket_action(
 /// 面板上改长期记忆：`text` 为空 = 删掉；`id` 为空 = 新增。
 ///
 /// 面板上的改动就是用户亲手改的，不过「出处必须是用户原话」那道检查。
-/// `audience` 只在用户明说了的时候才动它 —— 见 [`super::memory::Audience`]。
+/// `audience` / `kind` 只在用户明说了的时候才动它 —— 见 [`super::memory::Audience`]。
+/// 项目归属不在面板上改：一条「本项目的坑」改到别的项目下没有意义；要换项目，
+/// 删掉再加。
 pub fn save_memory(
     shell: &Arc<AppShell>,
     id: Option<String>,
     text: String,
     audience: Option<String>,
+    kind: Option<String>,
 ) -> Result<(), String> {
     let text = text.trim().to_string();
     let audience = match audience.as_deref().map(str::trim) {
@@ -870,6 +873,13 @@ pub fn save_memory(
         Some(s) => Some(
             super::memory::Audience::parse(s)
                 .ok_or_else(|| format!("audience 只能是 assistant / worker，收到 `{s}`"))?,
+        ),
+    };
+    let kind = match kind.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(s) => Some(
+            super::memory::Kind::parse(s)
+                .ok_or_else(|| format!("kind 只能是 prefer / pitfall / fact，收到 `{s}`"))?,
         ),
     };
     let now = now_ms();
@@ -882,6 +892,9 @@ pub fn save_memory(
                 if let Some(a) = audience {
                     m.audience = a;
                 }
+                if let Some(k) = kind {
+                    m.kind = k;
+                }
                 m.updated_at = now;
             }
         }
@@ -889,7 +902,7 @@ pub fn save_memory(
             id: format!("mem_{now}_p"),
             text,
             source: format!("{} · 在面板上加的", super::memory::day_of(now)),
-            kind: super::memory::Kind::Prefer,
+            kind: kind.unwrap_or_default(),
             // 面板上新增的默认跟着对话走：用户是「现在跟助理说话」才打开这个面板的。
             audience: audience.unwrap_or_default(),
             project: None,
