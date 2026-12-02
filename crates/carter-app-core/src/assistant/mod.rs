@@ -1052,6 +1052,9 @@ fn clip_text(s: &str, max: usize) -> String {
 /// 助理的全部状态。一个文件、进程内一把锁 —— 与 [`crate::schedules::ScheduleStore`] 同形。
 pub struct AssistantStore {
     path: PathBuf,
+    /// 状态文件读不出来时的原因。有值就**一律不写盘**：那时的内存状态是空的，
+    /// 写回去等于清空用户的数据。见 [`Loaded`]。
+    read_only: Option<String>,
     inner: Mutex<State>,
     /// 决策台账（追加写，单独一个文件）。
     pub ledger: Arc<ledger::Ledger>,
@@ -1081,16 +1084,48 @@ impl AssistantStore {
     }
 
     pub fn open(path: PathBuf) -> Arc<Self> {
-        let mut state = read_file(&path);
+        let (mut state, read_only) = match read_file(&path) {
+            Loaded::Missing => (State::default(), None),
+            Loaded::Read(s) => (*s, None),
+            Loaded::Broken { raw, error } => {
+                // 原样留一份，然后这个进程里**只读**：宁可这一轮用不了助理，也不能拿
+                // 一份空白状态把用户的数据盖掉。升级/降级回去，或手工把备份换回来，
+                // 就都能恢复。
+                let backup = path.with_file_name(format!("assistant.broken-{}.json", now_ms()));
+                match std::fs::write(&backup, &raw) {
+                    Ok(()) => tracing::error!(
+                        path = %path.display(),
+                        backup = %backup.display(),
+                        error = %error,
+                        "助理状态文件读不出来：已原样备份，本次不写盘。这通常是版本不匹配（文件是更新或更旧的版本写的）"
+                    ),
+                    Err(e) => tracing::error!(
+                        path = %path.display(),
+                        error = %error,
+                        backup_error = %e,
+                        "助理状态文件读不出来，备份也没写成：原文件保持不动，本次不写盘"
+                    ),
+                }
+                (
+                    State::default(),
+                    Some(format!("助理状态文件读不出来，本次不保存：{error}")),
+                )
+            }
+        };
         state.ensure_defaults();
-        // 升级上来的状态文件里没有授权书：补一份并写回，界面第一次打开就能看到。
-        if read_file(&path).charters.is_empty() {
-            let _ = write_file(&path, &state);
+        // 新装、或升级上来的状态文件里没有授权书：补一份并写回，界面第一次打开就能看到。
+        // 读不出来的文件不能走这条路 —— 那正是覆盖数据的地方。
+        if read_only.is_none() {
+            let missing = !path.exists();
+            if missing || state.charters.is_empty() {
+                let _ = write_file(&path, &state);
+            }
         }
         Arc::new(Self {
             ledger: ledger::Ledger::open(path.with_file_name("ledger.jsonl")),
             feed: feed::Feed::open(path.with_file_name("assistant-feed.jsonl")),
             path,
+            read_only,
             inner: Mutex::new(state),
             supervising: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::default(),
@@ -1113,8 +1148,16 @@ impl AssistantStore {
         f(&self.inner.lock().unwrap())
     }
 
+    /// 状态文件读不出来时，这个进程里为什么不能保存。`None` = 正常。
+    pub fn read_only_reason(&self) -> Option<String> {
+        self.read_only.clone()
+    }
+
     /// 改一次并存盘。先写盘再改内存，写失败时两边都还是旧的那份。
     pub fn with<R>(&self, f: impl FnOnce(&mut State) -> R) -> Result<R, String> {
+        if let Some(reason) = &self.read_only {
+            return Err(reason.clone());
+        }
         let mut guard = self.inner.lock().unwrap();
         let mut next = guard.clone();
         let out = f(&mut next);
@@ -1220,16 +1263,29 @@ impl AssistantStore {
     }
 }
 
-fn read_file(path: &Path) -> State {
+/// 读盘的结果。
+///
+/// **「没有文件」和「文件读不出来」必须分开。** 混成一回事就会丢数据：当成没有文件
+/// 时 `open` 会把默认状态写回去，而默认状态是空的 —— 用户的观察源、规则、工单全被
+/// 一份空白文件盖掉。v0.4.0 升级时真实发生过一次：旧版本读到新版本写的
+/// `needs_decision` 工单状态，反序列化失败，按空的处理，随即覆盖。
+enum Loaded {
+    Missing,
+    /// 装盒是因为 `State` 很大：枚举里直接放一份会让每次 `match` 都拷一个大值。
+    Read(Box<State>),
+    Broken { raw: String, error: String },
+}
+
+fn read_file(path: &Path) -> Loaded {
     let Ok(raw) = std::fs::read_to_string(path) else {
-        return State::default();
+        return Loaded::Missing;
     };
     match serde_json::from_str::<State>(&raw) {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(path = %path.display(), error = %e, "助理状态文件读不出来，按空的处理");
-            State::default()
-        }
+        Ok(s) => Loaded::Read(Box::new(s)),
+        Err(e) => Loaded::Broken {
+            raw,
+            error: e.to_string(),
+        },
     }
 }
 
@@ -1317,6 +1373,55 @@ pub(crate) mod tests {
         let s = AssistantStore::open(path).snapshot();
         assert!(s.sources.is_empty());
         assert_eq!(s.settings.mode, Mode::Observe, "默认只观察，不开工");
+    }
+
+    /// 读不出来的状态文件不能当成「新装」：那样 `open` 会写一份空白默认状态回去，
+    /// 观察源、规则、工单全部消失。原文件必须一个字不动，这个进程也不许再写盘。
+    #[test]
+    fn an_unreadable_state_file_is_never_overwritten() {
+        let path = tmp("unreadable");
+        // 造一份「别的版本写的」状态：工单状态是这一版不认识的枚举值。
+        let mut s = State::default();
+        s.sources.push(source());
+        s.open_ticket(&source(), "规则", "标题", "任务", vec![]);
+        let mut v = serde_json::to_value(&s).unwrap();
+        v["tickets"][0]["status"] = serde_json::json!("from_the_future");
+        let raw = serde_json::to_string_pretty(&v).unwrap();
+        std::fs::write(&path, &raw).unwrap();
+
+        let store = AssistantStore::open(path.clone());
+        assert!(store.snapshot().sources.is_empty(), "内存里按空的起来");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            raw,
+            "原文件一个字都不能动"
+        );
+        assert!(store.read_only_reason().is_some(), "读不出来就只读");
+        assert!(
+            store.with(|s| s.sources.push(source())).is_err(),
+            "只读时不许写盘"
+        );
+        let backup = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .find(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("assistant.broken-")
+            })
+            .expect("坏文件要原样留一份备份");
+        assert_eq!(std::fs::read_to_string(backup.path()).unwrap(), raw);
+    }
+
+    /// 没装过助理（没有这个文件）时照旧写一份默认状态：授权书第一次打开就在。
+    #[test]
+    fn a_missing_file_is_created_with_defaults() {
+        let path = tmp("missing");
+        assert!(!path.exists());
+        let store = AssistantStore::open(path.clone());
+        assert!(path.exists(), "新装要落一份状态文件");
+        assert!(store.read_only_reason().is_none());
+        assert!(!store.snapshot().charters.is_empty(), "默认授权书");
     }
 
     /// 新装好的助理什么都不会自己做：没有规则，而且在观察模式。
