@@ -121,18 +121,20 @@ pub fn is_report_turn(messages: &[llm_adapt_core::WireMessage]) -> bool {
 }
 
 /// 一张工单要人处理时，推进对话的那段话。
+///
+/// 先交代起因：老板没盯着这张工单，直接读「要你拍板」的那句话，他接不上
+/// 「我什么时候让它干这个了」。
 pub fn report_text(t: &Ticket) -> String {
     let body = t
         .question
         .clone()
         .or_else(|| t.summary.clone())
         .unwrap_or_default();
-    let mut s = format!(
-        "{REPORT_MARK}{} · {}\n{}",
-        t.status.label(),
-        t.label(),
-        body.trim()
-    );
+    let mut s = format!("{REPORT_MARK}{} · {}\n", t.status.label(), t.label());
+    if let Some(cause) = t.cause() {
+        s.push_str(&format!("起因：{cause}\n\n"));
+    }
+    s.push_str(body.trim());
     if !t.options.is_empty() {
         s.push_str("\n候选：");
         s.push_str(&t.options.join(" / "));
@@ -407,7 +409,10 @@ pub fn push_completion(shell: &Arc<AppShell>, t: &Ticket) -> bool {
     record(shell, text, Some(completion_tag(t)))
 }
 
-/// 一条「做完了」汇报的全文：标题、一段汇总、`【详情】`、全过程。
+/// 一条「做完了」汇报的全文：标题、起因、一段汇总、要老板做什么、`【详情】`。
+///
+/// 顺序是给老板定的：先告诉他「这件事为什么会存在」，再给结论。老板没在看工单，
+/// 只剩一句结论时他根本接不上——「我什么时候让谁干了这事？」
 fn completion_text(t: &Ticket) -> String {
     let dropped = t.status == TicketStatus::Dropped;
     let title = if dropped {
@@ -425,15 +430,40 @@ fn completion_text(t: &Ticket) -> String {
         } else {
             "做完了，没有留下说明。"
         });
-    format!(
-        "{REPORT_MARK}{title}\n{summary}\n\n{DETAILS_MARK}\n{}",
-        completion_details(t)
-    )
+    let mut s = format!("{REPORT_MARK}{title}\n");
+    if let Some(cause) = t.cause() {
+        s.push_str(&format!("起因：{cause}\n\n"));
+    }
+    s.push_str(summary);
+    s.push_str(&format!("\n\n{}", boss_next(t)));
+    s.push_str(&format!("\n\n{DETAILS_MARK}\n{}", completion_details(t)));
+    s
+}
+
+/// 卡片最后那句「你要不要动手」。写给老板看，不是给模型的指令。
+fn boss_next(t: &Ticket) -> &'static str {
+    match t.status {
+        TicketStatus::Dropped => "你要做什么：不用，这件事到此为止。",
+        TicketStatus::Blocked | TicketStatus::Failed => {
+            "你要做什么：这件事卡住了，等你给条件，或者换一种办法。"
+        }
+        _ => "你要做什么：不用，知道有这回事就行。",
+    }
 }
 
 /// 汇报里 `【详情】` 之后的那段 Markdown：这张工单从交办到收尾的全貌。
 fn completion_details(t: &Ticket) -> String {
     let mut d = String::new();
+    if let Some(cause) = t.cause() {
+        d.push_str(&format!("### 起因\n\n{cause}\n\n"));
+    }
+    if !t.events.is_empty() {
+        d.push_str("### 当时的原始消息\n\n");
+        for e in t.events.iter().take(5) {
+            d.push_str(&format!("- `{}`\n", super::clip_text(e, 300)));
+        }
+        d.push('\n');
+    }
     d.push_str(&format!(
         "### 交给了谁\n\n{} · 在 `{}` 里做，第 {} 次开工。\n",
         t.label(),
@@ -714,15 +744,27 @@ mod tests {
                 id
             })
             .unwrap();
-        let t = store.read(|s| s.ticket(&id).cloned().unwrap());
+        let mut t = store.read(|s| s.ticket(&id).cloned().unwrap());
         let text = completion_text(&t);
         let (head, details) = text.split_once(DETAILS_MARK).expect("汇总与详情分开");
         assert!(head.starts_with(REPORT_MARK));
         assert!(head.contains("做完了 · #1 修登录"));
         assert!(head.contains("改了 3 个用例"));
         assert!(!head.contains("cargo test"), "默认那一段只有结论");
+        assert!(
+            head.contains("你要做什么：不用"),
+            "老板一眼就知道要不要动手"
+        );
         assert!(details.contains("cargo test"));
         assert!(details.contains("src/login.rs"));
+
+        // 有起因时，起因排在结果前面：老板先知道「这事从哪来的」。
+        t.why = "13:18，龚钊在钉钉单聊说：徐工，麻烦批阅下这份笔试题".into();
+        let text = completion_text(&t);
+        let (head, _) = text.split_once(DETAILS_MARK).unwrap();
+        let cause_at = head.find("起因：13:18").expect("带上来龙去脉");
+        let result_at = head.find("改了 3 个用例").unwrap();
+        assert!(cause_at < result_at, "起因要先于结论：{head}");
         // 判定不用做的也一样：结论先行，详情照给。
         let mut dropped = t.clone();
         dropped.status = TicketStatus::Dropped;

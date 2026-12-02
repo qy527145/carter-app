@@ -501,6 +501,9 @@ pub struct Ticket {
     pub cwd: String,
     /// 开单时的事件原文。
     pub events: Vec<String>,
+    /// 开单时的一句话起因（接单评估写的）。旧工单没有，显示时从事件原文里取。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
     pub created_at: u64,
     pub updated_at: u64,
     pub status: TicketStatus,
@@ -672,6 +675,55 @@ impl Ticket {
     pub fn label(&self) -> String {
         format!("#{} {}", self.number, self.title)
     }
+
+    /// 这件事为什么会存在 —— 写给老板的一句话。
+    ///
+    /// 老板没在看工单，汇报张口就是结论时他接不上：「我什么时候让他干这个了？」
+    /// 优先用接单评估时写下的 `why`；旧工单没有，就从开单事件里还原「谁、在哪、说了什么」。
+    /// 两样都没有（老板自己在对话里交代的）返回 `None`：那种事他自己记得。
+    pub fn cause(&self) -> Option<String> {
+        let why = self.why.trim();
+        if !why.is_empty() {
+            return Some(why.trim_end_matches('。').to_string());
+        }
+        self.events.first().and_then(|line| event_gist(line))
+    }
+
+    /// 简报里的一句话起因，太长就截。
+    pub fn cause_short(&self, max: usize) -> Option<String> {
+        self.cause().map(|s| clip_text(&s, max))
+    }
+}
+
+/// 观察源的一行事件里，能认出来的是「谁、在哪、说了什么」。
+///
+/// 行的格式由观察源自己的命令决定（设置页示例：`来源|时间|会话|发送者|摘要|…`）。
+/// 认得出就排成一句人话；认不出（普通命令行输出）就原样截一段 —— 总比只说
+/// 「派出了一张单」强。
+fn event_gist(line: &str) -> Option<String> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = line.split('|').map(str::trim).collect();
+    if parts.len() >= 5 {
+        let (platform, when, scene, sender, content) =
+            (parts[0], parts[1], parts[2], parts[3], parts[4]);
+        if !sender.is_empty() && sender != "?" && !content.is_empty() && when.len() >= 16 {
+            // `2026-12-02 13:18:18` → `13:18`；不是这个样式就整段用。
+            let hm = when.get(11..16).unwrap_or(when);
+            let place = if scene.is_empty() || scene == "单聊" {
+                platform
+            } else {
+                scene
+            };
+            return Some(clip_text(
+                &format!("{hm}，{sender}在{place}说：{content}"),
+                120,
+            ));
+        }
+    }
+    Some(clip_text(line, 100))
 }
 
 // ---------------------------------------------------------------------------
@@ -932,6 +984,7 @@ impl State {
             source_name: source_name.to_string(),
             cwd: cwd.to_string(),
             events,
+            why: String::new(),
             created_at: now,
             updated_at: now,
             status: TicketStatus::Queued,
@@ -1273,7 +1326,10 @@ enum Loaded {
     Missing,
     /// 装盒是因为 `State` 很大：枚举里直接放一份会让每次 `match` 都拷一个大值。
     Read(Box<State>),
-    Broken { raw: String, error: String },
+    Broken {
+        raw: String,
+        error: String,
+    },
 }
 
 fn read_file(path: &Path) -> Loaded {
@@ -1324,6 +1380,51 @@ pub(crate) mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("assistant.json")
+    }
+
+    /// 观察源常见的一行（`来源|时间|会话|发送者|摘要|…`）还原成「谁、在哪、说了什么」。
+    /// 老板看汇报先看这一句：他不在现场。
+    #[test]
+    fn an_observed_line_reads_like_who_said_what() {
+        let line = "钉钉单聊|2026-12-02 13:18:27|单聊|龚钊|徐工，麻烦批阅下这份笔试题|msg|uid|cid";
+        assert_eq!(
+            event_gist(line).unwrap(),
+            "13:18，龚钊在钉钉单聊说：徐工，麻烦批阅下这份笔试题"
+        );
+        // 认不出的（普通命令输出）原样留一段，别丢。
+        assert_eq!(
+            event_gist("build failed on main").unwrap(),
+            "build failed on main"
+        );
+        assert!(event_gist("   ").is_none());
+    }
+
+    /// 工单记住自己为什么存在：优先接单评估写的那句话，其次从事件里还原；
+    /// 都不是的（老板自己在对话里交代的）就没有起因 —— 那种事他自己记得。
+    #[test]
+    fn a_ticket_remembers_why_it_exists() {
+        let mut s = State::default();
+        let id = s.open_ticket(
+            &source(),
+            "修 CI",
+            "修主干",
+            "x",
+            vec!["钉钉单聊|2026-12-02 13:18:27|单聊|龚钊|徐工，麻烦批阅下这份笔试题|m|u|c".into()],
+        );
+        assert_eq!(
+            s.ticket(&id).unwrap().cause().unwrap(),
+            "13:18，龚钊在钉钉单聊说：徐工，麻烦批阅下这份笔试题"
+        );
+        s.ticket_mut(&id).unwrap().why = "龚钊请你批阅笔试题。".into();
+        assert_eq!(
+            s.ticket(&id).unwrap().cause().unwrap(),
+            "龚钊请你批阅笔试题",
+            "评估写的那句话优先，句号去掉"
+        );
+
+        let mut s2 = State::default();
+        let id = s2.assign_ticket("/tmp", "修登录", "x");
+        assert!(s2.ticket(&id).unwrap().cause().is_none());
     }
 
     /// 有人在等时不看 `next_at`：距上次轮询过了 30 秒就到点；没轮询过的也到点；停用的不到点。

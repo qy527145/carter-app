@@ -283,7 +283,11 @@ impl Tool for AssistantReportTool {
          观察源本来就看得到对方下文的（私聊、PR 评论）才用 match 给几个关键词（对方的名字、单号）靠观察源等。\
          到了 timeout_minutes（默认一天）还没等到也会被叫醒一次。\n\
          如果收到的指令里有编号（【值守指令 · dir_...】），汇报时必须用 in_reply_to 带上它。\n\
-         如实汇报：没做完不是 ready。summary 只写结果、实际跑过的检查和剩下的事。"
+         如实汇报：没做完不是 ready。\n\
+         summary 是写给老板看的 —— 他不在现场，也没跟着这张工单：第一句先说清来龙去脉\
+         （谁、什么时候、为什么找上门），再说做了什么、结果如何、还剩什么；最后一句说清\
+         老板要不要动手，不用就写「你不用做什么」。消息 ID、会话 ID、错误码、台账号、\
+         本地临时路径、内部工具名，以及「我核对了一遍」这类自查过程，不写进 summary，放进 evidence。"
     }
 
     fn parameters(&self) -> Value {
@@ -296,7 +300,7 @@ impl Tool for AssistantReportTool {
                 },
                 "summary": {
                     "type": "string",
-                    "description": "一两句话：结果是什么、在哪看、验证过什么、还剩什么"
+                    "description": "写给老板看：先说来龙去脉（谁、什么时候、为什么找上门），再说结果是什么、在哪看、还剩什么；不要堆消息 ID、错误码、临时路径和自查过程，那些放 evidence"
                 },
                 "evidence": {
                     "type": "object",

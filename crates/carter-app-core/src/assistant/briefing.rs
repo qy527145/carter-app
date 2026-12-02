@@ -107,24 +107,35 @@ pub fn compose(state: &State, items: &[FeedItem]) -> Option<String> {
     if !open.is_empty() {
         s.push_str(&format!("\n**等你拍板（{}）**\n", open.len()));
         for e in open.iter().take(5) {
-            s.push_str(&format!(
-                "- {}：{}\n",
-                e.ticket_label,
-                e.brief.proposal.trim()
-            ));
+            let cause = e
+                .ticket
+                .as_deref()
+                .and_then(|id| state.tickets.iter().find(|t| t.id == id))
+                .and_then(|t| t.cause_short(50));
+            match cause {
+                Some(c) => s.push_str(&format!(
+                    "- {}（起因：{c}）：{}\n",
+                    e.ticket_label,
+                    e.brief.proposal.trim()
+                )),
+                None => s.push_str(&format!(
+                    "- {}：{}\n",
+                    e.ticket_label,
+                    e.brief.proposal.trim()
+                )),
+            }
         }
     }
     if !ready.is_empty() {
         s.push_str(&format!("\n**做完了，结果可看（{}）**\n", ready.len()));
         for t in ready.iter().take(8) {
-            s.push_str(&format!(
-                "- {}{}\n",
-                t.label(),
-                t.summary
-                    .as_deref()
-                    .map(|x| format!("：{}", first_line(x)))
-                    .unwrap_or_default()
-            ));
+            let result = t.summary.as_deref().map(first_line).unwrap_or_default();
+            match (t.cause_short(60), result.is_empty()) {
+                (Some(c), false) => s.push_str(&format!("- {c} → 「{}」：{result}\n", t.title)),
+                (Some(c), true) => s.push_str(&format!("- {c} → 「{}」做完了\n", t.title)),
+                (None, false) => s.push_str(&format!("- 「{}」：{result}\n", t.title)),
+                (None, true) => s.push_str(&format!("- 「{}」做完了\n", t.title)),
+            }
         }
     }
     if !decided.is_empty() {
@@ -136,19 +147,56 @@ pub fn compose(state: &State, items: &[FeedItem]) -> Option<String> {
     if !dispatched.is_empty() {
         s.push_str(&format!("\n**新派出（{}）**\n", dispatched.len()));
         for x in dispatched.iter().take(6) {
-            s.push_str(&format!("- {}\n", x.title));
+            // 派单条目只带标题；能对上工单就把「为什么会有这件事」补上 ——
+            // 「派单 · #106 盘点…」本身不说明老板为什么突然要盘这个。
+            let cause = x
+                .ticket
+                .as_deref()
+                .and_then(|id| state.tickets.iter().find(|t| t.id == id))
+                .and_then(|t| t.cause_short(60));
+            let what = x
+                .ticket_label
+                .split_once(' ')
+                .map(|(_, title)| title)
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| x.title.trim_start_matches("派单 · "));
+            match cause {
+                Some(c) => s.push_str(&format!("- {c} → 派出「{what}」，在办。\n")),
+                None => s.push_str(&format!("- 派出「{what}」，在办。\n")),
+            }
         }
     }
     if !stuck.is_empty() || !alerts.is_empty() {
         s.push_str("\n**需要留意**\n");
         for t in stuck.iter().take(5) {
-            s.push_str(&format!("- {}（{}）\n", t.label(), t.status.label()));
+            let cause = t.cause_short(50);
+            match cause {
+                Some(c) => s.push_str(&format!("- {c} → 「{}」{}了\n", t.title, t.status.label())),
+                None => s.push_str(&format!("- 「{}」{}\n", t.title, t.status.label())),
+            }
         }
-        for x in alerts.iter().take(5) {
-            s.push_str(&format!("- {}\n", x.title));
+        // 同一件事反复告警（比如一张工单连续几次碰到同一条授权限制）只算一条，
+        // 否则「需要留意」里全是重复的同一句话。
+        let mut rows: Vec<(&str, usize)> = Vec::new();
+        for x in &alerts {
+            match rows.iter_mut().find(|(t, _)| *t == x.title.as_str()) {
+                Some(row) => row.1 += 1,
+                None => rows.push((x.title.as_str(), 1)),
+            }
+        }
+        for (title, n) in rows.into_iter().take(5) {
+            if n > 1 {
+                s.push_str(&format!("- {title}（×{n}）\n"));
+            } else {
+                s.push_str(&format!("- {title}\n"));
+            }
         }
     }
-    s.push_str(&format!("\n现在还有 {running} 张工单在跑。"));
+    if running > 0 {
+        s.push_str(&format!("\n现在还有 {running} 张工单在跑。"));
+    } else {
+        s.push_str("\n现在没有工单在跑。");
+    }
     Some(s)
 }
 
@@ -215,6 +263,7 @@ mod tests {
             let t = s.ticket_mut(&id).unwrap();
             t.status = TicketStatus::Ready;
             t.summary = Some("改好了，测试通过".into());
+            t.why = "13:18，张三在群里说登录挂了".into();
         }
         let items = vec![
             FeedItem::new(FeedKind::Dispatch, FeedActor::Secretary, "派单 · 修登录")
@@ -229,9 +278,36 @@ mod tests {
         let text = compose(&s, &items).unwrap();
         assert!(text.starts_with(BRIEFING_MARK));
         assert!(text.contains("做完了"));
-        assert!(text.contains("#1 修登录：改好了"));
+        // 每条都带「为什么会做这件事」：老板没盯工单，只看标题接不上。
+        assert!(
+            text.contains("13:18，张三在群里说登录挂了 → 「修登录」：改好了，测试通过"),
+            "{text}"
+        );
+        assert!(
+            text.contains("13:18，张三在群里说登录挂了 → 派出「修登录」，在办。"),
+            "{text}"
+        );
         assert!(text.contains("替你拍板"));
-        assert!(text.contains("新派出"));
+        assert!(text.contains("现在没有工单在跑"));
+    }
+
+    /// 同一件事反复告警只列一条，带上次数。否则「需要留意」里全是同一句话。
+    #[test]
+    fn repeated_alerts_are_collapsed() {
+        let items: Vec<FeedItem> = (0..4)
+            .map(|_| {
+                FeedItem::new(
+                    FeedKind::Alert,
+                    FeedActor::Worker,
+                    "未授权动作 · #7 排查同步异常（对外发消息）",
+                )
+            })
+            .collect();
+        let mut s = State::default();
+        s.ensure_defaults();
+        let text = compose(&s, &items).unwrap();
+        assert_eq!(text.matches("未授权动作").count(), 1, "{text}");
+        assert!(text.contains("（×4）"), "{text}");
     }
 
     #[test]

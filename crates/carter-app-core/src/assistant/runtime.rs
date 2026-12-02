@@ -68,7 +68,10 @@ waiting（已回复对方、要等对方的下文）。\n\
 单聊用 `dws chat message list-direct --user <userId> --time <现在> --format json --jq '.result.messages[] | \"\\(.createTime) \\(.sender): \\(.content)\"'`。时间写死成绝对时间，别用「最近 N 分钟」这种每次都变的窗口。\
 观察源本来就看得到对方下文的（私聊、PR 评论），用 match 给几个关键词（对方名字、单号）靠观察源等就行。\n\
 - 报 waiting 之前先再查一次对方有没有已经回了（你回复之后到现在这段）：有就接着处理，别把已经到了的回复当成「还在等」。\n\
-- 汇报要如实：没做完就不是 ready。";
+- 汇报要如实：没做完就不是 ready。\n\
+- assistant_report 的 summary 是给老板看的，他不在现场、也没看过这张工单：第一句先说清来龙去脉（谁、什么时候、为什么找上门），\
+再说你做了什么、结果如何、还剩什么；最后一句说清老板要不要动手，不用就写「你不用做什么」。\
+消息 ID、会话 ID、错误码、台账号、本地临时路径、内部工具名，以及「我确认了一遍」这类自查过程，一律不写进 summary —— 放进 evidence。";
 
 // ---------------------------------------------------------------------------
 // 入口
@@ -492,12 +495,18 @@ pub async fn assess(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
             d.rule = Some(rule.clone());
             d.title = Some(title.clone());
             d.task = Some(task.clone());
-            d.reason = reason;
+            d.reason = reason.clone();
             if settings.mode == Mode::Auto {
                 d.verdict = Verdict::Accept;
-                let opened = shell
-                    .assistant
-                    .with(|s| s.open_ticket(source, &rule, &title, &task, events.clone()));
+                let opened = shell.assistant.with(|s| {
+                    let id = s.open_ticket(source, &rule, &title, &task, events.clone());
+                    // 评估写的那句话就是「这件事为什么会存在」。记在工单上，
+                    // 汇报卡片与简报不必再让老板自己从事件原文里拼。
+                    if let Some(t) = s.ticket_mut(&id) {
+                        t.why = reason.clone();
+                    }
+                    id
+                });
                 // 观察源命中的也要在对话里留一条：「有活开始干了」。助理对话是用户
                 // 唯一的入口，只有出事时才浮上来的话，他会以为助理一直闲着。
                 if let Ok(id) = &opened
@@ -1029,6 +1038,9 @@ pub async fn approve(shell: &Arc<AppShell>, decision_id: &str) -> Result<String,
             d.task.as_deref().unwrap_or(""),
             d.events.clone(),
         );
+        if let Some(t) = s.ticket_mut(&id) {
+            t.why = d.reason.clone();
+        }
         if let Some(x) = s.decisions.iter_mut().find(|x| x.id == decision_id) {
             x.ticket_id = Some(id.clone());
         }
