@@ -24,6 +24,7 @@
 //! 工单却指了一张不存在的 —— 一律降成忽略，理由里写明。模型的判断不是证明。
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::StreamExt;
 use serde::Deserialize;
@@ -37,8 +38,14 @@ use carter::registry::ModelInfo;
 use super::{Settings, State, Ticket, Verdict};
 
 /// 评估的回答上限。推理模型先思考再输出、两边共用这一个数（见 `title.rs`），给小了
-/// 正文会被思考吃光。
+/// 正文会被思考吃光。所以空回答不直接判失败：每一轮把额度翻倍再问，见 [`judge_call`]。
 const MAX_TOKENS: u32 = 4096;
+/// 评估最多问几次（含第一次）。
+const MAX_ATTEMPTS: u32 = 3;
+/// 第 n 次重试前等多久（毫秒）。
+const BACKOFF_MS: [u64; 2] = [800, 2_000];
+/// 额度花光、正文为空的时候模型就是这么回的 —— 单独拿出来判，好让调用方放大重问。
+const EMPTY_ANSWER: &str = "模型没有给出回答";
 /// 已有工单最多列多少张给评估看（最近的）。
 const MAX_TICKETS_IN_PROMPT: usize = 20;
 
@@ -248,13 +255,63 @@ pub fn resolve(
     Err(last)
 }
 
-/// 调一次模型，拿回原样的文本。
-pub async fn ask(
+/// 评估的一次完整调用：问模型、把回答里的 JSON 抠出来。
+///
+/// 「评估失败」里最常见的是空回答：推理模型把 [`MAX_TOKENS`] 全花在思考上，正文一点
+/// 不剩。同样的额度再问一次只会再空一次，所以每一轮把额度翻倍，顶到模型自己的
+/// `max_output_tokens` 为止。回答被截断（JSON 不完整）、模型胡写（没有 JSON）也按这个
+/// 方式再问 —— 截断本来就是额度不够的样子。限流、网络、超时这类瞬态错误退避后重试；
+/// 鉴权、请求非法之类重试不会变好，直接交回去。
+pub async fn judge_call(
     provider: &dyn LlmProvider,
     model: &ModelInfo,
     user: String,
-) -> Result<String, String> {
-    ask_with(provider, model, SYSTEM, user, MAX_TOKENS).await
+) -> Result<Raw, String> {
+    let mut budget = MAX_TOKENS.min(model.max_output_tokens.max(1));
+    let mut last = String::new();
+    for attempt in 0..MAX_ATTEMPTS {
+        if attempt > 0 {
+            let wait = BACKOFF_MS[(attempt - 1) as usize % BACKOFF_MS.len()];
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+        }
+        let text = match stream_text(provider, model, &user, budget).await {
+            Ok(t) if !t.trim().is_empty() => t,
+            Ok(_) => {
+                last = EMPTY_ANSWER.into();
+                if !widen(&mut budget, model) {
+                    break;
+                }
+                continue;
+            }
+            Err(e) if e.is_transient() => {
+                last = e.to_string();
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        match parse(&text) {
+            Ok(raw) => return Ok(raw),
+            Err(e) => {
+                last = e;
+                if !widen(&mut budget, model) {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last)
+}
+
+/// 把下一轮的额度翻倍，返回是否真的变大了（顶到模型上限时就是 `false`）。
+fn widen(budget: &mut u32, model: &ModelInfo) -> bool {
+    let next = (*budget)
+        .saturating_mul(2)
+        .min(model.max_output_tokens.max(1));
+    if next <= *budget {
+        return false;
+    }
+    *budget = next;
+    true
 }
 
 /// 一次不带工具的模型调用，拿回全文。评估与助理对话的整理（`memory.rs`）共用。
@@ -265,6 +322,32 @@ pub async fn ask_with(
     user: String,
     max_tokens: u32,
 ) -> Result<String, String> {
+    let text = stream_text_with(provider, model, system, &user, max_tokens)
+        .await
+        .map_err(|e| e.to_string())?;
+    if text.trim().is_empty() {
+        return Err(EMPTY_ANSWER.into());
+    }
+    Ok(text)
+}
+
+async fn stream_text(
+    provider: &dyn LlmProvider,
+    model: &ModelInfo,
+    user: &str,
+    max_tokens: u32,
+) -> carter::Result<String> {
+    stream_text_with(provider, model, SYSTEM, user, max_tokens).await
+}
+
+/// 裸调一次，错误保留类型 —— 评估要据此分辨「值得重试」与「重试也没用」。
+async fn stream_text_with(
+    provider: &dyn LlmProvider,
+    model: &ModelInfo,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+) -> carter::Result<String> {
     let mut wire = WireRequest::new(model.api_name.clone());
     wire.system = vec![Block::text(system)];
     wire.messages = vec![WireMessage::user_text(user)];
@@ -277,15 +360,12 @@ pub async fn ask_with(
         protocol: None,
         wire,
     };
-    let mut stream = provider.stream(req).await.map_err(|e| e.to_string())?;
+    let mut stream = provider.stream(req).await?;
     let mut text = String::new();
     while let Some(ev) = stream.next().await {
-        if let StreamChunk::TextDelta { text: t, .. } = ev.map_err(|e| e.to_string())? {
+        if let StreamChunk::TextDelta { text: t, .. } = ev? {
             text.push_str(&t);
         }
-    }
-    if text.trim().is_empty() {
-        return Err("模型没有给出回答".into());
     }
     Ok(text)
 }
@@ -456,6 +536,157 @@ mod tests {
             assert!(!p.contains("#1"), "{ended:?} 不该列：{p}");
         }
     }
+
+    // -----------------------------------------------------------------------
+    // 评估失败：放大额度重试
+    // -----------------------------------------------------------------------
+
+    use carter::provider::EventStream;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    fn model(max_output_tokens: u32) -> ModelInfo {
+        serde_json::from_str(&format!(
+            r#"{{"provider":"p","api_name":"m","context_window":100000,
+                "max_output_tokens":{max_output_tokens},"tokenizer":"t",
+                "pricing":{{"input":0.0,"output":0.0}}}}"#
+        ))
+        .expect("ModelInfo 的 JSON 形状")
+    }
+
+    fn text_stream(text: &str) -> EventStream {
+        Box::pin(futures::stream::iter(vec![Ok(StreamChunk::TextDelta {
+            index: 0,
+            text: text.to_string(),
+        })]))
+    }
+
+    const ANSWER: &str = r#"{"decision":"ignore","reason":"闲聊"}"#;
+
+    /// 额度不到 `enough` 时回 `short`（空回答或被截断的 JSON），够了才回 `full`。
+    /// 记下每次请求实际拿到的额度。
+    struct Thinker {
+        enough: u32,
+        short: &'static str,
+        budgets: Mutex<Vec<u32>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LlmProvider for Thinker {
+        async fn stream(&self, req: ChatRequest) -> carter::Result<EventStream> {
+            let budget = req.wire.max_tokens.unwrap_or(0);
+            self.budgets.lock().unwrap().push(budget);
+            Ok(text_stream(if budget >= self.enough {
+                ANSWER
+            } else {
+                self.short
+            }))
+        }
+    }
+
+    /// 第一次返回给定的错误，之后正常。
+    struct FailOnce {
+        error: fn() -> carter::CarterError,
+        calls: AtomicU32,
+    }
+
+    #[async_trait::async_trait]
+    impl LlmProvider for FailOnce {
+        async fn stream(&self, _req: ChatRequest) -> carter::Result<EventStream> {
+            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err((self.error)());
+            }
+            Ok(text_stream(ANSWER))
+        }
+    }
+
+    fn rate_limited() -> carter::CarterError {
+        carter::CarterError::Llm(llm_adapt_core::LLMError::RateLimit {
+            message: "slow down".into(),
+            retry_after_ms: None,
+            ctx: Default::default(),
+        })
+    }
+
+    fn bad_key() -> carter::CarterError {
+        carter::CarterError::Llm(llm_adapt_core::LLMError::Auth {
+            message: "bad key".into(),
+            ctx: Default::default(),
+        })
+    }
+
+    /// 空回答就是「思考把额度吃光了」：翻倍再来一次，而不是直接判评估失败。
+    #[tokio::test]
+    async fn an_empty_answer_is_retried_with_a_wider_budget() {
+        let p = Thinker {
+            enough: 8192,
+            short: "",
+            budgets: Mutex::new(Vec::new()),
+        };
+        let raw = judge_call(&p, &model(32_768), "事件".into())
+            .await
+            .expect("放大额度之后应该拿到回答");
+        assert_eq!(raw.decision, "ignore");
+        assert_eq!(*p.budgets.lock().unwrap(), vec![4096, 8192]);
+    }
+
+    /// 被额度截断的 JSON 是同一个毛病的另一种样子，同样值得放大重问。
+    #[tokio::test]
+    async fn a_truncated_answer_is_retried_too() {
+        let p = Thinker {
+            enough: 8192,
+            short: r#"{"decision":"ign"#,
+            budgets: Mutex::new(Vec::new()),
+        };
+        let raw = judge_call(&p, &model(32_768), "事件".into())
+            .await
+            .expect("放大额度之后应该拿到完整 JSON");
+        assert_eq!(raw.decision, "ignore");
+        assert_eq!(*p.budgets.lock().unwrap(), vec![4096, 8192]);
+    }
+
+    /// 顶到模型自己的上限就停：同样的额度再问只会再空一次。
+    #[tokio::test]
+    async fn widening_stops_at_the_model_ceiling() {
+        let p = Thinker {
+            enough: 8192,
+            short: "",
+            budgets: Mutex::new(Vec::new()),
+        };
+        let err = judge_call(&p, &model(4096), "事件".into())
+            .await
+            .expect_err("额度已经到顶，只能失败");
+        assert_eq!(err, EMPTY_ANSWER);
+        assert_eq!(*p.budgets.lock().unwrap(), vec![4096]);
+    }
+
+    /// 限流是瞬态错误：退避后重试，不该让一批事件白白丢掉。
+    #[tokio::test]
+    async fn transient_errors_are_retried() {
+        let p = FailOnce {
+            error: rate_limited,
+            calls: AtomicU32::new(0),
+        };
+        let raw = judge_call(&p, &model(32_768), "事件".into())
+            .await
+            .expect("限流重试之后应该成功");
+        assert_eq!(raw.decision, "ignore");
+        assert_eq!(p.calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// 鉴权错重试也不会变好：只问一次，把错误原样交回去。
+    #[tokio::test]
+    async fn hopeless_errors_are_not_retried() {
+        let p = FailOnce {
+            error: bad_key,
+            calls: AtomicU32::new(0),
+        };
+        let err = judge_call(&p, &model(32_768), "事件".into())
+            .await
+            .expect_err("鉴权错不该重试");
+        assert!(err.contains("bad key"), "{err}");
+        assert_eq!(p.calls.load(Ordering::SeqCst), 1);
+    }
 }
 
 /// 用本机真实配置打一次评估。要联网、要密钥，默认不跑：
@@ -488,9 +719,9 @@ mod live {
             "主干 CI",
             &["CI 失败 #812 fix: 调整解析器 (main)".into()],
         );
-        let answer = ask(&*provider, &model, hit).await.expect("调用失败");
-        println!("命中：{answer}");
-        let out = validate(&parse(&answer).expect("不是 JSON"), &settings, &state);
+        let raw = judge_call(&*provider, &model, hit).await.expect("调用失败");
+        println!("命中：{raw:?}");
+        let out = validate(&raw, &settings, &state);
         assert!(matches!(out, Outcome::Accept { .. }), "{out:?}");
 
         let noise = prompt(
@@ -499,9 +730,11 @@ mod live {
             "主干 CI",
             &["CI 成功 #813 docs: 改错字 (main)".into()],
         );
-        let answer = ask(&*provider, &model, noise).await.expect("调用失败");
-        println!("噪音：{answer}");
-        let out = validate(&parse(&answer).expect("不是 JSON"), &settings, &state);
+        let raw = judge_call(&*provider, &model, noise)
+            .await
+            .expect("调用失败");
+        println!("噪音：{raw:?}");
+        let out = validate(&raw, &settings, &state);
         assert!(matches!(out, Outcome::Ignore { .. }), "{out:?}");
     }
 }

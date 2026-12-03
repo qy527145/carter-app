@@ -564,13 +564,12 @@ async fn judge(
 ) -> Result<Outcome, String> {
     let config = shell.config.load_full();
     let (provider, model) = eval::resolve(&config, settings)?;
-    let answer = eval::ask(
+    let raw = eval::judge_call(
         &*provider,
         &model,
         eval::prompt(settings, state, &source.name, events),
     )
     .await?;
-    let raw = eval::parse(&answer)?;
     // 用**此刻**的状态校验：模型想的这几秒里，用户可能叫停了它要送进去的那张工单。
     let (stale, outcome) = shell.assistant.read(|s| {
         (
@@ -582,13 +581,12 @@ async fn judge(
     // 只重判一次 —— 再撞上就是又有人动过它，那时按忽略处理也不会差。
     if stale {
         let now = shell.assistant.snapshot();
-        let answer = eval::ask(
+        let raw = eval::judge_call(
             &*provider,
             &model,
             eval::prompt(&now.settings, &now, &source.name, events),
         )
         .await?;
-        let raw = eval::parse(&answer)?;
         return Ok(shell
             .assistant
             .read(|s| eval::validate(&raw, &s.settings, s)));
