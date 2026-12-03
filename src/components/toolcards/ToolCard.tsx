@@ -20,6 +20,14 @@
 //
 // 结果正文从 `exit_code=0` 这类脚手架里**解出真正的内容**再显示：那是回灌给
 // 模型的格式，不是给人看的格式。
+//
+// ## 卡片只读两样东西
+//
+// `args`（完整的参数对象）与 `result.content`（模型要看的那个结果）。结果是模型的
+// 输入，**不往里夹带界面专用的东西** —— 夹进去再剥出来，同一份内容等于存了两遍，
+// 还多一条只有界面认得的格式，模型和历史各读一半。界面缺什么，从参数里取：
+// `write_file` 写了什么就在 `args.content` 里，它在调用开始时就已经完整，写的过程中
+// 就能看，不必等结果。
 
 import {
   ArrowDownToLine,
@@ -427,6 +435,7 @@ function FileCard({
   title,
   cwd = "",
   render = false,
+  written = false,
 }: {
   item: ToolItem;
   tone: keyof typeof GLYPH;
@@ -436,30 +445,50 @@ function FileCard({
   cwd?: string;
   /** 这个工具写出来的是不是可以直接渲染的东西（见 `HtmlFilePreview`）。 */
   render?: boolean;
+  /** 参数里那段正文就是这个工具写进去的内容 —— 摊开给人看。 */
+  written?: boolean;
 }) {
   const path = str(item.args, "path") ?? str(item.args, "file_path") ?? "";
+  // 写了什么在参数里，不在结果里（见模块头的「卡片只读两样东西」）。
+  const content = written ? (str(item.args, "content") ?? "") : "";
   const r = item.result;
   // `write_file` 的结果只有一句「wrote N bytes to X」—— 那正是要说的事，
   // 但它前面还有一行路径，显示出来意义不大。
   const body = r ? r.content.replace(/^exit_code=\d+\n/, "") : "";
   // 只有真写成功了才渲染 —— 报错的调用底下那张卡片会去读一个可能根本不存在的文件。
   const showHtml = render && r?.ok && path !== "" && looksLikeHtml(path);
+  // 空文件不摊开：一片空白不如留着结果那一句。HTML 有自己的预览，也不再重复贴源码。
+  const showWritten = content !== "" && !showHtml;
+  // 没有路径的卡片（`save_memory` / `skill`）把参数里的名字挂在标题上。
+  const subtitle = path ? tail(path) : (str(item.args, "name") ?? undefined);
 
   return (
     <Card
       tone={tone}
       icon={icon}
       title={title}
-      subtitle={path ? tail(path) : undefined}
+      subtitle={subtitle}
       status={<Status item={item} />}
-      // 一份刚写出来的网页，默认就该让人看见 —— 那是这次调用的全部意义。
-      defaultOpen={showHtml}
+      // 一份刚写出来的东西，默认就该让人看见 —— 那是这次调用的全部意义。
+      defaultOpen={showHtml || showWritten}
       forceOpen={r ? !r.ok : false}
     >
-      <div className="mono mb-1 break-all text-[11px] text-dim" title={path}>
-        {path}
-      </div>
+      {path && (
+        <div className="mono mb-1 break-all text-[11px] text-dim" title={path}>
+          {path}
+        </div>
+      )}
       {showHtml && <HtmlFilePreview path={path} cwd={cwd} />}
+      {showWritten && (
+        <Section
+          label="写入的内容"
+          extra={
+            <span className="tabular-nums">{content.split("\n").length.toLocaleString()} 行</span>
+          }
+        >
+          <Output text={content} />
+        </Section>
+      )}
       {body && <Output text={body} />}
     </Card>
   );
@@ -849,7 +878,7 @@ const DISPATCH: Record<string, (p: CardProps) => React.ReactElement> = {
   send_message: PeerCard,
   edit_file: EditCard,
   write_file: (p) => (
-    <FileCard {...p} tone="orange" icon={<Pencil size={11} />} title="write_file" render />
+    <FileCard {...p} tone="orange" icon={<Pencil size={11} />} title="write_file" render written />
   ),
   save_memory: (p) => (
     <FileCard {...p} tone="pink" icon={<FileText size={11} />} title="save_memory" />
