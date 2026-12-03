@@ -453,6 +453,8 @@ impl Tool for AssistantReportTool {
                 }
             }
             t.status = status;
+            // 有了结论就不再是「跑完没汇报」：下次真的又停住，重新从零开始数。
+            t.nudges = 0;
             t.summary = Some(summary.clone());
             t.question = question.clone();
             t.options = options.clone();

@@ -52,9 +52,9 @@ const TICK: Duration = Duration::from_secs(10);
 const INTERRUPTED: &str =
     "（上一次执行被打断了。继续之前先核对现状，已经做过的外部动作不要重复做。）";
 
-/// 跑完未汇报时补的那句说明。
-const UNREPORTED: &str =
-    "执行会话跑完了一轮，但没有调用 assistant_report 汇报结局。点开会话看看停在了哪。";
+/// 跑完未汇报时补的那句说明。既是给用户看的，也是值守接手时的现状。
+const UNREPORTED: &str = "执行会话跑完了一轮，但没有调用 assistant_report 汇报结局。没有汇报就不算结束：\
+值守会让它接着做、把结论补上；它确实做不下去时才会来问你。";
 
 /// 工单任务书里两种来源共用的那几条规矩。
 const WORKER_RULES: &str = "\

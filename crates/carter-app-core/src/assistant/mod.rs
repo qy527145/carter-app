@@ -542,6 +542,12 @@ pub struct Ticket {
     /// 开过几次工（首次 + 跟进 + 重试）。
     #[serde(default)]
     pub runs: u32,
+    /// 跑完没汇报之后，已经被自动推回去几次。汇报回来就清零。
+    ///
+    /// 「没有汇报就不算结束」：值守这一轮没接手时，运行时替它把工单推回队列；
+    /// 推满 [`supervise::UNREPORTED_NUDGES`] 次还没给出结局，才转成请示交给人。
+    #[serde(default)]
+    pub nudges: u32,
     /// 「等回复」时在等什么。只在 [`TicketStatus::Waiting`] 时有；唤醒时清掉。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<Wait>,
@@ -1007,6 +1013,7 @@ impl State {
             pending: Vec::new(),
             ignored: false,
             runs: 0,
+            nudges: 0,
             wait: None,
             charter: None,
             acceptance: Vec::new(),

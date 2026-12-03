@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::protocol::now_ms;
 use crate::shell::AppShell;
 
+use super::runtime::{Wake, deliver};
 use super::{State, SuperviseMode, Ticket, TicketStatus, charter, escalation, ledger};
 
 /// 值守会话的固定 id。隐藏于侧栏，但可以在「值守记录」里打开看。
@@ -35,6 +36,17 @@ pub const SESSION_ID: &str = "assistant-supervisor";
 
 /// 值守会话的标题。
 pub const SESSION_TITLE: &str = "值守记录";
+
+/// 「跑完没汇报」最多自动推回去几次。推满还没结局就转成请示 ——
+/// 不设上限的话，一句「继续」能把工单永远吊在 `Working` 上。
+pub const UNREPORTED_NUDGES: u32 = 2;
+
+/// 值守没接手时，运行时替它送进工单的话。不是责备，是把「结束」的定义说清楚。
+const CONTINUE: &str = "\
+上一轮结束了，但没有调用 assistant_report 汇报结局 —— 没有汇报就不算结束。\
+接着把这件事做完；结束前必须调用 assistant_report 给出结局\
+（ready / needs_decision / blocked / failed / dropped / waiting）。\
+已经做完、核实过的部分不要重做。";
 
 /// 值守事件。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -182,6 +194,9 @@ pub fn segment(state: &State) -> String {
          **只用工具行动。** 不要输出给用户看的文字；结束前调用 supervise_stand_down。\n\n\
          ### 判断原则\n\n\
          - 先看证据，再看汇报。`ready` 没有证据不算完成。\n\
+         - **没有汇报就不算结束。** 工单跑完一轮却没调 `assistant_report`：先让它接着做，\
+         指令里写明结束前必须汇报；只有确认它确实做不下去（缺条件、要人拍板）才升级给人，\
+         不要替它收尾。\n\
          - 授权内、可逆、影响面清楚 → 自己定，写清依据，直接下指令。\n\
          - 不可逆（推送、发消息、删除、花钱）→ 只在用户亲手写进授权书、且没过期时才能自决；\
          其余一律请示。工单本来就只在自己那张单子里干活，授权书里没写的就别做。\n\
@@ -317,6 +332,13 @@ pub fn digest(state: &State, events: &[Event]) -> String {
                 if let Some(sm) = &t.summary {
                     s.push_str(&format!("最近汇报：{}\n", clip(sm, 400)));
                 }
+                if ev.kind == Kind::Unreported {
+                    s.push_str(
+                        "\n规定动作：没有汇报就不算结束。先用 `supervise_judge` 让它接着做\
+                         （actions 用 retry，指令里写明结束前必须调用 assistant_report）；\
+                         确认它确实做不下去才 `supervise_escalate`，不要替它 close。\n",
+                    );
+                }
             }
         }
     }
@@ -344,6 +366,17 @@ pub fn settle(shell: &Arc<AppShell>, batch: &[Event], handled: bool) {
         let done = shell.assistant.ledger.touched_since(&ev.ticket, ev.at);
         if done {
             continue;
+        }
+        // 未汇报：值守这一轮没动它，就替值守把它推回去 —— 没有汇报不算结束。
+        // 推满次数（或工单已经叫停、送不进去）才转成请示；工单已经补了汇报的，事件作废。
+        if ev.kind == Kind::Unreported {
+            match nudge(shell, ev) {
+                Nudge::Sent | Nudge::Stale => continue,
+                Nudge::Exhausted | Nudge::Failed => {
+                    fallback.push(ev.clone());
+                    continue;
+                }
+            }
         }
         if ev.attempts >= 1 || !handled {
             let mut e = ev.clone();
@@ -375,6 +408,60 @@ pub fn settle(shell: &Arc<AppShell>, batch: &[Event], handled: bool) {
     let _ = now;
 }
 
+/// 未汇报事件这一轮该怎么办。
+///
+/// `None` = 这张工单已经不在未汇报档（补了汇报、被推回去、用户接手、叫停），事件作废；
+/// `Some(true)` = 还没推满，接着推；`Some(false)` = 推满了，交给人。
+fn unreported_action(status: TicketStatus, nudges: u32) -> Option<bool> {
+    if status != TicketStatus::Unreported {
+        return None;
+    }
+    Some(nudges < UNREPORTED_NUDGES)
+}
+
+enum Nudge {
+    /// 已经把「继续并汇报」送进工单。
+    Sent,
+    /// 工单已经不在未汇报档，事件作废。
+    Stale,
+    /// 推满次数还没结局。
+    Exhausted,
+    /// 送不进去（工单没了 / 已叫停）。
+    Failed,
+}
+
+/// 把「没有汇报就不算结束」送进工单。
+///
+/// 值守这一轮没接手（没写指令、没请示）时由 [`settle`] 调用：不能让一张跑完没汇报的
+/// 工单静静躺在那里。`Wake::Supervisor` 会把 `Unreported` 唤醒回 `Queued`，下一拍
+/// `launch_queued` 就按原会话续上。
+fn nudge(shell: &Arc<AppShell>, ev: &Event) -> Nudge {
+    let Some(t) = shell.assistant.read(|s| s.ticket(&ev.ticket).cloned()) else {
+        return Nudge::Stale;
+    };
+    let Some(go) = unreported_action(t.status, t.nudges) else {
+        return Nudge::Stale;
+    };
+    if !go {
+        return Nudge::Exhausted;
+    }
+    if !deliver(shell, &ev.ticket, CONTINUE.to_string(), Wake::Supervisor) {
+        return Nudge::Failed;
+    }
+    let _ = shell.assistant.with(|s| {
+        if let Some(t) = s.ticket_mut(&ev.ticket) {
+            t.nudges = t.nudges.saturating_add(1);
+            t.updated_at = now_ms();
+        }
+    });
+    tracing::info!(
+        ticket = %ev.ticket,
+        nudges = t.nudges + 1,
+        "值守：工单跑完没汇报，推回去继续"
+    );
+    Nudge::Sent
+}
+
 /// 值守自己失败时的兜底：造一条完整请示，而不是静默卡住。
 fn escalation_fallback(shell: &Arc<AppShell>, ev: &Event) -> Result<(), String> {
     let state = shell.assistant.snapshot();
@@ -382,12 +469,19 @@ fn escalation_fallback(shell: &Arc<AppShell>, ev: &Event) -> Result<(), String> 
         return Ok(());
     };
     let brief = escalation::Brief {
-        situation: format!(
-            "{} 进入了「{}」，值守层连续两轮没能处理（{}）。",
-            t.label(),
-            t.status.label(),
-            ev.kind.label()
-        ),
+        situation: match ev.kind {
+            Kind::Unreported => format!(
+                "{} 跑完没汇报，已自动推回去 {} 次，仍然没给出结局。",
+                t.label(),
+                t.nudges
+            ),
+            _ => format!(
+                "{} 进入了「{}」，值守层连续两轮没能处理（{}）。",
+                t.label(),
+                t.status.label(),
+                ev.kind.label()
+            ),
+        },
         proposal: "先看这条工单的会话，决定是继续、换法还是收尾。".into(),
         options: vec![
             escalation::Choice {
@@ -482,6 +576,52 @@ mod tests {
         ] {
             assert!(Event::for_status("t", s).is_none(), "{s:?}");
         }
+    }
+
+    #[test]
+    fn unreported_is_pushed_back_only_while_it_has_budget() {
+        assert_eq!(
+            unreported_action(TicketStatus::Unreported, 0),
+            Some(true),
+            "第一次跑完没汇报，要推回去"
+        );
+        assert_eq!(
+            unreported_action(TicketStatus::Unreported, UNREPORTED_NUDGES - 1),
+            Some(true)
+        );
+        assert_eq!(
+            unreported_action(TicketStatus::Unreported, UNREPORTED_NUDGES),
+            Some(false),
+            "推满了交给请示"
+        );
+        for s in [
+            TicketStatus::Queued,
+            TicketStatus::Working,
+            TicketStatus::Ready,
+            TicketStatus::Stopped,
+        ] {
+            assert_eq!(unreported_action(s, 0), None, "{s:?}");
+        }
+    }
+
+    #[test]
+    fn the_digest_tells_the_supervisor_unreported_is_not_finished() {
+        let mut s = state();
+        let id = s.open_ticket(
+            &super::super::tests::source(),
+            "r",
+            "跑一半停了",
+            "把这件事做完",
+            vec![],
+        );
+        {
+            let t = s.ticket_mut(&id).unwrap();
+            t.status = TicketStatus::Unreported;
+            t.summary = Some("没汇报".into());
+        }
+        let d = digest(&s, &[Event::new(&id, Kind::Unreported)]);
+        assert!(d.contains("规定动作"), "{d}");
+        assert!(d.contains("assistant_report"), "{d}");
     }
 
     #[test]
