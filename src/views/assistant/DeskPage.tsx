@@ -564,6 +564,8 @@ function TicketRow({
   const tone = TICKET_STATUS_TONE[t.status];
   const running = RUNNING.includes(t.status);
   const line = (t.question ?? t.summary ?? t.task).split("\n")[0];
+  // 取出来单独存一份：闭包里拿 `t.session_id` 时类型收窄会丢，得再断言一次。
+  const sessionId = t.session_id;
   const dot =
     tone === "blue"
       ? "bg-tone-blue"
@@ -577,48 +579,70 @@ function TicketRow({
               ? "bg-tone-pink"
               : "bg-dim/50";
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className={`group flex w-full items-start gap-3 px-3.5 py-2.5 text-left transition-colors ${
+    // 行不是一整块 <button>：右边还要放一个「进执行对话」的按钮，而按钮不能套按钮。
+    // 于是拆成「可点开抽屉的正文」+「右侧的常驻动作」两块，底色与分隔线挂在外层，
+    // 悬停时整行一起变 —— 视觉上与一行没有区别。
+    <div
+      className={`group flex w-full items-stretch transition-colors ${
         first ? "" : "border-t border-edge/70"
       } ${selected ? "bg-tone-blue/[0.07]" : "hover:bg-ink/[0.03]"}`}
     >
-      <span className="relative mt-1.5 flex size-2 shrink-0">
-        {running && (
-          <span className={`absolute inset-0 animate-ping rounded-full opacity-50 ${dot}`} />
-        )}
-        <span className={`relative size-2 rounded-full ${dot}`} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="shrink-0 tabular-nums text-[11px] text-dim">#{t.number}</span>
-          <span className="min-w-0 truncate text-[13px] font-medium text-ink">{t.title}</span>
-          <Badge tone={tone}>{TICKET_STATUS_LABEL[t.status]}</Badge>
-        </span>
-        {line && <span className="mt-0.5 block truncate text-[12px] text-ink/70">{line}</span>}
-        <span className="mt-1 flex items-center gap-2 text-[10px] text-dim">
-          <span className="mono max-w-[18rem] truncate" title={t.cwd}>
-            {baseName(t.cwd) || t.cwd}
-          </span>
-          {t.source_name && (
-            <>
-              <span className="text-dim/40">·</span>
-              <span className="truncate">{t.source_name}</span>
-            </>
-          )}
-          <span className="text-dim/40">·</span>
-          <span className="shrink-0">第 {Math.max(t.runs, 1)} 次</span>
-        </span>
-      </span>
-      <span
-        className="mt-0.5 flex shrink-0 items-center gap-1 text-[11px] text-dim"
-        title={fullTime(t.updated_at)}
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`打开工单 #${t.number} ${t.title}`}
+        className="flex min-w-0 flex-1 items-start gap-3 px-3.5 py-2.5 text-left"
       >
-        {relTime(t.updated_at)}
-        <ChevronRight size={12} className="text-dim/40 transition-colors group-hover:text-ink" />
-      </span>
-    </button>
+        <span className="relative mt-1.5 flex size-2 shrink-0">
+          {running && (
+            <span className={`absolute inset-0 animate-ping rounded-full opacity-50 ${dot}`} />
+          )}
+          <span className={`relative size-2 rounded-full ${dot}`} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="shrink-0 tabular-nums text-[11px] text-dim">#{t.number}</span>
+            <span className="min-w-0 truncate text-[13px] font-medium text-ink">{t.title}</span>
+            <Badge tone={tone}>{TICKET_STATUS_LABEL[t.status]}</Badge>
+          </span>
+          {line && <span className="mt-0.5 block truncate text-[12px] text-ink/70">{line}</span>}
+          <span className="mt-1 flex items-center gap-2 text-[10px] text-dim">
+            <span className="mono max-w-[18rem] truncate" title={t.cwd}>
+              {baseName(t.cwd) || t.cwd}
+            </span>
+            {t.source_name && (
+              <>
+                <span className="text-dim/40">·</span>
+                <span className="truncate">{t.source_name}</span>
+              </>
+            )}
+            <span className="text-dim/40">·</span>
+            <span className="shrink-0">第 {Math.max(t.runs, 1)} 次</span>
+          </span>
+        </span>
+        <span
+          className="mt-0.5 flex shrink-0 items-center gap-1 text-[11px] text-dim"
+          title={fullTime(t.updated_at)}
+        >
+          {relTime(t.updated_at)}
+          <ChevronRight size={12} className="text-dim/40 transition-colors group-hover:text-ink" />
+        </span>
+      </button>
+      {/* 进执行对话：不到抽屉里再点一次。位置常驻、图标默认淡出，悬停整行才亮 ——
+          与侧栏的行内动作同一个规矩（静止时不吵，也不让时间戳被挤得跳一下）。 */}
+      {sessionId && (
+        <span className="flex shrink-0 items-start pt-2 pr-2">
+          <IconButton
+            title="进执行对话"
+            aria-label="进执行对话"
+            onClick={() => void openSession(sessionId)}
+            className="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+          >
+            <MessageSquare size={12} />
+          </IconButton>
+        </span>
+      )}
+    </div>
   );
 }
 
