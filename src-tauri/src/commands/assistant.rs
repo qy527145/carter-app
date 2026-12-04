@@ -293,6 +293,19 @@ pub(crate) fn lookup_metas(metas: Vec<String>) -> Vec<Option<carter_app_core::ca
     catalog::meta_infos(metas.iter().map(String::as_str))
 }
 
+/// 一批**模型名**对到目录条目上（渠道编辑框里「填了显示名就顺手绑好元数据」）。
+///
+/// 与「从上游拉取」用的是同一套推断（[`catalog::match_metas`]）：名字与目录 id 一字
+/// 不差时为 `exact`，靠归一化写法或 `canonical_model_id` 对上时为 `alias`。`hint` 是
+/// 渠道的 base_url 认出来的服务商，同名模型在几十家转售商下都有，靠它挑回原厂那一条。
+#[tauri::command]
+pub(crate) fn match_model_metas(
+    names: Vec<String>,
+    hint: Option<String>,
+) -> Vec<carter_app_core::catalog::MetaMatch> {
+    catalog::match_metas(&names, hint.as_deref())
+}
+
 /// 渠道模板列表。界面「新建渠道」时的那一排按钮。
 #[tauri::command]
 pub(crate) fn list_provider_templates() -> &'static [carter_app_core::templates::ProviderTemplate] {

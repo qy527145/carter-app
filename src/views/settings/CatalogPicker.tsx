@@ -14,6 +14,14 @@ import { fmtTokens } from "../../lib/format";
 import { toastError } from "../../lib/toast";
 
 export type Catalog = {
+  /**
+   * 这批 `entries` 属于哪个目录服务商（`""` = 没有或还没加载）。
+   *
+   * **必须和 `entries` 一起读**：调用方换了 base_url 之后，`catalogProvider` 会先变，
+   * 而 `entries` 要等下一次渲染才被清空。只看 `entries` 就会拿上一家的目录去拼
+   * 「渠道名/模型」—— 拼出来的 meta 服务商是空的（`/claude-fable-5-2`），查不到。
+   */
+  providerId: string;
   /** `null` = 这个协议没有对应的 models.dev 服务商，或者还没拉回来。 */
   entries: CatalogEntry[] | null;
   error: string | null;
@@ -23,19 +31,24 @@ export type Catalog = {
 
 /** 拉某个 models.dev 服务商下的模型。`providerId` 为空串时什么都不做。 */
 export function useCatalog(providerId: string): Catalog {
-  const [entries, setEntries] = useState<CatalogEntry[] | null>(null);
+  // entries 与它属于哪家**存在同一个状态里**，两者不可能对不上。
+  const [loaded, setLoaded] = useState<{ id: string; entries: CatalogEntry[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [nonce, setNonce] = useState(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: nonce 是「手动重拉」的触发器，正文不读它
   useEffect(() => {
-    setEntries(null);
     setError(null);
-    if (!providerId) return;
+    if (!providerId) {
+      setLoaded(null);
+      return;
+    }
+    // 换了服务商就把上一家的条目丢掉，别让它在这个渲染里被当成新的一家的。
+    setLoaded((prev) => (prev && prev.id !== providerId ? null : prev));
     let cancelled = false;
     listCatalogModels(providerId)
-      .then((list) => !cancelled && setEntries(list))
+      .then((entries) => !cancelled && setLoaded({ id: providerId, entries }))
       .catch((e) => !cancelled && setError(String(e)));
     return () => {
       cancelled = true;
@@ -50,7 +63,13 @@ export function useCatalog(providerId: string): Catalog {
       .finally(() => setRefreshing(false));
   };
 
-  return { entries, error, refreshing, refresh };
+  return {
+    providerId: loaded?.id ?? "",
+    entries: loaded?.entries ?? null,
+    error,
+    refreshing,
+    refresh,
+  };
 }
 
 /** 目录里第一个没弃用的模型 —— 没有推荐列表时（比如只有缓存）的兜底。 */
@@ -131,6 +150,10 @@ export function catalogIdOf(meta: string, metaProvider: string): string {
  * 块名只在「还是空的」或「是上一次自动填的」时才跟着换 —— 用户自己起的名字
  * （比如 `sonnet`）可能已经被 `agent.model` 引用着，悄悄改掉会让默认模型失效。
  * 块名和模型 id 不一样时补上 api_name，保证下发给端点的是真名。
+ *
+ * 没有服务商（`metaProvider` 为空）时**不写 meta**：`/claude-fable-5-2` 这种「服务商
+ * 是空的」写法在目录里查不到，等于绑了个坏值；宁可让这一行显示「未绑元数据」，
+ * 让人看到还需要补什么。
  */
 export function applyPick(
   row: { name: string; meta: string; api_name: string },
@@ -140,5 +163,6 @@ export function applyPick(
   const prevId = catalogIdOf(row.meta, metaProvider);
   const auto = row.name.trim() === "" || (prevId !== "" && row.name === blockNameFor(prevId));
   const name = auto ? blockNameFor(e.id) : row.name;
-  return { name, meta: `${metaProvider}/${e.id}`, api_name: name === e.id ? "" : e.id };
+  const meta = metaProvider ? `${metaProvider}/${e.id}` : "";
+  return { name, meta, api_name: name === e.id ? "" : e.id };
 }

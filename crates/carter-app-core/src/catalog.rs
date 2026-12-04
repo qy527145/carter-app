@@ -526,6 +526,13 @@ pub fn check_meta(root: &serde_json::Value, meta: &str) -> Result<(), String> {
             "meta `{meta}` 格式应为 `服务商/模型id`，如 deepseek/deepseek-flash"
         ));
     };
+    // `/claude-fable-5-2`：斜杠在，服务商是空的。这不是「目录里没这家」，而是这一行
+    // 只绑了一半 —— 界面上的自动绑定在认不出服务商时会拼出这种值，得说清楚。
+    if pid.trim().is_empty() {
+        return Err(format!(
+            "meta `{meta}` 缺服务商 —— 应写成 `服务商/{mid}`，如 anthropic/{mid}"
+        ));
+    }
     let Some(models) = root
         .get(pid)
         .and_then(|p| p.get("models"))
@@ -1334,6 +1341,33 @@ mod tests {
         assert_eq!(m.meta.as_deref(), Some("deepseek/deepseek-flash"));
     }
 
+    /// 「只填了显示名」时界面自动绑 meta 走的那条路（`match_model_metas` → 这里的
+    /// `match_metas`）：它读的是**缓存文件**，不是内存里造好的索引，所以这条测试
+    /// 真的铺一份缓存到临时 CARTER_HOME 再走一遍。
+    #[test]
+    fn matching_by_name_reads_the_cache_and_binds_the_vendor_entry() {
+        let _g = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("carter-meta-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        std::fs::write(dir.join("models.json"), MINI_CACHE).expect("写缓存");
+
+        // SAFETY: 与其它改进程级环境变量的测试共用 `paths::ENV_LOCK`。
+        unsafe { std::env::set_var("CARTER_HOME", &dir) };
+        let out = match_metas(
+            &["deepseek-v4-pro".to_string(), "nobody-1".to_string()],
+            None,
+        );
+        unsafe { std::env::remove_var("CARTER_HOME") };
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(out[0].meta.as_deref(), Some("deepseek/deepseek-v4-pro"));
+        assert_eq!(out[0].match_kind, "exact");
+        // 认不出来的名字就是认不出来，不能凑一个。
+        assert!(out[1].meta.is_none());
+    }
+
     /// embedding / 生图要能被认出来，好在界面上默认筛掉。
     #[test]
     fn non_chat_models_are_flagged() {
@@ -1621,6 +1655,15 @@ kind = "anthropic"
         let err = check_meta(&dev_cache(), "deepseek/nope").unwrap_err();
         assert!(err.contains("deepseek-v4-pro"), "{err}");
         assert!(!err.contains("deepseek-v4-flash"), "弃用的不该推荐：{err}");
+    }
+
+    /// `/deepseek-flash` 这种「服务商是空的」写法要说清缺的是服务商，而不是
+    /// 「models.dev 里没有服务商 ``」—— 后者看着像目录坏了，其实是这一行没绑全。
+    #[test]
+    fn a_meta_without_a_provider_says_which_half_is_missing() {
+        let err = check_meta(&dev_cache(), "/deepseek-flash").unwrap_err();
+        assert!(err.contains("缺服务商"), "{err}");
+        assert!(err.contains("/deepseek-flash"), "{err}");
     }
 
     #[test]

@@ -227,16 +227,22 @@ export function ProviderEditor({
 
   // 新建官方渠道：目录回来了、用户还没动过任何一行 —— 预选目录里最新的那个。
   // 模板没覆盖到的（比如手动选了 kind = anthropic）走这条路。
+  //
+  // 三个条件缺一不可：认得出目录服务商、条目**确实属于**这一家（`catalog.providerId`
+  // 与 `catalogProvider` 是两回事 —— 换了 base_url 之后前者要等下一次拉取才换，
+  // 只看 `entries` 会拿上一家的目录拼出 `/claude-fable-5-2` 这种没有服务商的 meta）、
+  // 以及这一行还是空的。
   useEffect(() => {
-    if (nameLocked || !catalog.entries || templateId) return;
+    if (nameLocked || !catalogProvider || templateId) return;
+    if (!catalog.entries || catalog.providerId !== catalogProvider) return;
     const first = catalog.entries.find((e) => !e.deprecated);
     if (!first) return;
     setModels((ms) =>
       ms.length === 1 && !ms[0].name.trim() && !ms[0].meta.trim()
-        ? [rowFromEntry(catalogProvider ?? "", first)]
+        ? [rowFromEntry(catalog.providerId, first)]
         : ms,
     );
-  }, [catalog.entries, catalogProvider, nameLocked, templateId]);
+  }, [catalog.entries, catalog.providerId, catalogProvider, nameLocked, templateId]);
 
   // 新建时渠道名跟着协议走、换了协议就把目录预填的模型清掉。
   // 有一行是用户手写的就整个不动。

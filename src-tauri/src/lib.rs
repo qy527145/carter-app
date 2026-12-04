@@ -306,6 +306,7 @@ pub fn run() {
             recommended_catalog_models,
             search_catalog_models,
             lookup_metas,
+            match_model_metas,
             list_provider_templates,
             detect_catalog_provider,
             fetch_upstream_models,

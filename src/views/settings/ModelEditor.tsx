@@ -32,6 +32,7 @@ import {
 } from "../../lib/protocols";
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
+import { useAutoMetaBind } from "./autoMeta";
 import {
   applyPick,
   blockNameFor,
@@ -115,6 +116,17 @@ export function ModelEditor({
   const infos = useMetaInfo(meta.trim() ? [meta.trim()] : []);
   const info = meta.trim() ? infos[meta.trim()] : undefined;
 
+  // 只填了块名 / 实际模型名时，顺手把 meta 绑上 —— 与渠道编辑框里的模型行同一条逻辑。
+  // 绑定只写 meta，块名与下发名保持用户写的。
+  useAutoMetaBind(
+    [{ name, meta }],
+    (hitName, hitMeta) => {
+      if (name.trim() !== hitName || meta.trim() === hitMeta) return;
+      setMeta(hitMeta);
+    },
+    catalogProvider,
+  );
+
   const valid = provider.trim() !== "" && name.trim() !== "" && meta.trim() !== "";
 
   async function submit() {
@@ -184,7 +196,7 @@ export function ModelEditor({
       </Field>
 
       <CatalogError catalog={catalog} />
-      {catalog.entries && (
+      {catalogProvider && catalog.entries && catalog.providerId === catalogProvider && (
         <Field label="从目录选择" hint="选中后自动填好下面三项">
           <CatalogPicker
             entries={catalog.entries}

@@ -36,6 +36,7 @@ import { Badge } from "../../components/ui/Panel";
 import { Select } from "../../components/ui/Select";
 import type { CatalogEntry, MetaInfo, ModelDetail, ModelDraft } from "../../lib/api";
 import { REASONING_EFFORTS, reasoningIsCustom, reasoningText } from "../../lib/protocols";
+import { needsAutoMeta, useAutoMetaBind } from "./autoMeta";
 import { applyPick, blockNameFor, type Catalog, CatalogError } from "./CatalogPicker";
 import { MetaFacts, MetaSearchDialog, useMetaInfo } from "./ModelPickers";
 
@@ -136,12 +137,24 @@ export function ModelList({
   /** 正在给哪一行搜元数据（`null` = 搜索框关着）。 */
   const [binding, setBinding] = useState<number | null>(null);
 
+  // 填了显示名、meta 还空着（或只有 `/id` 这种缺服务商的）就自动去目录里绑一条。
+  // 中转站认不出是哪家也能用：名字对得上哪个原厂条目就绑哪个。
+  useAutoMetaBind(
+    models,
+    (name, meta) =>
+      setModels((ms) =>
+        // 名字还对得上、且值确实要换才动：响应回来时用户可能已经改了名字或自己手绑了。
+        ms.map((m) => (m.name.trim() === name && m.meta.trim() !== meta ? { ...m, meta } : m)),
+      ),
+    catalogProvider,
+  );
+
   const patch = (i: number, p: Partial<ModelState>) =>
     setModels((ms) => ms.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const remove = (i: number) => setModels((ms) => ms.filter((_, j) => j !== i));
 
   /** 有块名但没绑元数据的行。它们存不进配置 —— carter 解析模型要靠 meta。 */
-  const unbound = models.filter((m) => m.name.trim() && !m.meta.trim());
+  const unbound = models.filter((m) => needsAutoMeta(m));
 
   return (
     <div className="mb-3 mt-5 border-t border-edge pt-4">

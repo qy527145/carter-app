@@ -55,6 +55,16 @@ export function searchCatalogModels(query: string): Promise<CatalogHit[]> {
   return invoke<CatalogHit[]>("search_catalog_models", { query });
 }
 
+/**
+ * 一批**模型名**对到目录条目上 —— 渠道编辑框里「只填了显示名」时自动补 meta 用。
+ *
+ * 与「从上游拉取」走同一套推断（后端 `match_metas`）：同名模型在几十家转售商下都有，
+ * `hint`（渠道 base_url 认出来的服务商）决定挑回哪一家。
+ */
+export function matchModelMetas(names: string[], hint: string | null): Promise<MetaMatch[]> {
+  return invoke<MetaMatch[]>("match_model_metas", { names, hint });
+}
+
 /** 目录条目的可读摘要（镜像 `catalog.rs` 的 `MetaInfo`）。 */
 export type MetaInfo = {
   /** 目录里的规范写法 —— 大小写写错时会纠正过来。 */
