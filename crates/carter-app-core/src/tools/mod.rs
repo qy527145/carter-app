@@ -131,7 +131,7 @@ pub struct ToolBuildArgs {
     /// 进行中那一轮的记录。`None` = 没人要看（侧边会话自己就不需要被别人看）。
     pub live: Option<Arc<crate::shell::LiveLog>>,
     /// 这条会话是常驻助理某张工单的执行会话：挂上 `assistant_report`。
-    pub assistant: Option<(Arc<crate::assistant::AssistantStore>, String)>,
+    pub assistant: Option<TicketCtx>,
     /// 这条会话就是「助理对话」本身：只挂助理那一套工具，其余一概不给（见 [`build_tools`]）。
     ///
     /// 给的是整个外壳而不是 `AssistantStore`：派单、收尾、给工单写信都要开会话、
@@ -146,6 +146,45 @@ pub struct ToolBuildArgs {
     /// 统一长期记忆。给了就把 carter 的 `save_memory`（写 `CARTER.md`）换成本应用
     /// 那一份（写 `assistant.json`），让模型自己记的和对话里确认的是同一张表。
     pub memory: Option<Arc<crate::assistant::AssistantStore>>,
+}
+
+/// 常驻助理某张工单的执行会话的上下文。
+///
+/// 汇报要知道是哪张工单；`grants` 决定这一轮除了干活的工具之外，还拿得到哪些助理配置
+/// 工具（见 [`crate::assistant::TicketGrant`]）。
+pub struct TicketCtx {
+    pub store: Arc<crate::assistant::AssistantStore>,
+    pub id: String,
+    pub grants: Vec<crate::assistant::TicketGrant>,
+}
+
+/// 工单被授予 `TicketGrant::Config` 时拿到的配置工具：建 / 改观察源与规则。
+///
+/// 只给这两样。`Mode` 能把助理切成自动接单，`Settings` 能改同时跑几张、换模型，
+/// `*Delete` 是破坏性的 —— 工单读的是外部事件文字，它该做的最多是把被派的那个源
+/// 配起来。要动其余配置，由它写进汇报、用户再对助理说。
+const TICKET_CONFIG_KINDS: &[ConfigKind] = &[ConfigKind::SourceSave, ConfigKind::RuleSave];
+
+/// 这张工单该拿到哪几个配置工具：没授予就是空的。
+fn ticket_config_kinds(grants: &[crate::assistant::TicketGrant]) -> &'static [ConfigKind] {
+    if grants.contains(&crate::assistant::TicketGrant::Config) {
+        TICKET_CONFIG_KINDS
+    } else {
+        &[]
+    }
+}
+
+/// 往注册表里放一批配置工具：助理对话与拿到 `TicketGrant::Config` 的工单共用。
+///
+/// 与别处一样放**裸工具**，`Recorded` 由会话那一层统一套。
+fn config_tools(
+    store: &Arc<crate::assistant::AssistantStore>,
+    kinds: &[ConfigKind],
+    tools: &mut ToolRegistry,
+) {
+    for &kind in kinds {
+        tools.push(Arc::new(AssistantConfigTool::new(store.clone(), kind)));
+    }
 }
 
 /// 按设置挑出要保留的工具（不含 `task`、不含 `ask_user_question`）。
@@ -333,21 +372,22 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
     // （见 `assistant_ticket.rs` 模块头）。工具开关管不到这几个：关掉它们助理就瘫了。
     if let Some(shell) = assistant_chat {
         let store = shell.assistant.clone();
-        for kind in [
-            ConfigKind::SourceSave,
-            ConfigKind::SourceDelete,
-            ConfigKind::RuleSave,
-            ConfigKind::RuleDelete,
-            ConfigKind::Mode,
-            // 面板上的其余配置（同时跑几张、工作约定、两个模型）也能在对话里改：
-            // 用户希望只跟助理打交道，不该被赶回设置页自己点。
-            ConfigKind::Settings,
-        ] {
-            push(
-                Arc::new(AssistantConfigTool::new(store.clone(), kind)),
-                &mut tools,
-            );
-        }
+        // 助理对话是这套配置工具的主人：源、规则、模式、面板设置全给它。
+        // 工单只能拿到其中「把一件事配起来」的那几个，见下面的 `TicketGrant::Config`。
+        config_tools(
+            &store,
+            &[
+                ConfigKind::SourceSave,
+                ConfigKind::SourceDelete,
+                ConfigKind::RuleSave,
+                ConfigKind::RuleDelete,
+                ConfigKind::Mode,
+                // 面板上的其余配置（同时跑几张、工作约定、两个模型）也能在对话里改：
+                // 用户希望只跟助理打交道，不该被赶回设置页自己点。
+                ConfigKind::Settings,
+            ],
+            &mut tools,
+        );
         for kind in [
             TicketKind::Dispatch,
             TicketKind::Act,
@@ -492,9 +532,19 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
     }
 
     // 工单的结局。同样挂在快照之后：交不交工是主会话的决定，不是某个子 agent 的。
-    if let Some((store, ticket_id)) = assistant {
+    if let Some(ticket) = assistant {
         push(
-            Arc::new(AssistantReportTool::new(store, ticket_id)),
+            Arc::new(AssistantReportTool::new(
+                ticket.store.clone(),
+                ticket.id.clone(),
+            )),
+            &mut tools,
+        );
+        // 派单时授予了 `config`：这张工单被派去「把某个观察源 / 规则配起来」，
+        // 探明之后自己建好，不必把结论写进汇报等用户再对助理说一遍。
+        config_tools(
+            &ticket.store,
+            ticket_config_kinds(&ticket.grants),
             &mut tools,
         );
     }
@@ -529,6 +579,35 @@ mod tests {
         let mut v: Vec<String> = list.iter().map(|t| t.name().to_string()).collect();
         v.sort();
         v
+    }
+
+    /// 派单时给的 `config` 授权只开「把一件事配起来」那两样。
+    ///
+    /// 模式与面板设置不给：工单读的是外部事件文字，不该能把助理切成自动接单。
+    #[test]
+    fn a_config_grant_opens_only_the_building_tools() {
+        let dir = std::env::temp_dir().join(format!(
+            "carter-toolgrant-{}-{}",
+            std::process::id(),
+            crate::protocol::now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = crate::assistant::AssistantStore::open(dir.join("assistant.json"));
+
+        let mut tools = ToolRegistry::empty();
+        config_tools(
+            &store,
+            ticket_config_kinds(&[crate::assistant::TicketGrant::Config]),
+            &mut tools,
+        );
+        assert_eq!(
+            names(tools.tools()),
+            vec!["assistant_rule_save", "assistant_source_save"]
+        );
+
+        let mut none = ToolRegistry::empty();
+        config_tools(&store, ticket_config_kinds(&[]), &mut none);
+        assert!(none.tools().is_empty(), "没授予就不该多出配置工具");
     }
 
     /// 默认全开。用 `ToolRegistry::builtin()` 而不是真的走 `build_tools`：

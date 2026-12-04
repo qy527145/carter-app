@@ -839,7 +839,14 @@ impl SupervisorTool {
         let charter_id = child.id.clone();
         let opened = self.shell.assistant.with(|s| {
             s.charters.push(child);
-            s.assign_ticket_with(&cwd, &title, &task, acceptance.clone(), Some(charter_id))
+            s.assign_ticket_with(
+                &cwd,
+                &title,
+                &task,
+                acceptance.clone(),
+                Some(charter_id),
+                Vec::new(),
+            )
         });
         let id = match opened {
             Ok(id) => id,

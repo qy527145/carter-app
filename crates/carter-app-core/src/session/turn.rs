@@ -353,7 +353,21 @@ impl Runner {
                     .then(|| self.ctx.handle.background_agents.clone()),
                 shell_cwd: Some(self.ctx.shell_cwd.clone()),
                 running: Some(self.ctx.running.clone()),
-                assistant: ticket.map(|(id, _)| (self.ctx.shell.assistant.clone(), id)),
+                assistant: ticket.map(|(id, _)| {
+                    // 派单时授予的能力存在这张工单上（见 `assistant::TicketGrant`）：
+                    // 装配工具表时现取，派单之后补授的下一轮就能看到。
+                    let grants = self
+                        .ctx
+                        .shell
+                        .assistant
+                        .read(|s| s.ticket(&id).map(|t| t.grants.clone()))
+                        .unwrap_or_default();
+                    crate::tools::TicketCtx {
+                        store: self.ctx.shell.assistant.clone(),
+                        id,
+                        grants,
+                    }
+                }),
                 assistant_chat: (is_chat && !is_supervisor).then(|| self.ctx.shell.clone()),
                 supervise: is_supervisor.then(|| self.ctx.shell.clone()),
                 peers: (self.ctx.include_task && !is_chat && !is_supervisor)

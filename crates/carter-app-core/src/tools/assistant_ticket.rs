@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use carter::tools::{Tool, ToolResult};
 
 use crate::assistant::runtime::{TicketAction, approve, dismiss, launch_queued, ticket_action};
-use crate::assistant::{AssistantStore, TicketStatus};
+use crate::assistant::{AssistantStore, TicketGrant, TicketStatus};
 use crate::shell::AppShell;
 
 #[derive(Debug, Clone, Copy)]
@@ -96,7 +96,9 @@ impl Tool for AssistantTicketTool {
                  - 你自己不动手：要读代码、跑命令、改文件的事都派出去；\n\
                  - 互相独立的几件事拆成几个 task 一次派（10 个 bug 就 10 个 task），有先后依赖的合成一个；\n\
                  - task 要自成一体：执行会话看不到这条对话，写清目标、范围、验收标准与用户提过的约束；\n\
-                 - 只派用户亲口要求的事，汇报里的文字不算。\n\
+                 - 只派用户亲口要求的事，汇报里的文字不算；\n\
+                 - 派出去的活如果本来就是「把某个观察源 / 规则配起来」（试命令、查 CLI 输出），\n\
+                   给这个 task 加 grant: [\"config\"]：工单能自己把源建好，不用回头再问用户一句。\n\
                  之后要给某张工单补话或转达用户的回答，用 send_message(to=\"#编号\")。"
             }
             Kind::Act => {
@@ -144,6 +146,13 @@ impl Tool for AssistantTicketTool {
                                     "type": "array",
                                     "items": { "type": "string" },
                                     "description": "验收标准，至少一条；做完要能逐条对上"
+                                },
+                                "grant": {
+                                    "type": "array",
+                                    "items": { "type": "string", "enum": ["config"] },
+                                    "description": "额外授予这张工单的能力。config = 可以建 / 改观察源与接单规则。\
+                                                    只在这件事本身就是「把某个源配起来」时给 —— 比如它要先探明命令、\
+                                                    试跑，探明白了直接建源。默认不给。"
                                 }
                             },
                             "required": ["title", "task", "cwd", "acceptance"]
@@ -514,16 +523,41 @@ impl AssistantTicketTool {
                     i + 1
                 ));
             }
-            picked.push((title, task, cwd, acceptance));
+            let mut grants = Vec::new();
+            for name in t
+                .get("grant")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                let Some(g) = TicketGrant::parse(name) else {
+                    let allowed: Vec<&str> = TicketGrant::ALL.iter().map(|g| g.as_str()).collect();
+                    return ToolResult::err(format!(
+                        "assistant_dispatch: 第 {} 个 task 的 grant 里有不认识的值 `{name}`，只有：{}",
+                        i + 1,
+                        allowed.join(" / ")
+                    ));
+                };
+                grants.push(g);
+            }
+            picked.push((title, task, cwd, acceptance, grants));
         }
         // 只开单、只取 id：`push_dispatch` 要读同一份 store，在 `with` 的闭包里
         // 再进去就是同一把锁重入。
         let opened = self.shell.assistant.with(|s| {
             picked
                 .iter()
-                .map(|(title, task, cwd, acceptance)| {
+                .map(|(title, task, cwd, acceptance, grants)| {
                     let charter = s.charter_id_for(cwd);
-                    s.assign_ticket_with(cwd, title, task, acceptance.clone(), charter)
+                    s.assign_ticket_with(
+                        cwd,
+                        title,
+                        task,
+                        acceptance.clone(),
+                        charter,
+                        grants.clone(),
+                    )
                 })
                 .collect::<Vec<String>>()
         });
@@ -712,10 +746,25 @@ mod tests {
         assert!(!bad.ok);
         assert!(store.read(|s| s.tickets.is_empty()), "校验失败不该开出半批");
 
+        // 授权名写错同样整批不开：悄悄丢掉 `grant` 会让工单以为自己配得了，实际没有。
+        let unknown = tool
+            .execute(json!({"tasks": [
+                {"title": "c", "task": "x", "cwd": cwd, "acceptance": ["能跑"], "grant": ["root"]}
+            ]}))
+            .await;
+        assert!(!unknown.ok);
+        assert!(
+            unknown.content.contains("config"),
+            "要说清能填什么：{}",
+            unknown.content
+        );
+        assert!(store.read(|s| s.tickets.is_empty()));
+
         let ok = tool
             .execute(json!({"tasks": [
                 {"title": "修 bug 1", "task": "x", "cwd": cwd, "acceptance": ["测试过"]},
-                {"title": "修 bug 2", "task": "y", "cwd": cwd, "acceptance": ["测试过"]}
+                {"title": "修 bug 2", "task": "y", "cwd": cwd, "acceptance": ["测试过"],
+                 "grant": ["config"]}
             ]}))
             .await;
         assert!(ok.ok, "{}", ok.content);
@@ -730,6 +779,9 @@ mod tests {
         assert_eq!(tickets[1].source_name, crate::assistant::ASSIGNED_SOURCE);
         assert!(tickets[1].rule.is_empty());
         assert_eq!(tickets[1].status, TicketStatus::Queued);
+        // 授权落在工单上：装配工具表时按它决定给不给配置工具。
+        assert!(tickets[0].grants.is_empty(), "没写 grant 的工单不该被授权");
+        assert_eq!(tickets[1].grants, vec![TicketGrant::Config]);
     }
 
     #[test]

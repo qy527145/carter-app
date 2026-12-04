@@ -192,7 +192,11 @@ export type AssistantTicket = {
   evidence?: AssistantEvidence | null;
   /** 已发出、尚未被汇报回应的值守指令。 */
   open_directive?: string | null;
+  /** 派单时额外授予的能力。`config` = 这张工单可以建 / 改观察源与接单规则。 */
+  grants?: AssistantTicketGrant[];
 };
+
+export type AssistantTicketGrant = "config";
 
 export type AssistantEvidence = {
   checks: {

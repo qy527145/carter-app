@@ -491,6 +491,38 @@ impl TicketStatus {
     }
 }
 
+/// 派单时额外授予这张工单的能力。
+///
+/// 默认一张工单只有干活的那套工具（bash、文件、汇报），改不了助理自己的配置。
+/// 但有一类事必须两边配合：老板说「帮我盯 X」，助理先把命令写出来试跑，试不通
+/// 就得派人去探（谁登录了、CLI 到底输出什么形状），探明白了还要把源建回去 ——
+/// 不给它这个能力，结论就只能躺在汇报里等老板再转达一遍。
+///
+/// 所以授权是**命名的能力**，不是工具名清单：可授予的范围写死在装配工具表的地方
+/// （`tools/mod.rs`），派单的模型只能从这几个值里挑，扩权得改代码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketGrant {
+    /// 建 / 改观察源与接单规则 —— 把一件事「配起来」。不含改模式、改面板设置、
+    /// 删源：工单吃的是外部事件文字，它能做的最多是把盯的东西配好。
+    Config,
+}
+
+impl TicketGrant {
+    /// 派单工具的 `enum` 与解析共用这一份，加值只改这里。
+    pub const ALL: [TicketGrant; 1] = [TicketGrant::Config];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Config => "config",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|g| g.as_str() == s.trim())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ticket {
     pub id: String,
@@ -578,6 +610,9 @@ pub struct Ticket {
     /// 用户通过请示逐次授予的动作（推送、发消息等）。一轮结束后清掉。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authorized: Vec<charter::ActionClass>,
+    /// 派单时额外授予的能力（见 [`TicketGrant`]）。旧工单没有这个字段，读出来是空的。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grants: Vec<TicketGrant>,
 }
 
 /// 值守判断的运行状态。
@@ -964,11 +999,13 @@ impl State {
         task: &str,
         acceptance: Vec<String>,
         charter: Option<String>,
+        grants: Vec<TicketGrant>,
     ) -> String {
         let id = self.assign_ticket(cwd, title, task);
         if let Some(t) = self.ticket_mut(&id) {
             t.acceptance = acceptance;
             t.charter = charter;
+            t.grants = grants;
             t.claims = vec![cwd.to_string()];
         }
         id
@@ -1025,6 +1062,7 @@ impl State {
             claims: Vec::new(),
             stall: 0,
             authorized: Vec::new(),
+            grants: Vec::new(),
         });
         self.prune_tickets();
         id
@@ -1519,6 +1557,38 @@ pub(crate) mod tests {
         assert_eq!(again.tickets[0].status, TicketStatus::Queued);
     }
 
+    /// 授权跟着工单存盘：盘上是 `"config"` 这个短名，读回来还是同一个值。
+    /// 旧版本写的工单没有这个字段，读出来是空的 —— 不该当成坏文件整份丢掉。
+    #[test]
+    fn a_ticket_grant_round_trips_and_old_tickets_read_as_empty() {
+        assert_eq!(
+            serde_json::to_string(&TicketGrant::Config).unwrap(),
+            "\"config\""
+        );
+        assert_eq!(TicketGrant::parse(" config "), Some(TicketGrant::Config));
+        assert_eq!(TicketGrant::parse("root"), None);
+
+        let mut s = State::default();
+        let id = s.assign_ticket("/tmp", "修登录", "x");
+        assert!(
+            s.ticket(&id).unwrap().grants.is_empty(),
+            "没派单授权的工单不该自带能力"
+        );
+        s.ticket_mut(&id).unwrap().grants.push(TicketGrant::Config);
+        let raw = serde_json::to_string(&s).unwrap();
+        assert!(raw.contains("\"grants\":[\"config\"]"), "{raw}");
+        let back: State = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.ticket(&id).unwrap().grants, vec![TicketGrant::Config]);
+
+        // 旧工单：把字段摘掉再读。
+        let mut legacy: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for t in legacy["tickets"].as_array_mut().unwrap() {
+            t.as_object_mut().unwrap().remove("grants");
+        }
+        let back: State = serde_json::from_value(legacy).unwrap();
+        assert!(back.ticket(&id).unwrap().grants.is_empty());
+    }
+
     #[test]
     fn a_corrupt_file_reads_as_empty() {
         let path = tmp("corrupt");
@@ -1774,6 +1844,8 @@ pub fn chat_segment(store: &AssistantStore) -> String {
          （修 bug、查问题、改代码、整理文档……），用 assistant_dispatch 派成工单，每张工单一条\
          独立的会话。互相独立的几件事拆开一次派；task 写得自成一体，执行会话看不到这条对话；\
          每个 task 都要给 acceptance（验收标准），否则派不出去。\n\n\
+         - 派出去的活如果本来就是「把某个观察源 / 规则配起来」（要先试命令、查 CLI 输出），\
+         给那个 task 加 grant: [\"config\"]：工单探明白了会直接把源建好，不用老板再回来说一句「那就加」。
          - 老板对某张工单有新要求：你用 send_message(to=\"#编号\") 转达，否则那句话到不了工单；\
          老板也可能自己在工作台上打开那张工单的执行对话直接说 —— 那种话会记进工作台\
          （「你直接交代」），值守也会收到，你不用再转达一遍。\
