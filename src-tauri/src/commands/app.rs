@@ -16,6 +16,13 @@ pub(crate) struct AppInfo {
     setup_hint: Option<String>,
     /// 配置文件位置。设置页要把这条路径显示出来 —— 有些事只能去文件里做。
     config_path: String,
+    /// 与 carter 命令行共享的数据根目录。
+    ///
+    /// 由后端给出而不是前端拿 home 拼：分隔符必须是当前平台的，前端硬编码
+    /// `\` 或 `/` 会在另一套系统上显示成 `/Users/x\.carter` 这种混排。
+    carter_home: String,
+    /// 应用私有目录（报文抓包、界面设置）。
+    app_home: String,
     config_exists: bool,
     models_cache_exists: bool,
     /// 界面设置随应用信息一起返回，省掉启动时的一次往返（否则主题会闪一下）。
@@ -38,6 +45,12 @@ pub(crate) fn app_info(shell: State<'_, Arc<AppShell>>) -> AppInfo {
         default_model: config.agent.model.clone(),
         setup_hint: config_edit::setup_hint(&config),
         config_path: config_path.to_string_lossy().to_string(),
+        carter_home: carter::config::paths::carter_home()
+            .to_string_lossy()
+            .to_string(),
+        app_home: carter_app_core::paths::app_home()
+            .to_string_lossy()
+            .to_string(),
         config_exists: config_path.exists(),
         models_cache_exists: carter::config::paths::models_cache_path().exists(),
         settings: AppSettings::load(),

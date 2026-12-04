@@ -74,6 +74,10 @@ export type AppInfo = {
   setup_hint: string | null;
   /** 配置文件位置 —— 有些事只能去文件里做，界面要把路径写出来。 */
   config_path: string;
+  /** 与 carter 命令行共享的数据根目录（由后端给出，分隔符跟随平台）。 */
+  carter_home: string;
+  /** 应用私有目录（报文抓包、界面设置）。 */
+  app_home: string;
   config_exists: boolean;
   models_cache_exists: boolean;
   settings: AppSettings;

@@ -152,9 +152,10 @@ function UpdateCard() {
 export function AboutPage() {
   const appInfo = useStore((s) => s.appInfo);
 
-  const home = appInfo?.default_cwd ?? "";
-  const carterHome = home ? `${home}\\.carter` : "~/.carter";
-  const appHome = home ? `${home}\\.carter-app` : "~/.carter-app";
+  // 路径由后端给：拼 `~/.carter` 要看平台，前端硬编码任一种分隔符都会在
+  // 另一套系统上混排出 `/Users/x\.carter`。
+  const carterHome = appInfo?.carter_home ?? "…";
+  const appHome = appInfo?.app_home ?? "…";
 
   return (
     <>
