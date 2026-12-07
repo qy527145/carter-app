@@ -648,20 +648,29 @@ pub enum Wake {
     /// 观察源来的。原型的规矩：受阻 / 失败 / 等拍板的工单，自动来的消息只记下、不唤醒
     /// （人还没处理，自动消息推着它再跑一遍只是空转）；用户标完成的、核实无需处理的
     /// 也不唤醒。待查看的会被唤醒（比如 PR 上来了新的评审意见）；等回复的更是 ——
-    /// 它就是在等这个。
+    /// 它就是在等这个。叫停的也会被唤醒：叫停是刹车，不是判决，同一来源再来相关
+    /// 事件就该接着做。
     Automatic,
-    /// 用户（回答、重试、继续）。除了叫停的，都唤醒。
+    /// 用户（回答、重试、继续）。除了终态的，都唤醒。
     Person,
     /// 值守层的指令。与 `Person` 一样能唤醒停着的工单，但优先级低于用户直说 ——
     /// 文本来着模型，不是人；记录里也要分得清。
     Supervisor,
 }
 
+/// 叫停的工单被新事件唤醒时，最先送进 pending 的一句上下文。
+///
+/// 工单重新开工时只带 pending（见 `compose`），不补这一句的话，执行会话会以为
+/// 自己是第一次接手这件事，容易把早先做过的外部动作再做一遍。
+const REOPEN_NOTE: &str =
+    "这张工单之前被叫停，同一来源又出现了相关事件；先核对现状，已经做过的外部动作不要重复。";
+
 /// 往工单里送一段话。按工单此刻的状态决定是排队等送、还是唤醒它。
 ///
-/// 返回 `false` 表示**没送进去**：工单不存在、已经叫停，或者自动来的事件碰上了已经
-/// 结束的工单。最后一种必须挡住 —— 结束的工单不会再被开工，塞进 `pending` 只是把
-/// 事件悄悄丢掉，而调用方会以为「送进工单」成功了。
+/// 返回 `false` 表示**没送进去**：工单不存在，或者自动来的事件碰上了终态
+/// （已完成 / 无需处理）的工单。最后一种必须挡住 —— 终态的工单不会再被开工，
+/// 塞进 `pending` 只是把事件悄悄丢掉，而调用方会以为「送进工单」成功了。
+/// 叫停的工单可以送：它会带着 [`REOPEN_NOTE`] 被重新唤醒。
 pub fn deliver(shell: &Arc<AppShell>, ticket_id: &str, text: String, wake: Wake) -> bool {
     let ok = shell
         .assistant
@@ -669,14 +678,18 @@ pub fn deliver(shell: &Arc<AppShell>, ticket_id: &str, text: String, wake: Wake)
             let Some(t) = s.ticket_mut(ticket_id) else {
                 return false;
             };
-            if t.status == TicketStatus::Stopped {
+            // 观察源来的消息不该让一张**终态**的工单复活：用户说「看过了」/「不用管了」
+            // 之后，同一件事再有动静应当重新判一次（另开一张），而不是悄悄续上旧的那张。
+            // 用户自己写的（`Wake::Person`）仍然可以把它喊起来，那是用户的决定。
+            if wake == Wake::Automatic && t.status.terminal() {
                 return false;
             }
-            // 观察源来的消息不该让一张关掉的工单复活：用户说「看过了」/「不用管了」之后，
-            // 同一件事再有动静应当重新判一次（另开一张），而不是悄悄续上旧的那张。
-            // 用户自己写的（`Wake::Person`）仍然可以把它喊起来，那是用户的决定。
-            if wake == Wake::Automatic && t.status.ended() {
-                return false;
+            // 叫停的工单重新开工：补一句上下文，别让它把停止前的动作当没发生过；
+            // 预算的分钟数从这一刻重新算，停着的几个小时不该算进用时。
+            let reopening = t.status == TicketStatus::Stopped;
+            if reopening {
+                t.pending.push(REOPEN_NOTE.into());
+                t.resumed_at = now_ms();
             }
             t.pending.push(text);
             // 又有新动静了：之前划掉的那条汇报重新算数。
@@ -688,7 +701,10 @@ pub fn deliver(shell: &Arc<AppShell>, ticket_id: &str, text: String, wake: Wake)
                 }
                 Wake::Automatic => matches!(
                     t.status,
-                    TicketStatus::Ready | TicketStatus::Unreported | TicketStatus::Waiting
+                    TicketStatus::Ready
+                        | TicketStatus::Unreported
+                        | TicketStatus::Waiting
+                        | TicketStatus::Stopped
                 ),
             };
             if wakes {
@@ -715,7 +731,7 @@ pub enum TicketAction {
     Retry,
     /// 看过了，结束。
     Done,
-    /// 叫停：打断正在跑的这一轮，之后不再收任何事件。
+    /// 叫停：打断正在跑的这一轮、清空待送消息；同一来源之后再出现相关事件仍会唤醒它。
     Stop,
     /// 助理对话里那条汇报划掉：不回答、也不结束，只是别再排在助理的「等你回复」里。
     Ignore,
@@ -824,19 +840,25 @@ pub async fn ticket_action(
         }
         TicketAction::Stop => {
             let sid = shell.assistant.with(|s| {
-                let t = s.ticket_mut(ticket_id)?;
-                let was_working = t.status == TicketStatus::Working;
-                t.status = TicketStatus::Stopped;
-                t.pending.clear();
-                t.question = None;
-                t.options.clear();
-                t.wait = None;
-                t.updated_at = now_ms();
-                if was_working {
-                    t.session_id.clone()
-                } else {
-                    None
-                }
+                let sid = {
+                    let t = s.ticket_mut(ticket_id)?;
+                    let was_working = t.status == TicketStatus::Working;
+                    t.status = TicketStatus::Stopped;
+                    t.pending.clear();
+                    t.question = None;
+                    t.options.clear();
+                    t.wait = None;
+                    t.updated_at = now_ms();
+                    if was_working {
+                        t.session_id.clone()
+                    } else {
+                        None
+                    }
+                };
+                // 这张单还开着的请示一并撤回：停掉的单不会再回答它，挂在「等你拍板」
+                // 里只会让人点进去碰一次「已经被叫停」。
+                s.withdraw_escalations_of(ticket_id);
+                sid
             })?;
             // 正在跑的那一轮打断掉。Idle 会照常来，收尾在 `on_idle` 里做。
             //
@@ -1975,7 +1997,9 @@ async fn on_idle(shell: &Arc<AppShell>, session_id: &str) {
         .with(|s| {
             let t = s.ticket_mut(&ticket.id)?;
             t.used.turns = t.used.turns.saturating_add(1);
-            t.used.minutes = (now_ms().saturating_sub(t.created_at) / 60_000) as u32;
+            // 从创建 / 上次唤醒里较晚的那个算：叫停期间等的时间不该算进预算。
+            let since = t.created_at.max(t.resumed_at);
+            t.used.minutes = (now_ms().saturating_sub(since) / 60_000) as u32;
             // 逐次授权只活一轮：用过就收，下一次外部动作重新请示。
             t.authorized.clear();
             if t.status == TicketStatus::Working {
@@ -2684,6 +2708,50 @@ mod tests {
                 TicketStatus::Queued
             );
         }
+    }
+
+    /// 叫停的工单不是终态：同一来源再来相关事件，仍然要把它唤醒接着做。
+    #[test]
+    fn a_stopped_ticket_wakes_on_relevant_events() {
+        let dir =
+            std::env::temp_dir().join(format!("carter-reopen-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = super::super::AssistantStore::open(dir.join("assistant.json"));
+        let shell = Arc::new(
+            Arc::into_inner(AppShell::new(carter::config::Config::default()))
+                .unwrap()
+                .with_assistant(store.clone()),
+        );
+        let id = store
+            .with(|s| s.open_ticket(&crate::assistant::tests::source(), "r", "a", "a", vec![]))
+            .unwrap();
+
+        store
+            .with(|s| {
+                let t = s.ticket_mut(&id).unwrap();
+                t.status = TicketStatus::Stopped;
+                t.pending.clear();
+                t.question = Some("还在问".into());
+                t.options = vec!["a".into()];
+            })
+            .unwrap();
+
+        assert!(deliver(
+            &shell,
+            &id,
+            "同一来源的新事件".into(),
+            Wake::Automatic
+        ));
+        let t = store.read(|s| s.ticket(&id).cloned()).unwrap();
+        assert_eq!(t.status, TicketStatus::Queued, "叫停的应当被重新唤醒");
+        assert!(
+            t.pending.iter().any(|x| x.contains("之前被叫停")),
+            "唤醒时要带上「先核对现状」的上下文：{:?}",
+            t.pending
+        );
+        assert!(t.pending.iter().any(|x| x == "同一来源的新事件"));
+        assert!(t.question.is_none() && t.options.is_empty(), "旧问题要清掉");
+        assert!(t.resumed_at > 0, "唤醒要重置预算的分钟基准");
     }
 
     /// 带探测命令的工单：到点跑一次，新行直接送进工单并唤醒；连续失败三次也唤醒。

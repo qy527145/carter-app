@@ -25,10 +25,8 @@ import {
   Plus,
   Radar,
   RefreshCw,
-  RotateCcw,
   Square,
   Trash,
-  X,
 } from "lucide-react";
 import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import { Button, IconButton } from "../../components/ui/Button";
@@ -53,19 +51,16 @@ import {
   type AssistantTicket,
   type AssistantTriggerStatus,
   type AssistantView,
-  approveAssistantDecision,
   assistantTicketAction,
   deleteAssistantSource,
-  dismissAssistantDecision,
   pollAssistantSource,
-  reassessAssistantDecision,
   SCENE_FAST,
   SCENE_MAIN,
   saveAssistantSettings,
   saveAssistantSource,
   testAssistantCommand,
-  type Verdict,
 } from "../../lib/api";
+import { VERDICT_LABEL, verdictTone } from "../../lib/decisionUi";
 import { launchFlight, leaveMain } from "../../lib/flight";
 import { fullTime, relTime } from "../../lib/format";
 import { useModelCatalog } from "../../lib/modelLabel";
@@ -84,10 +79,11 @@ import {
   TICKET_NEEDS_PERSON,
   TICKET_STATUS_LABEL,
   TICKET_STATUS_TONE,
-  type TicketTone,
+  ticketLive,
 } from "../../lib/ticketUi";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
+import { DecisionActions } from "./DecisionActions";
 import { EscalationCard, SuperviseSection } from "./SuperviseSection";
 
 // ---------------------------------------------------------------------------
@@ -99,14 +95,6 @@ import { EscalationCard, SuperviseSection } from "./SuperviseSection";
 // 进行中那一节），它们从共享词表里取。
 const NEEDS_PERSON = TICKET_NEEDS_PERSON;
 const ACTIVE = TICKET_ACTIVE;
-
-const VERDICT_LABEL: Record<Verdict, string> = {
-  accept: "已接单",
-  would_accept: "本来会接",
-  attach: "送进工单",
-  ignore: "忽略",
-  unavailable: "评估失败",
-};
 
 /** 与后端 `source::FAILURES_TO_SHOW` 一致。 */
 const FAILURES_TO_SHOW = 3;
@@ -400,7 +388,7 @@ function TicketCard({ t }: { t: AssistantTicket }) {
       .finally(() => setBusy(false));
   };
 
-  const live = !["done", "stopped", "dropped"].includes(t.status);
+  const live = ticketLive(t.status);
 
   return (
     <Card className="space-y-2">
@@ -483,8 +471,8 @@ function TicketCard({ t }: { t: AssistantTicket }) {
           confirmLabel="叫停"
           message={
             <>
-              正在跑的这一轮会被打断，之后来源里与它相关的新事件也不再送进来。
-              执行对话本身留着，可以点开接着聊。
+              正在跑的这一轮会被打断。之后同一来源再有相关事件，这张工单还会被唤醒；
+              要彻底不再管，把它标成「已完成」。执行对话本身留着，可以点开接着聊。
             </>
           }
           onCancel={() => setConfirmStop(false)}
@@ -500,36 +488,14 @@ function TicketCard({ t }: { t: AssistantTicket }) {
 
 /** 观察模式下「本来会接」的一条：批准就开工，不用就划掉。 */
 function ApprovalCard({ d }: { d: AssistantDecision }) {
-  const [busy, setBusy] = useState(false);
   return (
     <Card className="space-y-1.5">
       <div className="flex items-center gap-2">
         <Eye size={13} className="shrink-0 text-tone-blue" />
         <span className="truncate text-sm font-medium text-ink">{d.title ?? "未命名"}</span>
         <Badge tone="blue">本来会接</Badge>
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              approveAssistantDecision(d.id)
-                .then(() => toastOk("已开工"))
-                .catch(toastError)
-                .finally(() => setBusy(false));
-            }}
-          >
-            <Play size={12} />
-            开工
-          </Button>
-          <IconButton
-            title="不用"
-            disabled={busy}
-            onClick={() => dismissAssistantDecision(d.id).catch(toastError)}
-          >
-            <X size={12} />
-          </IconButton>
+        <span className="ml-auto">
+          <DecisionActions d={d} />
         </span>
       </div>
       <div className="text-xs leading-relaxed text-ink/80">{d.task}</div>
@@ -1145,21 +1111,10 @@ function HistorySection({
 }
 
 function DecisionRow({ d }: { d: AssistantDecision }) {
-  const [busy, setBusy] = useState(false);
-  const tone: TicketTone | undefined =
-    d.verdict === "accept"
-      ? "green"
-      : d.verdict === "would_accept"
-        ? "blue"
-        : d.verdict === "attach"
-          ? "violet"
-          : d.verdict === "unavailable"
-            ? "pink"
-            : undefined;
   return (
     <div className="rounded-md px-2 py-1.5 text-[11px] hover:bg-ink/[0.03]">
       <div className="flex items-center gap-2">
-        <Badge tone={tone}>{VERDICT_LABEL[d.verdict]}</Badge>
+        <Badge tone={verdictTone(d.verdict)}>{VERDICT_LABEL[d.verdict]}</Badge>
         <span className="truncate text-ink/80" title={d.events.join("\n")}>
           {d.events[0]}
           {d.events.length > 1 && ` 等 ${d.events.length} 条`}
@@ -1167,21 +1122,7 @@ function DecisionRow({ d }: { d: AssistantDecision }) {
         <span className="ml-auto shrink-0 text-dim" title={fullTime(d.at)}>
           {relTime(d.at)}
         </span>
-        {(d.verdict === "unavailable" || d.verdict === "ignore") && (
-          <IconButton
-            title="重新评估"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              reassessAssistantDecision(d.id)
-                .then((r) => toastOk(`重新评估：${VERDICT_LABEL[r.verdict]}`))
-                .catch(toastError)
-                .finally(() => setBusy(false));
-            }}
-          >
-            <RotateCcw size={11} />
-          </IconButton>
-        )}
+        <DecisionActions d={d} />
       </div>
       <div className="mt-0.5 flex gap-1 text-dim">
         {d.verdict === "unavailable" && <CircleAlert size={11} className="mt-0.5 shrink-0" />}

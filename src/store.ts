@@ -235,6 +235,9 @@ export type SideConv = Conv & {
   inheritedTurns: Turn[];
 };
 
+/** 「看 X 在做什么」的三个视角：工作记录 / 工单 / 接单判定。 */
+export type DeskView = "feed" | "tickets" | "decisions";
+
 type Store = Conv & {
   // 会话
   sessionId: string | null;
@@ -378,9 +381,9 @@ type Store = Conv & {
    */
   assistantTab: "chat" | "desk";
   setAssistantTab: (v: "chat" | "desk") => void;
-  /** 「看 X 在做什么」里的两个视角：工作记录（瀑布）/ 工单（全部派出去的单子）。 */
-  deskView: "feed" | "tickets";
-  setDeskView: (v: "feed" | "tickets") => void;
+  /** 「看 X 在做什么」里的三个视角：工作记录（瀑布）/ 工单 / 接单判定。 */
+  deskView: DeskView;
+  setDeskView: (v: DeskView) => void;
   deskTicket: string | null;
   setDeskTicket: (id: string | null) => void;
   /**

@@ -4,7 +4,7 @@
 // 直接操作 zustand store 而不是做成 hook：这些是「事件处理函数」而不是渲染逻辑，
 // 不需要订阅。`useStore.getState()` 在任何地方都拿得到同一份状态。
 
-import { useStore, withCurrent } from "../store";
+import { type DeskView, useStore, withCurrent } from "../store";
 import type { GoalCommand } from "./api";
 import * as api from "./api";
 import { landFlight } from "./flight";
@@ -183,7 +183,12 @@ export async function openTicketBoard(ticket?: string | null): Promise<void> {
   await openDesk("tickets", ticket);
 }
 
-async function openDesk(view: "feed" | "tickets", ticket?: string | null): Promise<void> {
+/** 打开接单判定（「看 X 在做什么」→「判定」）。 */
+export async function openDecisionList(): Promise<void> {
+  await openDesk("decisions");
+}
+
+async function openDesk(view: DeskView, ticket?: string | null): Promise<void> {
   const store = useStore.getState();
   store.setAssistantTab("desk");
   store.setDeskView(view);

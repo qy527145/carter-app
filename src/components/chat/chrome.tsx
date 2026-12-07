@@ -1,4 +1,5 @@
 import {
+  ChevronLeft,
   ChevronRight,
   CircleCheck,
   FileText,
@@ -242,6 +243,16 @@ function ChatHeader() {
   const sessionMenu = (): MenuEntry[] =>
     sessionId && row
       ? [
+          ...(ticket
+            ? [
+                {
+                  label: "返回工单列表",
+                  icon: <ChevronLeft size={12} />,
+                  onSelect: () => void openTicketBoard(ticket.id),
+                },
+                "separator" as const,
+              ]
+            : []),
           { label: "重命名", icon: <Pencil size={12} />, onSelect: startEdit },
           {
             label: "复制一份",
@@ -270,6 +281,19 @@ function ChatHeader() {
 
   return (
     <div className="flex h-11 shrink-0 items-center gap-2 border-b border-edge px-4">
+      {/* 工单的执行对话是一条普通会话，从这里进来之后没有「返回」的天然入口。
+          按 session_id 反查出这张单，给一条回工作台的路。 */}
+      {ticket && (
+        <button
+          type="button"
+          onClick={() => void openTicketBoard(ticket.id)}
+          title={`返回工单列表 · #${ticket.number} ${ticket.title}`}
+          className="carter-press -ml-1 flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+        >
+          <ChevronLeft size={13} />
+          工单列表
+        </button>
+      )}
       {editing ? (
         <input
           autoFocus

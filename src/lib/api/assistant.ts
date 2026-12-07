@@ -165,6 +165,8 @@ export type AssistantTicket = {
   events: string[];
   created_at: number;
   updated_at: number;
+  /** 上次被叫停后重新唤醒的时刻。预算的「分钟」从这里算起。旧工单没有。 */
+  resumed_at?: number;
   status: TicketStatus;
   session_id: string | null;
   summary: string | null;

@@ -65,6 +65,11 @@ export const TICKET_ACTIVE: TicketStatus[] = [
   "waiting",
 ];
 
+/** 还能在列表上直接关掉的（已完成 / 无需处理 / 已叫停都不再给这个动作）。 */
+export function ticketLive(status: TicketStatus): boolean {
+  return !["done", "dropped", "stopped"].includes(status);
+}
+
 /** 侧栏与对话头部那枚标记上的一句话。 */
 export function ticketMarkTitle(status: TicketStatus): string {
   return `工单对话 · ${TICKET_STATUS_LABEL[status]}`;

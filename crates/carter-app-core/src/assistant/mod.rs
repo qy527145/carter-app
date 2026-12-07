@@ -112,6 +112,10 @@ fn yes() -> bool {
 }
 
 /// `skip_serializing_if` 用：`false` 不落盘，老文件保持原样。
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -440,7 +444,8 @@ pub enum TicketStatus {
     Dropped,
     /// 用户看过、标了完成。
     Done,
-    /// 用户叫停。后续事件不会再送进来。
+    /// 用户叫停。只停当前这一轮、清空待送消息；同一来源之后再出现相关事件，
+    /// 仍可被评估转入这张单并唤醒它（见 [`TicketStatus::terminal`]）。
     Stopped,
 }
 
@@ -456,6 +461,14 @@ impl TicketStatus {
 
     pub fn ended(self) -> bool {
         matches!(self, Self::Dropped | Self::Done | Self::Stopped)
+    }
+
+    /// 终态：做完 / 无需处理。叫停**不在**这里 —— 同一来源再来相关事件会唤醒它。
+    ///
+    /// 与 [`Self::ended`] 分开：`ended` 是「不占名额、可清理、不再值守」的粗判，
+    /// 这里只回答「评估还能不能把新事件送进去」。别把两个谓词合并。
+    pub fn terminal(self) -> bool {
+        matches!(self, Self::Dropped | Self::Done)
     }
 
     /// 值守层要处理的状态。
@@ -549,6 +562,11 @@ pub struct Ticket {
     pub learned: bool,
     pub created_at: u64,
     pub updated_at: u64,
+    /// 上次被叫停后重新唤醒的时刻。预算里的「分钟」从这个时刻算起 ——
+    /// 工单停着的几个小时不该算进它的用时，否则一叫停再醒来预算就已经用光了。
+    /// 旧工单没有这个字段，读出来是 0。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub resumed_at: u64,
     pub status: TicketStatus,
     /// 执行会话。第一次开工时才有。
     #[serde(default)]
@@ -874,6 +892,21 @@ impl State {
             .find(|e| e.is_open() && e.ticket.as_deref() == Some(ticket_id))
     }
 
+    /// 工单被叫停时撤回它还开着的请示。返回撤回了几个。
+    ///
+    /// 不撤的话工作台会一直显示这张单「等你拍板」，用户点进去答复却被告知
+    /// 「已经被叫停」—— 一个不会再有人回答的问题不该继续挂在待办里。
+    pub fn withdraw_escalations_of(&mut self, ticket_id: &str) -> usize {
+        let mut n = 0;
+        for e in &mut self.escalations {
+            if e.is_open() && e.ticket.as_deref() == Some(ticket_id) {
+                e.status = escalation::Status::Withdrawn;
+                n += 1;
+            }
+        }
+        n
+    }
+
     /// 同一张工单、同一话题在 `dedupe_ms` 内有开着的请示吗？有就复用。
     pub fn dedupe_escalation(
         &self,
@@ -1042,6 +1075,7 @@ impl State {
             learned: false,
             created_at: now,
             updated_at: now,
+            resumed_at: 0,
             status: TicketStatus::Queued,
             session_id: None,
             summary: None,
@@ -1757,6 +1791,47 @@ pub(crate) mod tests {
             assert!(!(s.needs_person() && s.ended()), "{s:?}");
         }
         assert!(Unreported.needs_person(), "没汇报不能算完成");
+    }
+
+    /// 两个谓词刻意分开：叫停仍然「结束了」，但评估还能把新事件送进去。
+    #[test]
+    fn ended_and_terminal_differ_on_stopped() {
+        use TicketStatus::*;
+        assert!(Stopped.ended() && !Stopped.terminal(), "叫停可被新事件唤醒");
+        for s in [Done, Dropped] {
+            assert!(s.ended() && s.terminal(), "{s:?} 是终态");
+        }
+        for s in [
+            Queued, Working, Ready, Blocked, Failed, NeedsUser, Unreported, Waiting,
+        ] {
+            assert!(!s.ended() && !s.terminal(), "{s:?} 还没结束");
+        }
+    }
+
+    /// 叫停一张还开着请示的单：请示要一起撤回，不能再挂在「等你拍板」里。
+    #[test]
+    fn stopping_a_ticket_withdraws_its_open_escalation() {
+        let mut s = State::default();
+        let id = s.open_ticket(&source(), "r", "标题", "任务", vec![]);
+        let brief = escalation::Brief {
+            situation: "s".into(),
+            proposal: "p".into(),
+            options: Vec::new(),
+            if_silent: "i".into(),
+            refs: Vec::new(),
+        };
+        let e = escalation::Escalation::open(
+            "#1 标题",
+            Some(id.clone()),
+            brief,
+            escalation::DEFAULT_TTL_MS,
+        );
+        s.push_escalation(e);
+        assert!(s.open_escalation_of(&id).is_some());
+
+        assert_eq!(s.withdraw_escalations_of(&id), 1);
+        assert!(s.open_escalation_of(&id).is_none());
+        assert_eq!(s.withdraw_escalations_of(&id), 0, "已经撤回的不重复算");
     }
 
     #[test]

@@ -27,10 +27,12 @@ import {
   Megaphone,
   MessageSquare,
   Radar,
+  Scale,
   Search,
   Send,
   ShieldAlert,
   Sparkles,
+  Square,
   TriangleAlert,
   User,
   X,
@@ -38,21 +40,37 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { MarkdownBlock } from "../../components/chat/secretary";
 import { Button, IconButton } from "../../components/ui/Button";
-import { Badge, EmptyState, Loading, Modal } from "../../components/ui/Panel";
+import { Badge, ConfirmDialog, EmptyState, Loading, Modal } from "../../components/ui/Panel";
 import {
+  type AssistantDecision,
   type AssistantTicket,
+  assistantTicketAction,
   type FeedActor,
   type FeedItem,
   type FeedKind,
   getAssistantFeed,
   sendAssistantBriefing,
 } from "../../lib/api";
+import {
+  DECISION_FILTERS,
+  type DecisionFilter,
+  decisionCounts,
+  decisionLine,
+  decisionNeedsYou,
+  filterDecisions,
+  hasIdleDecisions,
+  IDLE_FILTER,
+  isIdleDecision,
+  VERDICT_LABEL,
+  verdictTone,
+} from "../../lib/decisionUi";
 import { baseName, fullTime, relTime } from "../../lib/format";
 import { useSecretaryName } from "../../lib/secretaryName";
 import { openSecretaryChat, openSession, refreshAssistant } from "../../lib/sessionOps";
-import { TICKET_STATUS_LABEL, TICKET_STATUS_TONE } from "../../lib/ticketUi";
+import { TICKET_STATUS_LABEL, TICKET_STATUS_TONE, ticketLive } from "../../lib/ticketUi";
 import { toastError, toastOk } from "../../lib/toast";
-import { useStore } from "../../store";
+import { type DeskView, useStore } from "../../store";
+import { DecisionActions } from "./DecisionActions";
 
 // ---------------------------------------------------------------------------
 // 词表
@@ -140,10 +158,11 @@ function hhmm(ms: number): string {
 const PAGE = 200;
 
 /**
- * 「看 X 在做什么」这一栏：上面一个小切换 —— 工作记录（瀑布）/ 工单（全部派出去的单子）。
+ * 「看 X 在做什么」这一栏：上面一个小切换 —— 工作记录（瀑布）/ 工单 / 判定。
  *
- * 两者是同一件事的两个视角：瀑布按时间回答「它刚才干了什么」，工单表按事回答
- * 「派出去的活现在都怎么样了」。工单详情抽屉两边共用，点哪一边都能打开。
+ * 三者是同一件事的三个视角：瀑布按时间回答「它刚才干了什么」，工单表按事回答
+ * 「派出去的活现在都怎么样了」，判定按接单记录回答「它为什么接了 / 没接」。
+ * 工单详情抽屉三者共用，点哪一边都能打开。
  */
 export function AssistantDesk() {
   const deskTicket = useStore((s) => s.deskTicket);
@@ -153,14 +172,20 @@ export function AssistantDesk() {
     <div className="flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <DeskBar />
-        {view === "tickets" ? <TicketBoard /> : <WorkFeed />}
+        {view === "tickets" ? (
+          <TicketBoard />
+        ) : view === "decisions" ? (
+          <DecisionFeed />
+        ) : (
+          <WorkFeed />
+        )}
       </div>
       {deskTicket && <TicketPanel id={deskTicket} onClose={() => setDeskTicket(null)} />}
     </div>
   );
 }
 
-/** 这一栏的头：此刻的节奏 + 两个视角的切换 + 动作。 */
+/** 这一栏的头：此刻的节奏 + 三个视角的切换 + 动作。 */
 function DeskBar() {
   const name = useSecretaryName();
   const a = useStore((s) => s.assistant);
@@ -171,6 +196,7 @@ function DeskBar() {
     a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
   const queued = a?.tickets.filter((t) => t.status === "queued").length ?? 0;
   const total = a?.tickets.length ?? 0;
+  const needsYou = (a?.decisions ?? []).filter(decisionNeedsYou).length;
   const seg = (id: DeskView, icon: ReactNode, label: string, n?: number) => (
     <button
       type="button"
@@ -191,6 +217,7 @@ function DeskBar() {
       <div role="tablist" className="flex items-center gap-0.5 rounded-lg bg-ink/[0.045] p-0.5">
         {seg("feed", <Activity size={12} />, "工作记录")}
         {seg("tickets", <ListChecks size={12} />, "工单", total)}
+        {seg("decisions", <Scale size={12} />, "判定", needsYou)}
       </div>
       <span className="flex min-w-0 items-center gap-1.5 truncate text-[11px] text-dim">
         <span
@@ -407,8 +434,6 @@ function WorkFeed() {
 // 工单：派出去的全部单子
 // ---------------------------------------------------------------------------
 
-type DeskView = "feed" | "tickets";
-
 /** 工单表的分组。顺序就是重要性：要你的在最上面，收了尾的在最下面。 */
 type Bucket = "attention" | "active" | "waiting" | "done";
 
@@ -448,6 +473,20 @@ function TicketBoard() {
   const setActive = useStore((s) => s.setDeskTicket);
   const [bucket, setBucket] = useState<Bucket | "all">("all");
   const [q, setQ] = useState("");
+  // 叫停的确认放在板一级：行上只传一个回调，不必每行挂一个弹层。
+  const [closing, setClosing] = useState<AssistantTicket | null>(null);
+  const [stopping, setStopping] = useState(false);
+
+  const stop = (t: AssistantTicket) => {
+    setStopping(true);
+    assistantTicketAction(t.id, { type: "stop" })
+      .then(() => {
+        toastOk(`已叫停 #${t.number} · 有新事件还会唤醒它`);
+        setClosing(null);
+      })
+      .catch(toastError)
+      .finally(() => setStopping(false));
+  };
 
   const grouped = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -534,6 +573,7 @@ function TicketBoard() {
                         first={i === 0}
                         selected={t.id === active}
                         onOpen={() => setActive(t.id)}
+                        onStop={() => setClosing(t)}
                       />
                     ))}
                   </div>
@@ -543,6 +583,22 @@ function TicketBoard() {
           )}
         </div>
       </div>
+      {closing && (
+        <ConfirmDialog
+          title={`叫停 #${closing.number} ${closing.title}`}
+          danger
+          confirmLabel="叫停"
+          busy={stopping}
+          message={
+            <>
+              正在跑的这一轮会被打断。之后同一来源再有相关事件，这张工单还会被唤醒；
+              要彻底不再管，把它标成「已完成」。
+            </>
+          }
+          onCancel={() => setClosing(null)}
+          onConfirm={() => stop(closing)}
+        />
+      )}
     </>
   );
 }
@@ -555,11 +611,13 @@ function TicketRow({
   first,
   selected,
   onOpen,
+  onStop,
 }: {
   t: AssistantTicket;
   first: boolean;
   selected: boolean;
   onOpen: () => void;
+  onStop: () => void;
 }) {
   const tone = TICKET_STATUS_TONE[t.status];
   const running = RUNNING.includes(t.status);
@@ -628,20 +686,230 @@ function TicketRow({
           <ChevronRight size={12} className="text-dim/40 transition-colors group-hover:text-ink" />
         </span>
       </button>
-      {/* 进执行对话：不到抽屉里再点一次。位置常驻、图标默认淡出，悬停整行才亮 ——
-          与侧栏的行内动作同一个规矩（静止时不吵，也不让时间戳被挤得跳一下）。 */}
-      {sessionId && (
-        <span className="flex shrink-0 items-start pt-2 pr-2">
-          <IconButton
-            title="进执行对话"
-            aria-label="进执行对话"
-            onClick={() => void openSession(sessionId)}
-            className="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-          >
-            <MessageSquare size={12} />
-          </IconButton>
+      {/* 行内动作：进执行对话 + 叫停。位置常驻、静止时只留一点存在感，悬停整行才亮 ——
+          这两件都是高频操作，藏进悬停里等于让老板每次先摸索一遍。 */}
+      {(sessionId || ticketLive(t.status)) && (
+        <span className="flex shrink-0 items-start gap-0.5 pt-2 pr-2">
+          {ticketLive(t.status) && (
+            <IconButton
+              title="关闭工单（叫停；同一来源再来事件会再唤醒它）"
+              aria-label="关闭工单"
+              onClick={onStop}
+              className="opacity-60 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+            >
+              <Square size={12} />
+            </IconButton>
+          )}
+          {sessionId && (
+            <IconButton
+              title="进执行对话"
+              aria-label="进执行对话"
+              onClick={() => void openSession(sessionId)}
+              className="opacity-60 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+            >
+              <MessageSquare size={12} />
+            </IconButton>
+          )}
         </span>
       )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 判定：秘书每一次「接不接」的记录
+// ---------------------------------------------------------------------------
+
+const EMPTY_DECISIONS: AssistantDecision[] = [];
+
+/**
+ * 「判定」视角：观察源每来一批事件，秘书怎么判的、为什么。
+ *
+ * 这条信息以前只在工单抽屉的「来龙去脉」最底下、或助理页最底部折叠的
+ * 「最近的判定」里。老板每天要问的恰是「它为什么接了 / 没接」，所以单独给一栏。
+ */
+function DecisionFeed() {
+  const a = useStore((s) => s.assistant);
+  const setDeskTicket = useStore((s) => s.setDeskTicket);
+  const [filter, setFilter] = useState<DecisionFilter>("all");
+  const [q, setQ] = useState("");
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    refreshAssistant().finally(() => setLoaded(true));
+  }, []);
+
+  const decisions = a?.decisions ?? EMPTY_DECISIONS;
+  const counts = useMemo(() => decisionCounts(decisions), [decisions]);
+  const shown = useMemo(() => filterDecisions(decisions, filter, q), [decisions, filter, q]);
+  const filters = hasIdleDecisions(decisions)
+    ? [...DECISION_FILTERS, IDLE_FILTER]
+    : DECISION_FILTERS;
+
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {filters.map((f) => {
+          const on = filter === f.id;
+          const n = counts[f.id];
+          return (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={on}
+              onClick={() => setFilter(f.id)}
+              className={`carter-press flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] transition-colors ${
+                on
+                  ? "bg-ink text-[var(--accent-contrast)]"
+                  : "bg-ink/[0.045] text-dim hover:bg-ink/[0.08] hover:text-ink"
+              }`}
+            >
+              {f.label}
+              {n > 0 && (
+                <span className={`tabular-nums ${on ? "opacity-70" : "text-dim/70"}`}>{n}</span>
+              )}
+            </button>
+          );
+        })}
+        <label className="ml-auto flex shrink-0 items-center gap-1.5 rounded-full bg-ink/[0.045] px-2.5 py-1 text-[11px] text-dim focus-within:ring-1 focus-within:ring-edge-strong">
+          <Search size={11} className="shrink-0" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="找判定：事件、来源、理由"
+            className="w-44 bg-transparent text-ink outline-none placeholder:text-dim/70"
+          />
+        </label>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-3xl px-6 pb-16 pt-1">
+          {!a && !loaded ? (
+            <Loading />
+          ) : shown.length === 0 ? (
+            <EmptyState icon={<Scale size={20} />} title={q ? "没有找到" : "还没有判定记录"}>
+              {q
+                ? "换个关键词试试。"
+                : "观察源有新动静时，它会在这里判断：接不接、要不要送进已有工单。"}
+            </EmptyState>
+          ) : (
+            <DecisionList items={shown} onTicket={setDeskTicket} />
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function DecisionList({
+  items,
+  onTicket,
+}: {
+  items: AssistantDecision[];
+  onTicket: (id: string) => void;
+}) {
+  const rows: ReactNode[] = [];
+  let day = "";
+  for (const d of items) {
+    const label = dayLabel(d.at);
+    if (label !== day) {
+      day = label;
+      rows.push(
+        <div
+          key={`d-${d.id}`}
+          className="sticky top-0 z-10 -mx-2 mb-1 mt-4 flex items-center gap-2 bg-base/85 px-2 py-1.5 text-[11px] font-medium text-dim backdrop-blur first:mt-0"
+        >
+          {label}
+          <span className="h-px flex-1 bg-edge" />
+        </div>,
+      );
+    }
+    rows.push(<DecisionEntry key={d.id} d={d} onTicket={onTicket} />);
+  }
+  return <div className="relative">{rows}</div>;
+}
+
+/** 一条判定：判成什么、针对哪条事件、为什么、连到哪张单。 */
+function DecisionEntry({ d, onTicket }: { d: AssistantDecision; onTicket: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const ticket = useStore((s) =>
+    d.ticket_id ? s.assistant?.tickets.find((t) => t.id === d.ticket_id) : undefined,
+  );
+  const line = decisionLine(d);
+  const many = d.events.length > 1;
+  const reason = d.reason.trim();
+  const long = reason.length > 90 || reason.split("\n").length > 2;
+  return (
+    <div className="flex gap-3">
+      <span
+        className="w-10 shrink-0 pt-2 text-right text-[10px] tabular-nums text-dim/70"
+        title={fullTime(d.at)}
+      >
+        {hhmm(d.at)}
+      </span>
+      <div
+        className={`mb-1.5 min-w-0 flex-1 rounded-lg px-3 py-2 transition-colors ${
+          d.dismissed ? "opacity-55" : ""
+        } ${isIdleDecision(d) ? "bg-card/40" : "bg-card/60 hover:bg-card"}`}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Badge tone={verdictTone(d.verdict)}>{VERDICT_LABEL[d.verdict]}</Badge>
+          {d.dismissed && <span className="shrink-0 text-[10px] text-dim">已划掉</span>}
+          <span
+            className="min-w-0 flex-1 truncate text-[12px] text-ink/85"
+            title={d.events.join("\n")}
+          >
+            {line}
+          </span>
+          {many && <span className="shrink-0 text-[10px] text-dim">等 {d.events.length} 条</span>}
+          <DecisionActions d={d} onOpenTicket={onTicket} />
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-dim">
+          <span className="truncate">来源「{d.source_name}」</span>
+          {d.rule && (
+            <>
+              <span className="text-dim/40">·</span>
+              <span className="truncate">规则「{d.rule}」</span>
+            </>
+          )}
+          {d.ticket_id && (
+            <>
+              <span className="text-dim/40">·</span>
+              {ticket ? (
+                <button
+                  type="button"
+                  onClick={() => d.ticket_id && onTicket(d.ticket_id)}
+                  className="max-w-[16rem] truncate rounded px-1 text-tone-violet hover:bg-ink/5 hover:text-ink"
+                  title={`看 #${ticket.number} ${ticket.title} 的来龙去脉`}
+                >
+                  #{ticket.number} {ticket.title} ›
+                </button>
+              ) : (
+                <span>工单已清理</span>
+              )}
+            </>
+          )}
+        </div>
+        {reason && (
+          <>
+            <div
+              className={`mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink/75 ${
+                long && !open ? "line-clamp-2" : ""
+              }`}
+            >
+              {reason}
+            </div>
+            {long && (
+              <button
+                type="button"
+                onClick={() => setOpen((o) => !o)}
+                className="mt-0.5 text-[11px] text-dim hover:text-ink"
+              >
+                {open ? "收起" : "展开全部"}
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
