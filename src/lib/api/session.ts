@@ -339,6 +339,9 @@ export function searchSessions(query: string): Promise<SearchHit[]> {
 }
 
 /** 导出到下载目录，返回写出的绝对路径。 */
-export function exportSession(sessionId: string, format: "markdown" | "json"): Promise<string> {
+export function exportSession(
+  sessionId: string,
+  format: "markdown" | "json" | "html",
+): Promise<string> {
   return invoke<string>("export_session", { sessionId, format });
 }

@@ -7,6 +7,7 @@ import {
   Copy,
   FileJson,
   GitBranch,
+  Globe,
   ListChecks,
   MessageSquare,
   MoreHorizontal,
@@ -177,6 +178,11 @@ function Row({
       label: "导出 JSON",
       icon: <FileJson size={12} />,
       onSelect: () => void ops.export_(s.id, "json"),
+    },
+    {
+      label: "导出网页",
+      icon: <Globe size={12} />,
+      onSelect: () => void ops.export_(s.id, "html"),
     },
     "separator",
     {

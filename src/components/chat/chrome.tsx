@@ -4,6 +4,7 @@ import {
   CircleCheck,
   FileText,
   GitBranch,
+  Globe,
   ListChecks,
   LoaderCircle,
   MoreHorizontal,
@@ -269,6 +270,11 @@ function ChatHeader() {
             label: "导出 JSON",
             icon: <FileText size={12} />,
             onSelect: () => void export_(sessionId, "json"),
+          },
+          {
+            label: "导出网页",
+            icon: <Globe size={12} />,
+            onSelect: () => void export_(sessionId, "html"),
           },
           "separator",
           {

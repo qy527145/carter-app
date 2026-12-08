@@ -377,7 +377,7 @@ export async function removeProject(cwd: string): Promise<void> {
 }
 
 /** 导出到下载目录，成功后把路径告诉用户 —— 否则他得自己去猜文件在哪。 */
-export async function export_(id: string, format: "markdown" | "json"): Promise<void> {
+export async function export_(id: string, format: "markdown" | "json" | "html"): Promise<void> {
   try {
     const path = await api.exportSession(id, format);
     toastOk(`已导出到 ${path}`);

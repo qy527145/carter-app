@@ -361,6 +361,7 @@ pub(crate) fn export_session(session_id: String, format: String) -> Result<Strin
     let fmt = match format.as_str() {
         "json" => ExportFormat::Json,
         "markdown" | "md" => ExportFormat::Markdown,
+        "html" => ExportFormat::Html,
         other => return Err(format!("不支持的导出格式 `{other}`")),
     };
     let (filename, content) = sessions::export(&session_id, fmt)?;

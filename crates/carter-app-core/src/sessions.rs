@@ -385,6 +385,8 @@ fn index() -> &'static std::sync::Mutex<HashMap<String, Indexed>> {
 pub enum ExportFormat {
     Markdown,
     Json,
+    /// 单文件网页：把整条会话摊成一页，发给同事用浏览器就能看。
+    Html,
 }
 
 /// 把一条会话导出成可读文本。返回 (文件名, 内容)。
@@ -459,7 +461,247 @@ pub fn export(id: &str, format: ExportFormat) -> Result<(String, String), String
             }
             Ok((format!("{stem}.md"), out))
         }
+        ExportFormat::Html => Ok((format!("{stem}.html"), html_document(&meta, &thread, &title))),
     }
+}
+
+/// 单文件网页版导出。
+///
+/// 目标是「发给同事、双击就能读」：样式内联、不引任何外部资源、不执行脚本。
+/// 正文里的 Markdown 只做最小渲染（标题、列表、代码块、行内代码、粗体、链接），
+/// 不做完整 CommonMark —— 这是一份分享用的快照，不是阅读器。
+fn html_document(meta: &carter::session::SessionMeta, thread: &carter::agent::Thread, title: &str) -> String {
+    let mut body = String::new();
+    for msg in &thread.messages {
+        let (who, class) = match msg.role {
+            carter::provider::Role::User => ("用户", "user"),
+            carter::provider::Role::Assistant => ("助手", "assistant"),
+            carter::provider::Role::System => ("系统", "system"),
+        };
+        body.push_str(&format!("<section class=\"msg {class}\"><h2>{who}</h2>"));
+        for b in &msg.content {
+            match b {
+                Block::Text { text, .. } => body.push_str(&md_to_html(text)),
+                Block::Thinking { text, .. } => body.push_str(&format!(
+                    "<details><summary>思考</summary>{}</details>",
+                    md_to_html(text)
+                )),
+                Block::ToolUse { name, input, .. } => body.push_str(&format!(
+                    "<details><summary>工具调用 <code>{}</code></summary><pre>{}</pre></details>",
+                    escape_html(name),
+                    escape_html(&input.to_string())
+                )),
+                Block::ToolResult { content, .. } => body.push_str(&format!(
+                    "<details><summary>工具结果</summary><pre>{}</pre></details>",
+                    escape_html(&content.as_text())
+                )),
+                _ => {}
+            }
+        }
+        body.push_str("</section>");
+    }
+    format!(
+        "<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>{title}</title><style>{CSS}</style></head><body>\
+         <header><h1>{title}</h1><p class=\"meta\">模型 <code>{model}</code> · 目录 <code>{cwd}</code> · 会话 <code>{id}</code></p></header>\
+         <main>{body}</main>\
+         <footer>由 Carter 导出 · {when}</footer></body></html>\n",
+        title = escape_html(title),
+        model = escape_html(&meta.model),
+        cwd = escape_html(&meta.cwd),
+        id = escape_html(&meta.id),
+        when = escape_html(&crate::schedules::fmt_local(crate::protocol::now_ms())),
+        CSS = HTML_CSS,
+    )
+}
+
+const HTML_CSS: &str = "\
+:root{color-scheme:light dark}\
+body{margin:0 auto;max-width:52rem;padding:2rem 1.25rem 4rem;font:15px/1.65 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fafafa;color:#1a1a1a}\
+header h1{font-size:1.5rem;margin:0 0 .35rem}\
+.meta{color:#666;font-size:.8rem;margin:0 0 2rem}\
+.msg{margin:0 0 1.75rem;padding:1rem 1.1rem;border-radius:.75rem;background:#fff;border:1px solid #e5e5e5}\
+.msg.user{background:#eef4ff;border-color:#d6e4ff}\
+.msg h2{font-size:.72rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#777;margin:0 0 .6rem}\
+pre{overflow:auto;padding:.75rem;border-radius:.5rem;background:#f2f2f2;font-size:.82rem}\
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.86em}\
+details{margin:.5rem 0;border:1px solid #e5e5e5;border-radius:.5rem;padding:.35rem .6rem}\
+summary{cursor:pointer;color:#666;font-size:.85rem}\
+a{color:#0b63ce}\
+ul{padding-left:1.4rem}\
+footer{margin-top:3rem;color:#888;font-size:.75rem;text-align:center}\
+@media (prefers-color-scheme:dark){body{background:#121212;color:#e8e8e8}.msg{background:#1b1b1b;border-color:#2e2e2e}.msg.user{background:#16202e;border-color:#24344a}pre{background:#242424}details{border-color:#2e2e2e}a{color:#6ea8ff}}";
+
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// 最小 Markdown → HTML。输入先整体转义，所以正文里的标签不会变成可执行内容。
+fn md_to_html(src: &str) -> String {
+    let mut out = String::new();
+    let mut code = String::new();
+    let mut in_code = false;
+    let mut list_open = false;
+    let mut paragraph: Vec<String> = Vec::new();
+
+    let flush_para = |paragraph: &mut Vec<String>, out: &mut String| {
+        if paragraph.is_empty() {
+            return;
+        }
+        let text = paragraph.join(" ");
+        paragraph.clear();
+        out.push_str(&format!("<p>{}</p>", inline_html(&escape_html(&text))));
+    };
+    let close_list = |open: &mut bool, out: &mut String| {
+        if *open {
+            out.push_str("</ul>");
+            *open = false;
+        }
+    };
+
+    for raw in src.lines() {
+        let line = raw.trim_end();
+        if line.trim_start().starts_with("```") {
+            if in_code {
+                out.push_str(&format!("<pre><code>{}</code></pre>", escape_html(&code)));
+                code.clear();
+                in_code = false;
+            } else {
+                flush_para(&mut paragraph, &mut out);
+                close_list(&mut list_open, &mut out);
+                in_code = true;
+            }
+            continue;
+        }
+        if in_code {
+            code.push_str(raw);
+            code.push('\n');
+            continue;
+        }
+        if line.trim().is_empty() {
+            flush_para(&mut paragraph, &mut out);
+            close_list(&mut list_open, &mut out);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('#') {
+            let rest = rest.trim_start_matches('#').trim();
+            if !rest.is_empty() {
+                flush_para(&mut paragraph, &mut out);
+                close_list(&mut list_open, &mut out);
+                out.push_str(&format!("<h3>{}</h3>", inline_html(&escape_html(rest))));
+                continue;
+            }
+        }
+        if let Some(rest) = line
+            .trim_start()
+            .strip_prefix("- ")
+            .or_else(|| line.trim_start().strip_prefix("* "))
+        {
+            flush_para(&mut paragraph, &mut out);
+            if !list_open {
+                out.push_str("<ul>");
+                list_open = true;
+            }
+            out.push_str(&format!("<li>{}</li>", inline_html(&escape_html(rest))));
+            continue;
+        }
+        close_list(&mut list_open, &mut out);
+        paragraph.push(line.to_string());
+    }
+    if in_code {
+        out.push_str(&format!("<pre><code>{}</code></pre>", escape_html(&code)));
+    }
+    flush_para(&mut paragraph, &mut out);
+    close_list(&mut list_open, &mut out);
+    out
+}
+
+/// 行内格式：`**粗体**`、反引号、`[文字](地址)`。输入已转义。
+fn inline_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let bytes: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == '`'
+            && let Some(end) = s[byte_index(&bytes, i + 1)..].find('`')
+        {
+            let start_b = byte_index(&bytes, i + 1);
+            let end_b = start_b + end;
+            out.push_str("<code>");
+            out.push_str(&s[start_b..end_b]);
+            out.push_str("</code>");
+            i = char_index(&bytes, end_b) + 1;
+            continue;
+        }
+        if bytes[i] == '*' && i + 1 < bytes.len() && bytes[i + 1] == '*' {
+            let start_b = byte_index(&bytes, i + 2);
+            if let Some(end) = s[start_b..].find("**") {
+                let end_b = start_b + end;
+                if end_b > start_b {
+                    out.push_str("<strong>");
+                    out.push_str(&s[start_b..end_b]);
+                    out.push_str("</strong>");
+                    i = char_index(&bytes, end_b + 2);
+                    continue;
+                }
+            }
+        }
+        if bytes[i] == '['
+            && let Some(close) = s[byte_index(&bytes, i + 1)..].find("](")
+        {
+            let text_start = byte_index(&bytes, i + 1);
+            let text_end = text_start + close;
+            let url_start = text_end + 2;
+            if let Some(url_end_rel) = s[url_start..].find(')') {
+                let url_end = url_start + url_end_rel;
+                let url = &s[url_start..url_end];
+                if is_safe_url(url) {
+                    out.push_str("<a href=\"");
+                    out.push_str(url);
+                    out.push_str("\" rel=\"noopener noreferrer\">");
+                    out.push_str(&s[text_start..text_end]);
+                    out.push_str("</a>");
+                    i = char_index(&bytes, url_end) + 1;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+fn is_safe_url(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    u.starts_with("http://") || u.starts_with("https://") || u.starts_with("mailto:")
+}
+
+fn byte_index(chars: &[char], i: usize) -> usize {
+    chars.iter().take(i).map(|c| c.len_utf8()).sum()
+}
+
+fn char_index(chars: &[char], byte: usize) -> usize {
+    let mut acc = 0;
+    for (i, c) in chars.iter().enumerate() {
+        if acc >= byte {
+            return i;
+        }
+        acc += c.len_utf8();
+    }
+    chars.len()
 }
 
 fn message_json(msg: &WireMessage) -> serde_json::Value {
@@ -486,7 +728,7 @@ fn message_json(msg: &WireMessage) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::auto_title_allowed;
+    use super::{auto_title_allowed, md_to_html};
 
     /// 自动标题不覆盖已有的名字。
     ///
@@ -496,5 +738,26 @@ mod tests {
     fn auto_title_never_overwrites_a_name_that_is_already_there() {
         assert!(auto_title_allowed(None), "没名字：该写");
         assert!(!auto_title_allowed(Some("我自己起的")), "已有名字：不写");
+    }
+
+    #[test]
+    fn html_export_escapes_content_and_keeps_structure() {
+        let md = "## 标题\n\n- 一\n- 二\n\n**粗** 与 `code`\n\n```\n<script>alert(1)</script>\n```";
+        let html = md_to_html(md);
+        assert!(html.contains("<h3>标题</h3>"), "{html}");
+        assert!(html.contains("<ul><li>一</li><li>二</li></ul>"), "{html}");
+        assert!(html.contains("<strong>粗</strong>"), "{html}");
+        assert!(html.contains("<code>code</code>"), "{html}");
+        // 代码块里的标签被转义，不会变成可执行内容。
+        assert!(html.contains("&lt;script&gt;"), "{html}");
+        assert!(!html.contains("<script>"), "{html}");
+    }
+
+    #[test]
+    fn html_export_only_links_to_safe_schemes() {
+        let html = md_to_html("[好](https://example.com) [坏](javascript:alert(1))");
+        assert!(html.contains("href=\"https://example.com\""), "{html}");
+        // 不安全的协议不生成链接，原样留成文字（已经被转义过）。
+        assert!(!html.contains("href=\"javascript:"), "{html}");
     }
 }
