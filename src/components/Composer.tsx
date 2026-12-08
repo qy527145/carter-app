@@ -59,6 +59,7 @@ import { builtinOf, focusEnd, runBuiltin } from "./composer/builtins";
 import { MessageImages, Thumb } from "./composer/images";
 import { COMMAND_ICONS, type MenuItem, Popup, type Tone } from "./composer/menu";
 import { VoiceButton } from "./composer/VoiceButton";
+import { VoiceEcho } from "./composer/VoiceEcho";
 import { VoiceStatus } from "./composer/VoiceStatus";
 
 export { MessageImages };
@@ -141,6 +142,9 @@ export function Composer() {
   // 这一次录音的开始时刻与已转写字数：状态条按它们显示时长/进度。
   const [voiceStartedAt, setVoiceStartedAt] = useState(0);
   const [voiceChars, setVoiceChars] = useState(0);
+  // 刚落地的那一句（字幕用）；`seq` 每次递增，换一句就重新入场。
+  const [echo, setEcho] = useState<{ seq: number; text: string } | null>(null);
+  const echoSeq = useRef(0);
   // 选定的斜杠命令（不带 `/`）。它是一枚整体的标签，不在 `text` 里：
   // 否则退格一下就成了残缺的命令名，还会把菜单重新弹出来。
   const [command, setCommand] = useState<string | null>(null);
@@ -533,6 +537,9 @@ export function Composer() {
     });
     // 状态条上的「已转写 N 字」：这是用户确认「它真的在转」的唯一凭据。
     setVoiceChars((n) => n + clean.length);
+    // 草稿里的字没法单独做动画（textarea），所以在卡片上方浮一枚字幕复述这一句。
+    echoSeq.current += 1;
+    setEcho({ seq: echoSeq.current, text: clean });
   };
 
   // 麦克风电平：给按钮的光晕逐帧读，不走 state（见 composer/VoiceButton.tsx）。
@@ -624,6 +631,8 @@ export function Composer() {
   return (
     <div className="shrink-0 px-4 pb-4 pt-1">
       <div className="relative mx-auto max-w-3xl">
+        {/* 刚落地的语音转写：浮在卡片上方，淡入后自己淡出（见 composer/VoiceEcho.tsx）。 */}
+        {echo && <VoiceEcho key={echo.seq} text={echo.text} />}
         {/* 输入卡片：没有描边，全身分只靠底色的明度差（elevated 比 base 暗一档）。
             焦点是两圈咬合环，见 index.css 的 .focus-ring-bite —— 比「阴影变大」
             明确得多，而且在暗色下也成立（暗色里阴影本来就看不见）。 */}
