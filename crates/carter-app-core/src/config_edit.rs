@@ -73,6 +73,7 @@ pub fn write_and_reload(doc: &DocumentMut) -> Result<carter::config::Config, Str
 
     let previous = std::fs::read_to_string(&path).ok();
     std::fs::write(&path, doc.to_string()).map_err(|e| format!("写配置失败：{e}"))?;
+    tighten(&path);
 
     match carter::config::Config::load() {
         Ok(cfg) => Ok(cfg),
@@ -82,6 +83,7 @@ pub fn write_and_reload(doc: &DocumentMut) -> Result<carter::config::Config, Str
             match previous {
                 Some(text) => {
                     let _ = std::fs::write(&path, text);
+                    tighten(&path);
                 }
                 None => {
                     let _ = std::fs::remove_file(&path);
@@ -90,6 +92,29 @@ pub fn write_and_reload(doc: &DocumentMut) -> Result<carter::config::Config, Str
             Err(format!("这份配置 carter 读不了，已还原上一版：{e}"))
         }
     }
+}
+
+/// `config.toml` 里有 API Key：只给当前用户读写。
+///
+/// `fs::write` 新建文件用的是 0644（受 umask 影响），同一台机器上的其他账户
+/// 能直接读走密钥。配置文件本来就该是 0600 —— 这里每次写都收紧一次。
+///
+/// 只改权限、不改内容；失败也不报错（只读文件系统上照样得能改配置）。
+#[cfg(unix)]
+fn tighten(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn tighten(_: &std::path::Path) {}
+
+/// 启动时把已有配置的权限收紧一次。
+///
+/// 老版本写出来的文件是 0644；它不会被 [`write_and_reload`] 碰到，除非用户正好
+/// 又改了一次配置。启动时补一遍，不用等下一次保存。
+pub fn secure_existing() {
+    tighten(&config_path());
 }
 
 // ---------------------------------------------------------------------------
@@ -823,6 +848,24 @@ pub fn provider_detail(name: &str) -> Result<ProviderDetail, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 配置里有密钥：写完之后权限必须是 0600（新建文件默认是 0644）。
+    #[cfg(unix)]
+    #[test]
+    fn the_config_file_is_only_readable_by_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!(
+            "carter-perm-{}-{}.toml",
+            std::process::id(),
+            crate::protocol::now_ms()
+        ));
+        std::fs::write(&path, "x = 1\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        tighten(&path);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "配置里可能有明文密钥");
+        let _ = std::fs::remove_file(&path);
+    }
 
     /// 一份「典型」的用户配置：带注释、带 `${ENV}` 引用、带本应用不认识的字段。
     const SAMPLE: &str = r#"# 我的配置

@@ -129,6 +129,8 @@ pub fn run() {
             if let Err(e) = carter_app_core::config_edit::ensure_starter() {
                 tracing::warn!(error = %e, "建起步渠道失败");
             }
+            // 配置里有 API Key：老版本留下的 0644 权限顺手收紧到 0600。
+            carter_app_core::config_edit::secure_existing();
             // 配置在启动时读一次。之后每次界面写回都会热重载（`apply_config`）。
             let config = carter::config::Config::load()?;
             let shell = AppShell::new(config);
