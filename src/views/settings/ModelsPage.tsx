@@ -23,6 +23,7 @@ import {
   setMaxOutputTokens,
 } from "../../lib/api";
 import { capabilityLabel, fmtPrice, fmtTokens } from "../../lib/format";
+import { useT } from "../../lib/i18n";
 import { reasoningDisplay } from "../../lib/protocols";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
@@ -41,6 +42,7 @@ function ModelCard({
   onSetFast: () => void;
   onEdit: () => void;
 }) {
+  const t = useT();
   return (
     <div
       className={`rounded-xl border px-4 py-3 ${
@@ -52,25 +54,25 @@ function ModelCard({
         {m.is_default && (
           <span className="inline-flex items-center gap-1 text-[10px] text-tone-blue">
             <Star size={10} />
-            默认
+            {t("channels.default")}
           </span>
         )}
         {m.is_fast && (
           <span className="inline-flex items-center gap-1 text-[10px] text-tone-violet">
             <Zap size={10} />
-            副模型
+            {t("scenes.pointer.fast")}
           </span>
         )}
         <span className="ml-auto flex items-center gap-1">
           <Badge>{m.protocol}</Badge>
-          <IconButton title="编辑这个模型" onClick={onEdit}>
+          <IconButton title={t("models.editTip")} onClick={onEdit}>
             <Pencil size={12} />
           </IconButton>
         </span>
       </div>
 
       <div className="mono mt-1 truncate text-[11px] text-dim" title={m.meta}>
-        {m.meta || "(未设 meta)"}
+        {m.meta || t("models.noMeta")}
         {m.api_name !== m.name && <span className="ml-2">→ {m.api_name}</span>}
       </div>
 
@@ -82,24 +84,19 @@ function ModelCard({
         </div>
       ) : (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-dim">
-          <span>
-            上下文 <span className="tabular-nums text-ink">{fmtTokens(m.context_window ?? 0)}</span>
-          </span>
-          <span>
-            最大输出{" "}
-            <span className="tabular-nums text-ink">{fmtTokens(m.max_output_tokens ?? 0)}</span>
-          </span>
+          <span>{t("models.context", { n: fmtTokens(m.context_window ?? 0) })}</span>
+          <span>{t("models.maxOut", { n: fmtTokens(m.max_output_tokens ?? 0) })}</span>
           {m.pricing && (
             <span>
-              输入 <span className="text-ink">{fmtPrice(m.pricing.input)}</span> · 输出{" "}
-              <span className="text-ink">{fmtPrice(m.pricing.output)}</span>
-              <span className="text-dim/70"> / 百万 token</span>
+              {t("models.price", {
+                in: fmtPrice(m.pricing.input),
+                out: fmtPrice(m.pricing.output),
+              })}
+              <span className="text-dim/70">{t("models.perMillion")}</span>
             </span>
           )}
           {m.default_reasoning != null && (
-            <span>
-              推理 <span className="mono text-ink">{reasoningDisplay(m.default_reasoning)}</span>
-            </span>
+            <span>{t("models.reasoning", { level: reasoningDisplay(m.default_reasoning) })}</span>
           )}
           {m.capabilities.length > 0 && (
             <span className="flex flex-wrap gap-1">
@@ -113,22 +110,18 @@ function ModelCard({
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {!m.is_default && (
-          <Button size="sm" onClick={onSetDefault} title="新对话默认用它">
-            设为默认
+          <Button size="sm" onClick={onSetDefault} title={t("models.setDefaultTip")}>
+            {t("models.setDefault")}
           </Button>
         )}
         {!m.is_fast && (
-          <Button
-            size="sm"
-            onClick={onSetFast}
-            title="辅助场景（标题、记忆、助理等）默认指向它，见「场景模型」页"
-          >
-            设为副模型
+          <Button size="sm" onClick={onSetFast} title={t("models.setFastTip")}>
+            {t("models.setFast")}
           </Button>
         )}
         {m.is_fast && (
-          <Button size="sm" onClick={() => onSetFast()} title="清除后回落主模型">
-            清除副模型
+          <Button size="sm" onClick={() => onSetFast()} title={t("models.clearFastTip")}>
+            {t("models.clearFast")}
           </Button>
         )}
       </div>
@@ -146,6 +139,7 @@ const RATIOS = ["0.6", "0.7", "0.75", "0.8", "0.9"] as const;
  * 对话输入框右下角的上下文圆环点开说明里也指到这里。
  */
 function CompactionRow() {
+  const t = useT();
   const state = useAsync(getCompaction, []);
   const cur = state.data;
 
@@ -167,13 +161,11 @@ function CompactionRow() {
   return (
     <div className="mb-4 rounded-xl border border-edge bg-card px-4 py-3">
       <div className="flex items-center gap-3">
-        <span className="text-sm text-ink">自动压缩上下文</span>
-        <span className="text-xs text-dim">
-          占用超过阈值时，把较早的对话换成摘要（手动随时可用 /compact）
-        </span>
+        <span className="text-sm text-ink">{t("models.autoCompact")}</span>
+        <span className="text-xs text-dim">{t("models.autoCompactHint")}</span>
         <span className="ml-auto">
           <Switch
-            label="自动压缩上下文"
+            label={t("models.autoCompact")}
             checked={cur.enabled}
             onChange={(enabled) => save({ ...cur, enabled })}
           />
@@ -181,7 +173,7 @@ function CompactionRow() {
       </div>
       {cur.enabled && (
         <div className="mt-2 flex items-center gap-3">
-          <span className="text-xs text-dim">触发阈值</span>
+          <span className="text-xs text-dim">{t("models.threshold")}</span>
           <Segmented
             value={ratio}
             options={options}
@@ -206,6 +198,7 @@ const OUTPUT_TOKEN_MAX = 1_000_000;
  * 有的渠道收到超限值会直接 400。
  */
 function MaxOutputTokensRow() {
+  const t = useT();
   const state = useAsync(getMaxOutputTokens, []);
   const cur = state.data ?? null;
   // 和工具页的命令超时一样：草稿在输入框里改，失焦 / 回车才写盘。
@@ -237,12 +230,12 @@ function MaxOutputTokensRow() {
   return (
     <div className="mb-4 rounded-xl border border-edge bg-card px-4 py-3">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm text-ink">单次最大输出</span>
+        <span className="text-sm text-ink">{t("models.maxOutputTitle")}</span>
         {cur == null ? (
           <>
-            <span className="text-xs text-dim">未配置（由渠道决定）</span>
+            <span className="text-xs text-dim">{t("models.maxOutputUnset")}</span>
             <Button size="sm" className="ml-auto" onClick={() => save(32_000)}>
-              设为 32K
+              {t("models.set32k")}
             </Button>
           </>
         ) : (
@@ -273,17 +266,13 @@ function MaxOutputTokensRow() {
           </>
         )}
       </div>
-      <div className="mt-1.5 text-[11px] leading-relaxed text-dim">
-        每一次请求（含思考）最多能生成多少。推理模型的思考和正文共用这一份额度，
-        给小了可能被思考吃光正文。别超过模型本身的输出上限（卡片上「输出」那一项），
-        有的渠道收到超限值会直接报错。存在 <span className="mono">config.toml</span>， carter
-        命令行也按这个来。
-      </div>
+      <div className="mt-1.5 text-[11px] leading-relaxed text-dim">{t("models.maxOutputHint")}</div>
     </div>
   );
 }
 
 export function ModelsPage() {
+  const t = useT();
   const state = useAsync(listModels, []);
   const [refreshing, setRefreshing] = useState(false);
   // `undefined` = 弹窗关着；`null` = 新增；有值 = 编辑那一条。
@@ -296,11 +285,16 @@ export function ModelsPage() {
       if (out.source === "builtin") {
         // 所有源都没拉到：缓存还是旧的那份（或内置快照）。说清楚，别让人以为成功了。
         toastError(
-          `这次没拉到在线目录，用的是本地缓存 / 内置快照（${out.count} 条）。${out.failed[0]?.error ?? ""}`,
+          t("models.refreshBuiltin", {
+            n: out.count,
+            error: out.failed[0]?.error ?? "",
+          }),
         );
       } else {
-        const via = out.source.includes("models.dev") ? "" : `，走的是 ${new URL(out.source).host}`;
-        toastOk(`已更新模型元数据（${out.count} 条${via}）`);
+        const via = out.source.includes("models.dev")
+          ? ""
+          : t("models.refreshedVia", { host: new URL(out.source).host });
+        toastOk(t("models.refreshed", { n: out.count, via }));
       }
       state.reload();
     } catch (e) {
@@ -316,39 +310,22 @@ export function ModelsPage() {
         <PageTitle id="models" fallback="模型" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
-          添加模型
+          {t("models.add")}
         </Button>
         <Button size="sm" onClick={refresh} disabled={refreshing}>
           <Download size={13} />
-          {refreshing ? "拉取中…" : "刷新元数据"}
+          {refreshing ? t("models.refreshing") : t("models.refresh")}
         </Button>
       </div>
 
-      <PageIntro>
-        上下文窗口、能力与定价来自 models.dev 的本地缓存。缓存不在、或某条{" "}
-        <span className="mono">meta</span> 查不到时，只有那一行会标出原因 —— 其余照常显示。
-        <br />
-        <span className="text-ink">主模型</span>（<span className="mono">agent.model</span>）
-        是新对话默认用的；<span className="text-ink">副模型</span>（
-        <span className="mono">agent.fast_model</span>）给标题、记忆、助理这类辅助活儿用 ——
-        要的是便宜和快，不必用最强的模型。每个场景具体指向谁、怎么回落，见「场景模型」页。
-      </PageIntro>
+      <PageIntro>{t("models.intro")}</PageIntro>
 
       <MaxOutputTokensRow />
 
       <CompactionRow />
 
       <div className="space-y-2">
-        <AsyncBody
-          state={state}
-          empty={
-            <>
-              还没有模型。
-              <br />
-              先到「渠道」页给某个渠道加上模型。
-            </>
-          }
-        >
+        <AsyncBody state={state} empty={t("models.empty")}>
           {(models: ModelRow[]) => (
             <>
               {models.map((m) => (
@@ -359,7 +336,7 @@ export function ModelsPage() {
                   onSetDefault={() => {
                     setDefaultModel(m.reference)
                       .then(() => {
-                        toastOk(`默认模型已设为 ${m.reference}`);
+                        toastOk(t("models.defaultSet", { ref: m.reference }));
                         // 配置只管新对话；已开着的会话要收到 set_model 才会换，
                         // 否则「切了模型」对正在聊的这条不生效。
                         const sid = useStore.getState().sessionId;
@@ -377,7 +354,9 @@ export function ModelsPage() {
                     const next = m.is_fast ? null : m.reference;
                     setFastModel(next)
                       .then(() => {
-                        toastOk(next ? `副模型已设为 ${next}` : "副模型已清除");
+                        toastOk(
+                          next ? t("models.fastSet", { ref: next }) : t("models.fastCleared"),
+                        );
                         state.reload();
                       })
                       .catch(toastError);
