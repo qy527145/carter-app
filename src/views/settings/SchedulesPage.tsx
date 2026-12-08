@@ -40,7 +40,9 @@ import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
 import { AsyncBody, PageIntro } from "./AsyncBody";
 
-type Mode = "once" | "interval" | "daily";
+type Mode = "once" | "interval" | "daily" | "weekly" | "weekdays";
+
+const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -77,6 +79,10 @@ function kindLabel(kind: ScheduleKind): string {
     }
     case "daily":
       return `每天 ${pad(kind.hour)}:${pad(kind.minute)}`;
+    case "weekly":
+      return `每${WEEKDAYS[kind.weekday] ?? "周一"} ${pad(kind.hour)}:${pad(kind.minute)}`;
+    case "weekdays":
+      return `每个工作日 ${pad(kind.hour)}:${pad(kind.minute)}`;
   }
 }
 
@@ -93,6 +99,8 @@ type Draft = {
   atLocal: string;
   everyMinutes: string;
   dailyTime: string;
+  /** `weekly` 用：0 = 周一 … 6 = 周日。 */
+  weekday: number;
   cwd: string;
   /** 空串 = 用默认模型。 */
   model: string;
@@ -111,12 +119,17 @@ function draftOf(s: Schedule | null): Draft {
       atLocal: toInput(tomorrow),
       everyMinutes: "60",
       dailyTime: "09:00",
+      weekday: 0,
       cwd: useStore.getState().cwd,
       model: "",
       enabled: true,
     };
   }
   const k = s.kind;
+  const clock =
+    k.kind === "daily" || k.kind === "weekly" || k.kind === "weekdays"
+      ? `${pad(k.hour)}:${pad(k.minute)}`
+      : "09:00";
   return {
     id: s.id,
     name: s.name,
@@ -124,7 +137,8 @@ function draftOf(s: Schedule | null): Draft {
     mode: k.kind,
     atLocal: toInput(k.kind === "once" ? k.at_ms : Date.now() + 24 * 60 * 60 * 1000),
     everyMinutes: String(k.kind === "interval" ? k.every_minutes : 60),
-    dailyTime: k.kind === "daily" ? `${pad(k.hour)}:${pad(k.minute)}` : "09:00",
+    dailyTime: clock,
+    weekday: k.kind === "weekly" ? k.weekday : 0,
     cwd: s.cwd,
     model: s.model ?? "",
     // 过期的一次性任务只能靠改时间重新用（见文件头），改了时间就是想让它再跑。
@@ -156,7 +170,10 @@ function ScheduleEditor({
       ? !Number.isNaN(atMs) && atMs > Date.now()
       : d.mode === "interval"
         ? Number.isInteger(everyMinutes) && everyMinutes >= 1 && everyMinutes <= 30 * 24 * 60
-        : daily !== null && Number(daily[1]) <= 23 && Number(daily[2]) <= 59;
+        : daily !== null &&
+          Number(daily[1]) <= 23 &&
+          Number(daily[2]) <= 59 &&
+          (d.mode !== "weekly" || (d.weekday >= 0 && d.weekday <= 6));
 
   const valid = d.name.trim() !== "" && d.prompt.trim() !== "" && d.cwd.trim() !== "" && kindOk;
 
@@ -166,7 +183,20 @@ function ScheduleEditor({
         ? { kind: "once", at_ms: atMs }
         : d.mode === "interval"
           ? { kind: "interval", every_minutes: everyMinutes }
-          : { kind: "daily", hour: Number(daily?.[1] ?? 0), minute: Number(daily?.[2] ?? 0) };
+          : d.mode === "weekly"
+            ? {
+                kind: "weekly",
+                weekday: d.weekday,
+                hour: Number(daily?.[1] ?? 0),
+                minute: Number(daily?.[2] ?? 0),
+              }
+            : d.mode === "weekdays"
+              ? {
+                  kind: "weekdays",
+                  hour: Number(daily?.[1] ?? 0),
+                  minute: Number(daily?.[2] ?? 0),
+                }
+              : { kind: "daily", hour: Number(daily?.[1] ?? 0), minute: Number(daily?.[2] ?? 0) };
 
     const next: Schedule = {
       id: d.id,
@@ -237,9 +267,21 @@ function ScheduleEditor({
             { id: "once", label: "一次" },
             { id: "interval", label: "间隔" },
             { id: "daily", label: "每天" },
+            { id: "weekly", label: "每周" },
+            { id: "weekdays", label: "工作日" },
           ]}
         />
       </Field>
+
+      {d.mode === "weekly" && (
+        <Field label="星期几" hint="0 = 周一，6 = 周日">
+          <Select
+            value={String(d.weekday)}
+            onChange={(v) => set("weekday", Number(v))}
+            options={WEEKDAYS.map((label, i) => ({ value: String(i), label }))}
+          />
+        </Field>
+      )}
 
       {d.mode === "once" && (
         <Field label="触发时间" hint="本机时间，必须是将来">
@@ -263,8 +305,8 @@ function ScheduleEditor({
         </Field>
       )}
 
-      {d.mode === "daily" && (
-        <Field label="每天几点" hint="本机时间">
+      {(d.mode === "daily" || d.mode === "weekly" || d.mode === "weekdays") && (
+        <Field label="几点" hint="本机时间">
           <Input
             type="time"
             value={d.dailyTime}

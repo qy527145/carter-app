@@ -11,7 +11,11 @@ export type ScheduleKind =
   /** 每隔 N 分钟。 */
   | { kind: "interval"; every_minutes: number }
   /** 每天的 `hour:minute`（本机时间）。 */
-  | { kind: "daily"; hour: number; minute: number };
+  | { kind: "daily"; hour: number; minute: number }
+  /** 每周某天（0 = 周一 … 6 = 周日）的 `hour:minute`。 */
+  | { kind: "weekly"; weekday: number; hour: number; minute: number }
+  /** 工作日（周一到周五）的 `hour:minute`。 */
+  | { kind: "weekdays"; hour: number; minute: number };
 
 /** 镜像 `schedules.rs::Schedule`。 */
 export type Schedule = {

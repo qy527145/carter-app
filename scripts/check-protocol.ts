@@ -8,6 +8,9 @@
 // 联合类型）不做校验 —— 那份差异 rustc 与 tsc 各自会盯，重复一遍收益不大。
 // 已知的合法差异写进 `ALLOW`：Rust 侧 `#[serde(skip)]` 的字段前端本来就不该有。
 
+// 文件是模块：下面的顶层 `await` 只在模块里合法。
+export {};
+
 const RUST = "crates/carter-app-core/src/protocol.rs";
 const TS = "src/lib/api/types.ts";
 
@@ -29,10 +32,16 @@ function rustStructs(src: string): Map<string, string[]> {
 function tsTypes(src: string): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const m of src.matchAll(/^export type (\w+) = \{([\s\S]*?)^\};/gm)) {
-    out.set(m[1], [...m[2].matchAll(/^\s*(\w+)\??:/gm)].map((x) => x[1]));
+    out.set(
+      m[1],
+      [...m[2].matchAll(/^\s*(\w+)\??:/gm)].map((x) => x[1]),
+    );
   }
   for (const m of src.matchAll(/^export interface (\w+) \{([\s\S]*?)^\}/gm)) {
-    out.set(m[1], [...m[2].matchAll(/^\s*(\w+)\??:/gm)].map((x) => x[1]));
+    out.set(
+      m[1],
+      [...m[2].matchAll(/^\s*(\w+)\??:/gm)].map((x) => x[1]),
+    );
   }
   return out;
 }

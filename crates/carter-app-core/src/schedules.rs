@@ -47,7 +47,7 @@ pub const FIRED_NOTE: &str = "\n\n---\n（这条消息由定时任务自动发�
 
 /// 触发方式。
 ///
-/// 三个变体覆盖了绝大多数「定时」需求，而刻意没有做 cron 表达式：cron 的入口是
+/// 结构化字段覆盖了绝大多数「定时」需求，而刻意没有做 cron 表达式：cron 的入口是
 /// 一段字符串，模型写错一位（`0 9 * * 1` 里的星期从 0 还是 1 数）没有任何提示，
 /// 用户得到的是一条永远不会跑的任务。结构化字段让「每天 9:00」在创建那一刻就能
 /// 校验出对错。
@@ -60,6 +60,10 @@ pub enum ScheduleKind {
     Interval { every_minutes: u64 },
     /// 每天的本机时间 `hour:minute`。
     Daily { hour: u32, minute: u32 },
+    /// 每周某一天（0 = 周一 … 6 = 周日）的 `hour:minute`。
+    Weekly { weekday: u32, hour: u32, minute: u32 },
+    /// 工作日（周一到周五）的 `hour:minute`。
+    Weekdays { hour: u32, minute: u32 },
 }
 
 impl ScheduleKind {
@@ -79,6 +83,12 @@ impl ScheduleKind {
                 Some(from.saturating_add(missed.saturating_mul(period)))
             }
             ScheduleKind::Daily { hour, minute } => Some(next_daily(now, hour, minute)),
+            ScheduleKind::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => Some(next_weekly(now, weekday, hour, minute)),
+            ScheduleKind::Weekdays { hour, minute } => Some(next_weekdays(now, hour, minute)),
         }
     }
 
@@ -92,6 +102,14 @@ impl ScheduleKind {
                 m => format!("每 {m} 分钟"),
             },
             ScheduleKind::Daily { hour, minute } => format!("每天 {hour:02}:{minute:02}"),
+            ScheduleKind::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => format!("每{} {hour:02}:{minute:02}", weekday_name(weekday)),
+            ScheduleKind::Weekdays { hour, minute } => {
+                format!("每个工作日 {hour:02}:{minute:02}")
+            }
         }
     }
 }
@@ -152,6 +170,12 @@ impl Schedule {
             ScheduleKind::Once { at_ms } => at_ms,
             ScheduleKind::Interval { .. } => now + 60_000,
             ScheduleKind::Daily { hour, minute } => next_daily(now, hour, minute),
+            ScheduleKind::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => next_weekly(now, weekday, hour, minute),
+            ScheduleKind::Weekdays { hour, minute } => next_weekdays(now, hour, minute),
         };
         Ok(Self {
             id: new_id(now),
@@ -177,6 +201,12 @@ impl Schedule {
             ScheduleKind::Once { at_ms } => at_ms,
             ScheduleKind::Interval { .. } => now + 60_000,
             ScheduleKind::Daily { hour, minute } => next_daily(now, hour, minute),
+            ScheduleKind::Weekly {
+                weekday,
+                hour,
+                minute,
+            } => next_weekly(now, weekday, hour, minute),
+            ScheduleKind::Weekdays { hour, minute } => next_weekdays(now, hour, minute),
         };
     }
 
@@ -206,6 +236,29 @@ fn validate_kind(kind: &ScheduleKind, now: u64) -> Result<(), String> {
             Ok(())
         }
         ScheduleKind::Daily { hour, minute } => {
+            if hour > 23 || minute > 59 {
+                return Err(format!(
+                    "时间 {hour}:{minute} 不合法（小时 0-23，分钟 0-59）"
+                ));
+            }
+            Ok(())
+        }
+        ScheduleKind::Weekly {
+            weekday,
+            hour,
+            minute,
+        } => {
+            if weekday > 6 {
+                return Err(format!("星期 {weekday} 不合法（0 = 周一，6 = 周日）"));
+            }
+            if hour > 23 || minute > 59 {
+                return Err(format!(
+                    "时间 {hour}:{minute} 不合法（小时 0-23，分钟 0-59）"
+                ));
+            }
+            Ok(())
+        }
+        ScheduleKind::Weekdays { hour, minute } => {
             if hour > 23 || minute > 59 {
                 return Err(format!(
                     "时间 {hour}:{minute} 不合法（小时 0-23，分钟 0-59）"
@@ -265,6 +318,65 @@ pub fn next_daily(after_ms: u64, hour: u32, minute: u32) -> u64 {
     }
     // 走不到（只有「今天之后所有日子都不存在这个钟点」才会到这儿），兜底一天后。
     after_ms + 86_400_000
+}
+
+/// 每周某天（0 = 周一 … 6 = 周日）的下一个 `hour:minute`。当天还没到就算今天。
+pub fn next_weekly(after_ms: u64, weekday: u32, hour: u32, minute: u32) -> u64 {
+    let want = weekday.min(6);
+    next_matching(after_ms, hour, minute, &move |w| w == want)
+}
+
+/// 工作日（周一到周五）的下一个 `hour:minute`。
+pub fn next_weekdays(after_ms: u64, hour: u32, minute: u32) -> u64 {
+    next_matching(after_ms, hour, minute, &|w| w <= 4)
+}
+
+/// 往后找最近一个「星期几满足 `ok`、钟点还没过」的时刻。
+///
+/// 与 [`next_daily`] 同一套夏令时处理：回拨取后一次，跳表跳过那一天。
+/// 最多找 8 天 —— 足以覆盖「今天已过 + 下周同一天」。
+fn next_matching(after_ms: u64, hour: u32, minute: u32, ok: &dyn Fn(u32) -> bool) -> u64 {
+    use chrono::{Datelike, Local, LocalResult, NaiveDate, TimeZone};
+
+    let after = Local
+        .timestamp_millis_opt(after_ms as i64)
+        .single()
+        .unwrap_or_else(Local::now);
+    let mut date: NaiveDate = after.date_naive();
+    for _ in 0..8 {
+        if ok(date.weekday().num_days_from_monday())
+            && let Some(dt) = date.and_hms_opt(hour, minute, 0)
+        {
+            let candidate = match Local.from_local_datetime(&dt) {
+                LocalResult::Single(t) => Some(t.timestamp_millis()),
+                LocalResult::Ambiguous(a, b) => Some(a.timestamp_millis().max(b.timestamp_millis())),
+                LocalResult::None => None,
+            };
+            if let Some(ms) = candidate
+                && ms as u64 > after_ms
+            {
+                return ms as u64;
+            }
+        }
+        match date.succ_opt() {
+            Some(d) => date = d,
+            None => break,
+        }
+    }
+    after_ms + 86_400_000
+}
+
+/// 界面上的「周一」…「周日」。`0 = 周一`，与 `chrono` 的 `num_days_from_monday` 一致。
+pub fn weekday_name(weekday: u32) -> &'static str {
+    match weekday {
+        0 => "周一",
+        1 => "周二",
+        2 => "周三",
+        3 => "周四",
+        4 => "周五",
+        5 => "周六",
+        _ => "周日",
+    }
 }
 
 /// 本机时间的 `YYYY-MM-DD HH:MM`。界面上显示、以及模型读回来看用。
@@ -714,6 +826,42 @@ mod tests {
         assert_eq!(kind.advance_from(start, now), Some(start + 30 * 60_000));
         // 刚好准点：推一个周期。
         assert_eq!(kind.advance_from(start, start), Some(start + 10 * 60_000));
+    }
+
+    #[test]
+    fn a_weekly_schedule_lands_on_the_right_weekday() {
+        use chrono::{Datelike, Local, TimeZone};
+        let after = Local
+            .with_ymd_and_hms(2026, 12, 8, 12, 0, 0)
+            .single()
+            .expect("2026-12-08 是合法时间")
+            .timestamp_millis() as u64;
+        // 2026-12-08 是周二。下一次「每周五 09:00」应当是 12-11。
+        let at = next_weekly(after, 4, 9, 0);
+        let when = Local.timestamp_millis_opt(at as i64).single().unwrap();
+        assert_eq!(when.weekday().num_days_from_monday(), 4);
+        assert!(at > after);
+        assert_eq!(when.format("%Y-%m-%d %H:%M").to_string(), "2026-12-11 09:00");
+        // 当天的钟点还没到时，就是今天。
+        let same_day = next_weekly(after, 1, 18, 30);
+        let when = Local.timestamp_millis_opt(same_day as i64).single().unwrap();
+        assert_eq!(when.format("%Y-%m-%d %H:%M").to_string(), "2026-12-08 18:30");
+        assert_eq!(weekday_name(4), "周五");
+    }
+
+    #[test]
+    fn a_weekday_schedule_skips_the_weekend() {
+        use chrono::{Datelike, Local, TimeZone};
+        // 2026-12-11 是周五。下班时间之后的下一次工作日任务应当落在周一 12-14。
+        let after = Local
+            .with_ymd_and_hms(2026, 12, 11, 20, 0, 0)
+            .single()
+            .unwrap()
+            .timestamp_millis() as u64;
+        let at = next_weekdays(after, 9, 0);
+        let when = Local.timestamp_millis_opt(at as i64).single().unwrap();
+        assert_eq!(when.format("%Y-%m-%d %H:%M").to_string(), "2026-12-14 09:00");
+        assert!(when.weekday().num_days_from_monday() <= 4);
     }
 
     #[test]
