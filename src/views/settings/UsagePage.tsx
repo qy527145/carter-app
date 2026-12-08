@@ -10,13 +10,14 @@ import { useState } from "react";
 import { Card, Section } from "../../components/ui/Panel";
 import { usageSummary } from "../../lib/api";
 import { fmtNumber, fmtTokens } from "../../lib/format";
+import { useT } from "../../lib/i18n";
 import { useAsync } from "../../lib/useAsync";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 const RANGES = [
-  { days: 7, label: "7 天" },
-  { days: 30, label: "30 天" },
-  { days: 90, label: "90 天" },
+  { days: 7, key: "usage.days.7" },
+  { days: 30, key: "usage.days.30" },
+  { days: 90, key: "usage.days.90" },
 ] as const;
 
 /** 金额：不到一分的地方也要有数，否则一整列全是 $0.00。 */
@@ -26,6 +27,7 @@ function money(v: number): string {
 }
 
 export function UsagePage() {
+  const t = useT();
   const [days, setDays] = useState<number>(30);
   const usage = useAsync(() => usageSummary(days), [days]);
 
@@ -33,15 +35,10 @@ export function UsagePage() {
     <>
       <PageTitle id="usage" fallback="用量" className="mb-4" />
 
-      <PageIntro>
-        每跑完一轮就记一行：什么时候、哪个模型、多少 token、花了多少钱（
-        <span className="mono">~/.carter-app/usage/log.jsonl</span>
-        ）。底栏那条统计只算当前这条对话；这里是把所有对话加起来的总账。 明细保留 120
-        天，超过后随文件滚动清掉。子 agent 与压缩摘要的请求另算，不进这份账。
-      </PageIntro>
+      <PageIntro>{t("usage.intro")}</PageIntro>
 
       <Section
-        title="总账"
+        title={t("usage.total")}
         action={
           <div className="flex items-center gap-1">
             {RANGES.map((r) => (
@@ -52,7 +49,7 @@ export function UsagePage() {
                   days === r.days ? "bg-ink/10 text-ink" : "text-dim hover:text-ink"
                 }`}
               >
-                {r.label}
+                {t(r.key)}
               </button>
             ))}
           </div>
@@ -65,10 +62,10 @@ export function UsagePage() {
               return (
                 <>
                   <div className="flex flex-wrap items-baseline gap-x-6 gap-y-2">
-                    <Figure label="花费" value={money(u.total_cost)} />
+                    <Figure label={t("usage.cost")} value={money(u.total_cost)} />
                     <Figure label="Token" value={fmtTokens(u.total_tokens)} />
-                    <Figure label="轮次" value={fmtNumber(u.turns)} />
-                    <Figure label="会话" value={fmtNumber(u.sessions)} />
+                    <Figure label={t("usage.turns")} value={fmtNumber(u.turns)} />
+                    <Figure label={t("usage.sessions")} value={fmtNumber(u.sessions)} />
                   </div>
 
                   {/* 只有真的有账时才画图：一条平线不如不画。 */}
@@ -90,7 +87,7 @@ export function UsagePage() {
                       ))}
                     </div>
                   ) : (
-                    <div className="mt-4 text-xs text-dim">这段时间还没有记账。</div>
+                    <div className="mt-4 text-xs text-dim">{t("usage.emptyRange")}</div>
                   )}
                   <div className="mt-1 flex justify-between text-[10px] text-dim">
                     <span>{u.days[0]?.day}</span>
@@ -103,9 +100,12 @@ export function UsagePage() {
         </Card>
       </Section>
 
-      <Section title="按模型">
+      <Section title={t("usage.byModel")}>
         <Card>
-          <AsyncBody state={usage} empty={<div className="text-xs text-dim">还没有记账。</div>}>
+          <AsyncBody
+            state={usage}
+            empty={<div className="text-xs text-dim">{t("usage.empty")}</div>}
+          >
             {(u) => {
               const top = Math.max(...u.models.map((m) => m.cost), 0);
               return (
@@ -117,7 +117,10 @@ export function UsagePage() {
                           {m.model}
                         </span>
                         <span className="shrink-0 text-[10px] text-dim">
-                          {fmtNumber(m.turns)} 轮 · {fmtTokens(m.tokens)} token
+                          {t("usage.detail", {
+                            turns: fmtNumber(m.turns),
+                            tokens: fmtTokens(m.tokens),
+                          })}
                         </span>
                         <span className="w-16 shrink-0 text-right text-xs tabular-nums">
                           {money(m.cost)}
