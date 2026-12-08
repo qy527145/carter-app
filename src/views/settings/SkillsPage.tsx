@@ -49,6 +49,7 @@ import {
   setSkillsEnabled,
   toggleSkill,
 } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
@@ -73,6 +74,7 @@ function SkillEditor({
   cwd: string | null;
   onClose: (changed: boolean) => void;
 }) {
+  const t = useT();
   const [target, setTarget] = useState(targets[0]?.path ?? "");
   // 列表可能比弹窗晚回来（从别处点开）：落点补一次默认值。
   useEffect(() => {
@@ -126,49 +128,49 @@ function SkillEditor({
 
   return (
     <Modal
-      title={editing ? `编辑技能 · ${editing.name}` : "新建技能"}
+      title={editing ? t("skills.editTitle", { name: editing.name }) : t("skills.new")}
       onClose={() => onClose(false)}
       width={600}
       footer={
         <>
           <Button onClick={() => onClose(false)} disabled={saving}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button variant="primary" onClick={submit} disabled={!valid || saving}>
-            {saving ? "保存中…" : "保存"}
+            {saving ? t("common.saving") : t("common.save")}
           </Button>
         </>
       }
     >
-      <Field label="名称" hint="会成为 <目录>/<名称>/SKILL.md，只能用字母、数字、-、_">
+      <Field label={t("skills.name")} hint={t("skills.nameHint")}>
         <Input
           mono
           value={name}
           onChange={(e) => setName(e.target.value)}
           disabled={editing !== null}
-          placeholder="例如 pdf"
+          placeholder={t("skills.namePlaceholder")}
         />
       </Field>
 
       {!editing && targets.length > 1 && (
-        <Field label="保存到" hint="项目里的技能只在这个项目生效，并且优先于用户目录">
+        <Field label={t("skills.saveTo")} hint={t("skills.saveToHint")}>
           <Segmented
             value={target}
-            options={targets.map((t) => ({ id: t.path, label: t.label }))}
+            options={targets.map((opt) => ({ id: opt.path, label: opt.label }))}
             onChange={setTarget}
           />
         </Field>
       )}
 
-      <Field label="描述" hint="模型据此判断什么时候用这个技能">
+      <Field label={t("skills.description")} hint={t("skills.descriptionHint")}>
         <Input
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="一句话说明它做什么"
+          placeholder={t("skills.descriptionPlaceholder")}
         />
       </Field>
 
-      <Field label="允许的工具" hint="逗号分隔；留空 = 不限制">
+      <Field label={t("skills.allowedTools")} hint={t("skills.allowedToolsHint")}>
         <Input
           mono
           value={allowed}
@@ -177,12 +179,12 @@ function SkillEditor({
         />
       </Field>
 
-      <Field label="正文" hint="模型加载技能时看到的说明">
+      <Field label={t("skills.body")} hint={t("skills.bodyHint")}>
         <Textarea
           rows={12}
           value={body}
           onChange={(e) => setBody(e.target.value)}
-          placeholder={"# 用法\n\n步骤一……"}
+          placeholder={t("skills.bodyPlaceholder")}
         />
       </Field>
     </Modal>
@@ -191,6 +193,7 @@ function SkillEditor({
 
 /** 一条扫描路径：路径 + 「扫到多少、为什么没全生效」的计数 + 移除。 */
 function RootRow({ r, busy, onRemove }: { r: SkillRoot; busy: boolean; onRemove: () => void }) {
+  const t = useT();
   // 项目根是自动发现的，删不掉；用户目录恒在；只有外部根能移除。
   const removable = r.source === "external";
   return (
@@ -201,26 +204,29 @@ function RootRow({ r, busy, onRemove }: { r: SkillRoot; busy: boolean; onRemove:
             {r.path}
           </span>
           {r.source === "project" && (
-            <Badge title="当前项目的 .carter/skills：跟着会话走，自动发现">项目</Badge>
+            <Badge title={t("skills.projectBadgeTip")}>{t("skills.projectBadge")}</Badge>
           )}
-          {r.source === "local" && <Badge title="本应用自己的技能目录，恒在扫描范围里">自有</Badge>}
+          {r.source === "local" && (
+            <Badge title={t("skills.localBadgeTip")}>{t("skills.localBadge")}</Badge>
+          )}
         </div>
         <div className="mt-0.5 text-[10px] text-dim">
           {!r.exists
-            ? "目录不存在 —— 现在扫不到任何技能（别的工具之后建出来就会自动生效）"
-            : `子目录 ${r.subdirs} · 技能 ${r.found} · 生效 ${r.effective}` +
-              (r.shadowed > 0 ? ` · 被同名遮蔽 ${r.shadowed}` : "") +
-              (r.ignored > 0 ? ` · 已忽略 ${r.ignored}` : "")}
+            ? t("skills.missingDir")
+            : t("skills.counts", { subdirs: r.subdirs, found: r.found, effective: r.effective }) +
+              (r.shadowed > 0 ? t("skills.shadowedCount", { n: r.shadowed }) : "") +
+              (r.ignored > 0 ? t("skills.ignoredCount", { n: r.ignored }) : "")}
         </div>
         {r.exists && r.subdirs > 0 && r.found === 0 && (
-          <div className="mt-1 text-[10px] text-dim/80">
-            有子目录但没有 <span className="mono">SKILL.md</span> —— 技能可能在更下一层。Codex 的{" "}
-            <span className="mono">.system/</span> 就是这种情况， 所以它的预设会一次加两条路径。
-          </div>
+          <div className="mt-1 text-[10px] text-dim/80">{t("skills.nestedHint")}</div>
         )}
       </div>
       {removable && (
-        <IconButton title={`移除 ${r.path}`} onClick={onRemove} disabled={busy}>
+        <IconButton
+          title={t("skills.removeRoot", { path: r.path })}
+          onClick={onRemove}
+          disabled={busy}
+        >
           <X size={12} />
         </IconButton>
       )}
@@ -244,12 +250,13 @@ function ScanRootsCard({
   /** 恢复一个被忽略的技能名。 */
   onUnignore: (name: string) => void;
 }) {
+  const t = useT();
   const [custom, setCustom] = useState("");
 
   async function pick() {
     // 返回值可能是 string | string[] | null（multiple 为 false 时理论上是 string，
     // 但类型上收窄一次更省心），照 Composer 里选工作目录的写法来。
-    const dir = await openDialog({ directory: true, multiple: false, title: "选择技能父目录" });
+    const dir = await openDialog({ directory: true, multiple: false, title: t("skills.pickDir") });
     if (typeof dir !== "string" || !dir) return;
     onAdd(dir);
   }
@@ -265,10 +272,8 @@ function ScanRootsCard({
     <Card className="space-y-3">
       <div className="flex items-center gap-2">
         <FolderPlus size={13} className="shrink-0 text-tone-violet" />
-        <span className="text-sm text-ink">扫描路径</span>
-        <span className="text-[10px] text-dim">
-          自上而下就是优先级：项目优先，然后是用户目录，再往下这些；重名时靠前的赢
-        </span>
+        <span className="text-sm text-ink">{t("skills.scanRoots")}</span>
+        <span className="text-[10px] text-dim">{t("skills.scanRootsHint")}</span>
       </div>
 
       <div className="space-y-2">
@@ -278,7 +283,7 @@ function ScanRootsCard({
       </div>
 
       <div className="space-y-2 border-t border-edge pt-3">
-        <div className="text-[10px] text-dim">快捷选项（别的工具放技能的默认位置）</div>
+        <div className="text-[10px] text-dim">{t("skills.presets")}</div>
         <div className="flex flex-wrap gap-1.5">
           {listing.presets.map((p) => (
             <Button
@@ -290,16 +295,14 @@ function ScanRootsCard({
             >
               <Plus size={12} />
               {p.label}
-              {p.missing.length === 0 && " · 已加入"}
+              {p.missing.length === 0 && ` · ${t("skills.presetAdded")}`}
             </Button>
           ))}
         </div>
       </div>
 
       <div className="space-y-2 border-t border-edge pt-3">
-        <div className="text-[10px] text-dim">
-          自定义：随便一个装着 <span className="mono">&lt;名称&gt;/SKILL.md</span> 的父目录
-        </div>
+        <div className="text-[10px] text-dim">{t("skills.customLabel")}</div>
         <div className="flex items-center gap-2">
           <Input
             mono
@@ -309,28 +312,26 @@ function ScanRootsCard({
               if (isImeComposing(e)) return;
               if (e.key === "Enter") submitCustom();
             }}
-            placeholder="例如 D:\skills，也可以用 ~ 开头"
+            placeholder={t("skills.customPlaceholder")}
             disabled={busy}
           />
           <Button size="sm" disabled={busy || !custom.trim()} onClick={submitCustom}>
-            添加
+            {t("common.add")}
           </Button>
           <Button size="sm" disabled={busy} onClick={() => void pick()}>
-            浏览…
+            {t("skills.browse")}
           </Button>
         </div>
       </div>
 
       {listing.ignored_skills.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 border-t border-edge pt-3 text-[10px] text-dim">
-          <span>
-            已忽略的技能<strong className="font-medium">名</strong>（不是路径）：
-          </span>
+          <span>{t("skills.ignoredNames")}</span>
           {listing.ignored_skills.map((n) => (
             <button
               key={n}
               type="button"
-              title="恢复使用"
+              title={t("skills.restore")}
               disabled={busy}
               onClick={() => onUnignore(n)}
               className="mono inline-flex items-center gap-1 rounded bg-bubble px-1.5 py-0.5 text-[10px] text-dim transition-colors hover:text-ink disabled:opacity-50"
@@ -356,6 +357,7 @@ function SkillCard({
   onToggle: (v: boolean) => void;
   onDelete: () => void;
 }) {
+  const t = useT();
   const [confirming, setConfirming] = useState(false);
   // 开关是开的、却没生效 → 被前面的根里同名的那一个挡住了。这时候不给开关：
   // 忽略名单按名字生效，在一个被遮蔽的行上点关闭会连带关掉真正生效的那一个。
@@ -368,41 +370,43 @@ function SkillCard({
           <Sparkles size={13} className="shrink-0 text-tone-violet" />
           <span className="text-sm font-medium text-ink">{s.name}</span>
           {s.scope === "project" && (
-            <Badge title="来自当前项目的 .carter/skills：只在这个项目生效">项目</Badge>
+            <Badge title={t("skills.projectScopeTip")}>{t("skills.projectBadge")}</Badge>
           )}
-          {s.readonly && (
-            <Badge title="来自外部扫描路径，那是别的工具自己的目录：本应用不改动它，只能忽略">
-              外部 · 只读
-            </Badge>
-          )}
+          {s.readonly && <Badge title={t("skills.readonlyTip")}>{t("skills.readonlyBadge")}</Badge>}
           {s.allowed_tools.length > 0 && (
             <span className="flex flex-wrap gap-1">
-              {s.allowed_tools.map((t) => (
-                <Badge key={t}>{t}</Badge>
+              {s.allowed_tools.map((tool) => (
+                <Badge key={tool}>{tool}</Badge>
               ))}
             </span>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
             {shadowed ? (
-              <Badge tone="orange" title={`被同名技能挡住：${s.shadowed_by ?? ""}`}>
-                被同名遮蔽
+              <Badge tone="orange" title={t("skills.shadowedTip", { by: s.shadowed_by ?? "" })}>
+                {t("skills.shadowed")}
               </Badge>
             ) : (
-              <Switch checked={s.enabled} onChange={onToggle} label={`启用 ${s.name}`} />
+              <Switch
+                checked={s.enabled}
+                onChange={onToggle}
+                label={t("skills.enableLabel", { name: s.name })}
+              />
             )}
             {!s.readonly && (
               <>
-                <IconButton title="编辑" onClick={onEdit}>
+                <IconButton title={t("common.edit")} onClick={onEdit}>
                   <Pencil size={12} />
                 </IconButton>
-                <IconButton title="删除" onClick={() => setConfirming(true)}>
+                <IconButton title={t("common.delete")} onClick={() => setConfirming(true)}>
                   <Trash size={12} />
                 </IconButton>
               </>
             )}
           </span>
         </div>
-        <div className="text-xs leading-relaxed text-dim">{s.description || "（无描述）"}</div>
+        <div className="text-xs leading-relaxed text-dim">
+          {s.description || t("skills.noDescription")}
+        </div>
         <div className="mono truncate text-[10px] text-dim/70" title={s.path}>
           {s.path}
         </div>
@@ -410,15 +414,10 @@ function SkillCard({
 
       {confirming && (
         <ConfirmDialog
-          title="删除技能"
+          title={t("skills.deleteTitle")}
           danger
-          confirmLabel="确认删除"
-          message={
-            <>
-              将删除 <span className="mono text-ink">{s.path}</span> 所在的整个目录。
-              <strong className="font-medium">不可恢复</strong>。
-            </>
-          }
+          confirmLabel={t("common.confirmDelete")}
+          message={t("skills.deleteMessage", { path: s.path })}
           onCancel={() => setConfirming(false)}
           onConfirm={() => {
             setConfirming(false);
@@ -431,6 +430,7 @@ function SkillCard({
 }
 
 export function SkillsPage() {
+  const t = useT();
   // 项目级技能靠会话 cwd 定位（`<cwd>/.carter/skills`）。换了会话 cwd 就重拉 ——
   // 同一个设置页在两个项目里看到的技能可以不一样，这是设计如此。
   const cwd = useStore((s) => s.cwd);
@@ -442,9 +442,9 @@ export function SkillsPage() {
     const local = roots.find((r) => r.source === "local");
     const project = roots.find((r) => r.source === "project");
     return [
-      local && { path: local.path, label: "用户目录" },
-      project && { path: project.path, label: "本项目" },
-    ].filter((t): t is { path: string; label: string } => t !== undefined);
+      local && { path: local.path, label: t("skills.userDir") },
+      project && { path: project.path, label: t("skills.thisProject") },
+    ].filter((x): x is { path: string; label: string } => x !== undefined);
   })();
   const [editing, setEditing] = useState<SkillRow | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
@@ -483,41 +483,24 @@ export function SkillsPage() {
         <PageTitle id="skills" fallback="技能" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
-          新建技能
+          {t("skills.new")}
         </Button>
       </div>
 
-      <PageIntro>
-        技能从当前项目的 <span className="mono">&lt;工作目录&gt;/.carter/skills/</span>、
-        <span className="mono">~/.carter/skills/</span> 与下面这些扫描路径里
-        <strong className="font-medium">取并集</strong>发现：
-        <strong className="font-medium">项目优先</strong>，然后是用户目录，再往后是外部路径；
-        同名按名字去重、先出现者胜。frontmatter 里的 <span className="mono">name</span> /{" "}
-        <span className="mono">description</span> / <span className="mono">allowed-tools</span>{" "}
-        三个键会被读取。
-      </PageIntro>
+      <PageIntro>{t("skills.intro")}</PageIntro>
 
-      <AsyncBody
-        state={state}
-        empty={
-          <>
-            没有发现任何技能。
-            <br />
-            点右上角「新建技能」创建一个，或者加一条扫描路径。
-          </>
-        }
-      >
+      <AsyncBody state={state} empty={t("skills.empty")}>
         {(listing: SkillListing) => {
           const rootsOf = (kind: SkillRootKind) => listing.roots.filter((r) => r.source === kind);
           const externalRoots = rootsOf("external");
           // 分组顺序 = 优先级：项目 → 用户 → 外部。它是**读出来**的，不是这里另排的。
           const groups = [
             ...rootsOf("project").map((r) => ({
-              title: `项目 · ${r.path}`,
+              title: t("skills.projectGroup", { path: r.path }),
               items: listing.skills.filter((s) => s.scope === "project"),
             })),
             {
-              title: "用户目录",
+              title: t("skills.userDir"),
               items: listing.skills.filter((s) => s.scope === "local"),
             },
             ...externalRoots.map((r) => ({
@@ -531,23 +514,18 @@ export function SkillsPage() {
               <div className="mb-4">
                 <Card className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm text-ink">全局启用技能</div>
-                    <div className="text-[11px] text-dim">
-                      关掉之后整个技能目录都不加载（写进配置的{" "}
-                      <span className="mono">[skills].enabled</span>）
-                    </div>
+                    <div className="text-sm text-ink">{t("skills.global")}</div>
+                    <div className="text-[11px] text-dim">{t("skills.globalHint")}</div>
                   </div>
                   <Switch
                     checked={listing.globally_enabled}
-                    label="全局启用技能"
+                    label={t("skills.global")}
                     onChange={(v) => void run(() => setSkillsEnabled(v).then(() => void 0))}
                   />
                 </Card>
                 {!listing.globally_enabled && (
                   <div className="mt-2">
-                    <Banner kind="warn">
-                      全局开关是关的 —— 下面这些路径照常可以编辑，但技能一个都不会生效。
-                    </Banner>
+                    <Banner kind="warn">{t("skills.globalOff")}</Banner>
                   </div>
                 )}
               </div>
@@ -559,7 +537,7 @@ export function SkillsPage() {
                   onAdd={(p) =>
                     void run(() =>
                       addSkillRoot(p).then((s) => {
-                        toastOk(`已加入扫描路径：${p}`);
+                        toastOk(t("skills.addedToast", { path: p }));
                         return s;
                       }),
                     )
@@ -567,7 +545,7 @@ export function SkillsPage() {
                   onRemove={(p) =>
                     void run(() =>
                       removeSkillRoot(p).then((s) => {
-                        toastOk(`已移除：${p}`);
+                        toastOk(t("skills.removedToast", { path: p }));
                         return s;
                       }),
                     )
@@ -577,9 +555,7 @@ export function SkillsPage() {
               </div>
 
               <div className="mb-2 text-[11px] leading-relaxed text-dim">
-                项目 / 用户技能的启停是把目录在 <span className="mono">skills/</span> 与{" "}
-                <span className="mono">skills.disabled/</span> 之间搬；
-                外部路径里的技能搬不得（那是别的工具的目录），所以开关记的是「按名字忽略」。
+                {t("skills.toggleHint")}
               </div>
 
               {groups.map((g) => (
@@ -599,7 +575,7 @@ export function SkillsPage() {
                         onDelete={() =>
                           void run(() =>
                             deleteSkill(s.name, s.source, cwd || null).then(() => {
-                              toastOk(`已删除技能 ${s.name}`);
+                              toastOk(t("skills.deletedToast", { name: s.name }));
                             }),
                           )
                         }
@@ -611,9 +587,7 @@ export function SkillsPage() {
 
               {listing.skills.length === 0 && (
                 <div className="text-[11px] text-dim">
-                  {externalRoots.length === 0
-                    ? "还没有技能。技能是纯 Markdown —— 一个目录加一份 SKILL.md 就够了。"
-                    : "扫描路径都在这儿，但里面没有 SKILL.md。上面的计数会说明它们扫到了什么。"}
+                  {externalRoots.length === 0 ? t("skills.noneYet") : t("skills.rootsWithoutSkill")}
                 </div>
               )}
             </>
