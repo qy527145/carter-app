@@ -24,7 +24,7 @@ import {
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 function ToolItem({ t, onToggle }: { t: ToolRow; onToggle: (v: boolean) => void }) {
   const [open, setOpen] = useState(false);
@@ -170,7 +170,7 @@ export function ToolsPage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">工具</h1>
+      <PageTitle id="tools" fallback="工具" className="mb-4" />
 
       <PageIntro>
         这里列的是

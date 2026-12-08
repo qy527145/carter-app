@@ -8,7 +8,7 @@ import { type ChannelRow, listChannels } from "../../lib/api";
 import { presetFor } from "../../lib/protocols";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 import { ProviderEditor } from "./ProviderEditor";
 
 /** 一个渠道卡片。整块可点，点开编辑。 */
@@ -116,7 +116,7 @@ export function ChannelsPage() {
   return (
     <>
       <div className="mb-4 flex items-center gap-2">
-        <h1 className="text-[16px] font-semibold">渠道</h1>
+        <PageTitle id="channels" fallback="渠道" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
           新建渠道

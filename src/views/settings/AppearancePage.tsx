@@ -7,7 +7,7 @@ import { Card, Section } from "../../components/ui/Panel";
 import { setAppSettings, type ThemePref } from "../../lib/api";
 import { toastError } from "../../lib/toast";
 import { useStore } from "../../store";
-import { PageIntro } from "./AsyncBody";
+import { PageIntro, PageTitle } from "./AsyncBody";
 
 const THEMES: { id: ThemePref; label: string }[] = [
   { id: "system", label: "跟随系统" },
@@ -56,7 +56,7 @@ export function AppearancePage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">外观</h1>
+      <PageTitle id="appearance" fallback="外观" className="mb-4" />
 
       <Section title="主题">
         <Card>

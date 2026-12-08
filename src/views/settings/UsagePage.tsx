@@ -11,7 +11,7 @@ import { Card, Section } from "../../components/ui/Panel";
 import { usageSummary } from "../../lib/api";
 import { fmtNumber, fmtTokens } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 const RANGES = [
   { days: 7, label: "7 天" },
@@ -31,7 +31,7 @@ export function UsagePage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">用量</h1>
+      <PageTitle id="usage" fallback="用量" className="mb-4" />
 
       <PageIntro>
         每跑完一轮就记一行：什么时候、哪个模型、多少 token、花了多少钱（

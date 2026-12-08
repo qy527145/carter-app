@@ -11,7 +11,7 @@ import { captureUsage, clearCaptures } from "../../lib/api";
 import { fmtBytes } from "../../lib/format";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 export function CapturesPage() {
   const usage = useAsync(captureUsage, []);
@@ -37,7 +37,7 @@ export function CapturesPage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">报文</h1>
+      <PageTitle id="captures" fallback="报文" className="mb-4" />
 
       <PageIntro>
         对话右侧的报文面板能查到每次模型调用的

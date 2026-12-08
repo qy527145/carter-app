@@ -6,6 +6,7 @@
 import type { ReactNode } from "react";
 import { Button } from "../../components/ui/Button";
 import { Banner, EmptyState, Loading } from "../../components/ui/Panel";
+import { useT } from "../../lib/i18n";
 import type { AsyncState } from "../../lib/useAsync";
 
 export function AsyncBody<T>({
@@ -46,4 +47,25 @@ export function AsyncBody<T>({
 /** 页面顶部的一句说明。设置项里有些事只能在文件里做，那些地方要把路径写出来。 */
 export function PageIntro({ children }: { children: ReactNode }) {
   return <p className="mb-5 text-xs leading-relaxed text-dim">{children}</p>;
+}
+
+/**
+ * 设置页的标题。单独一个组件是为了让「语言切换」只读一处 —— 每页各写一遍
+ * `useT()` 再拼 key，迟早有一页忘了。
+ */
+export function PageTitle({
+  id,
+  fallback,
+  className = "mb-4",
+}: {
+  id: string;
+  fallback: string;
+  className?: string;
+}) {
+  const tr = useT();
+  return (
+    <h1 className={`${className} text-[16px] font-semibold`}>
+      {tr(`page.${id}`, undefined, fallback)}
+    </h1>
+  );
 }

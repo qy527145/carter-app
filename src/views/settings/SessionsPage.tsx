@@ -19,7 +19,7 @@ import { openSession } from "../../lib/sessionOps";
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 /** 搜索命中列表。与「列表」是两种视图，所以单独一块。 */
 /** 片段里把命中词标出来（不区分大小写，标全部出现处）。 */
@@ -170,7 +170,7 @@ export function SessionsPage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">会话</h1>
+      <PageTitle id="sessions" fallback="会话" className="mb-4" />
 
       <PageIntro>
         这里是<strong className="font-medium text-ink">全部</strong>会话，按工作目录分组，

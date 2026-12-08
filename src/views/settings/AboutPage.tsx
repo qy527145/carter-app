@@ -12,6 +12,7 @@ import { Card, Section } from "../../components/ui/Panel";
 import { checkUpdate, type ReleaseInfo, type UpdateCheck } from "../../lib/api";
 import { cancelUpdate, percent, startUpdate, updating, useUpdateState } from "../../lib/updater";
 import { useStore } from "../../store";
+import { PageTitle } from "./AsyncBody";
 
 function PathRow({ label, value }: { label: string; value: string }) {
   return (
@@ -159,7 +160,7 @@ export function AboutPage() {
 
   return (
     <>
-      <h1 className="mb-1 text-[16px] font-semibold">关于</h1>
+      <PageTitle id="about" fallback="关于" className="mb-1" />
       <div className="mb-5 text-xs text-dim">
         {appInfo ? `${appInfo.name} v${appInfo.version}` : "…"}
       </div>

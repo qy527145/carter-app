@@ -30,6 +30,23 @@ export type Locale = (typeof LOCALES)[number];
 
 /** `[中文, English]`。key 用点号分段，按界面区域分组。 */
 const DICT: Record<string, readonly [string, string]> = {
+  "page.channels": ["渠道", "Providers"],
+  "page.models": ["模型", "Models"],
+  "page.scenes": ["场景模型", "Scene models"],
+  "page.connectors": ["连接器", "Connectors"],
+  "page.mcp": ["MCP", "MCP"],
+  "page.tools": ["工具", "Tools"],
+  "page.skills": ["技能", "Skills"],
+  "page.schedules": ["定时任务", "Schedules"],
+  "page.sessions": ["会话", "Sessions"],
+  "page.memory": ["记忆", "Memory"],
+  "page.changes": ["变更", "Changes"],
+  "page.captures": ["报文", "Captures"],
+  "page.usage": ["用量", "Usage"],
+  "page.voice": ["语音", "Voice"],
+  "page.extensions": ["扩展", "Extensions"],
+  "page.appearance": ["外观", "Appearance"],
+  "page.about": ["关于", "About"],
   "settings.title": ["设置", "Settings"],
   "settings.back": ["返回", "Back"],
   "settings.backHint": ["回到对话（Esc）", "Back to chat (Esc)"],

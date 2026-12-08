@@ -53,7 +53,7 @@ import { isImeComposing } from "../../lib/ime";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 /** 技能编辑弹窗：frontmatter 的三个键 + 正文。只服务可写的根（项目 / 用户）。 */
 function SkillEditor({
@@ -480,7 +480,7 @@ export function SkillsPage() {
   return (
     <>
       <div className="mb-4 flex items-center gap-2">
-        <h1 className="text-[16px] font-semibold">技能</h1>
+        <PageTitle id="skills" fallback="技能" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
           新建技能

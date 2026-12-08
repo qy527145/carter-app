@@ -23,7 +23,7 @@ import { displayName, useModelCatalog } from "../../lib/modelLabel";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 const STEP_LABEL: Record<SceneStep, string> = {
   scene: "指定模型",
@@ -195,7 +195,7 @@ export function ScenesPage() {
   return (
     <>
       <div className="mb-4 flex items-center gap-2">
-        <h1 className="text-[16px] font-semibold">场景模型</h1>
+        <PageTitle id="scenes" fallback="场景模型" className="mb-4" />
       </div>
       <PageIntro>
         每个场景可以指向<span className="text-ink">主模型</span>或

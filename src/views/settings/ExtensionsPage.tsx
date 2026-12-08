@@ -12,7 +12,7 @@ import { Card, Section } from "../../components/ui/Panel";
 import { type QuickAction, setAppSettings } from "../../lib/api";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
-import { PageIntro } from "./AsyncBody";
+import { PageIntro, PageTitle } from "./AsyncBody";
 
 /** 文本 ↔ 动作列表：一行一条，`标题 | 提示词`。竖线比 JSON 更适合手写。 */
 function parseActions(text: string): QuickAction[] {
@@ -59,7 +59,7 @@ export function ExtensionsPage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">扩展</h1>
+      <PageTitle id="extensions" fallback="扩展" className="mb-4" />
 
       <PageIntro>
         两条不执行脚本的扩展路径：给命令面板加动作、给界面加样式。都不碰模型与工具，

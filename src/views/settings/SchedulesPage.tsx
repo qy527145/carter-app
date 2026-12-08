@@ -38,7 +38,7 @@ import { openSession } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 type Mode = "once" | "interval" | "daily" | "weekly" | "weekdays";
 
@@ -373,7 +373,7 @@ export function SchedulesPage() {
   return (
     <>
       <div className="mb-4 flex items-center gap-2">
-        <h1 className="text-[16px] font-semibold">定时任务</h1>
+        <PageTitle id="schedules" fallback="定时任务" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
           新建任务

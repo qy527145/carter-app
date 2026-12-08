@@ -16,7 +16,7 @@ import { type AppSettings, changeRules, setAppSettings } from "../../lib/api";
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 export function ChangesPage() {
   const settings = useStore((s) => s.settings);
@@ -57,7 +57,7 @@ export function ChangesPage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">变更</h1>
+      <PageTitle id="changes" fallback="变更" className="mb-4" />
 
       <PageIntro>
         输入框上方的变更条会汇总「到目前为止改了哪些文件」（可随时清空、重新统计）。这份清单来自对工作目录的

@@ -18,7 +18,7 @@ import {
 } from "../../lib/api";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
-import { AsyncBody, PageIntro } from "./AsyncBody";
+import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 type Pair = [string, string];
 
@@ -214,7 +214,7 @@ export function McpPage() {
   return (
     <>
       <div className="mb-4 flex items-center gap-2">
-        <h1 className="text-[16px] font-semibold">MCP</h1>
+        <PageTitle id="mcp" fallback="MCP" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
           添加 server

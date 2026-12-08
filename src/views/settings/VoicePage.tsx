@@ -13,7 +13,7 @@ import { Card, Section } from "../../components/ui/Panel";
 import { setAppSettings } from "../../lib/api";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
-import { PageIntro } from "./AsyncBody";
+import { PageIntro, PageTitle } from "./AsyncBody";
 
 export function VoicePage() {
   const settings = useStore((s) => s.settings);
@@ -46,7 +46,7 @@ export function VoicePage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">语音</h1>
+      <PageTitle id="voice" fallback="语音" className="mb-4" />
 
       <PageIntro>
         输入框右下角的麦克风把录到的话转成文字，追加到当前草稿末尾。转写走
