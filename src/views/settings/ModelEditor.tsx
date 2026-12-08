@@ -24,6 +24,7 @@ import {
   type ModelRow,
   saveModel,
 } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import {
   presetFor,
   REASONING_EFFORTS,
@@ -51,6 +52,7 @@ export function ModelEditor({
   editing: ModelRow | null;
   onClose: (changed: boolean) => void;
 }) {
+  const t = useT();
   const channels = useAsync(listChannels, []);
 
   const [provider, setProvider] = useState(editing?.provider ?? "");
@@ -161,7 +163,7 @@ export function ModelEditor({
 
   return (
     <Modal
-      title={editing ? `编辑模型 · ${editing.reference}` : "添加模型"}
+      title={editing ? t("mEdit.editTitle", { ref: editing.reference }) : t("mEdit.addTitle")}
       onClose={() => onClose(false)}
       width={480}
       footer={
@@ -173,31 +175,31 @@ export function ModelEditor({
               onClick={() => setConfirmDelete(true)}
               disabled={saving}
             >
-              删除模型
+              {t("mEdit.delete")}
             </Button>
           )}
           <Button onClick={() => onClose(false)} disabled={saving}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button variant="primary" onClick={submit} disabled={!valid || saving}>
-            {saving ? "保存中…" : "保存"}
+            {saving ? t("common.saving") : t("common.save")}
           </Button>
         </>
       }
     >
-      <Field label="渠道" hint="模型必须挂在某个渠道下">
+      <Field label={t("mEdit.provider")} hint={t("mEdit.providerHint")}>
         <Select
           value={provider}
           onChange={setProvider}
           disabled={nameLocked}
-          placeholder="选一个渠道"
+          placeholder={t("mEdit.providerPlaceholder")}
           options={options.map((c) => ({ value: c.name, label: c.name }))}
         />
       </Field>
 
       <CatalogError catalog={catalog} />
       {catalogProvider && catalog.entries && catalog.providerId === catalogProvider && (
-        <Field label="从目录选择" hint="选中后自动填好下面三项">
+        <Field label={t("mEdit.fromCatalog")} hint={t("mEdit.fromCatalogHint")}>
           <CatalogPicker
             entries={catalog.entries}
             value={catalog.entries.some((e) => e.id === pickedId) ? pickedId : ""}
@@ -213,13 +215,13 @@ export function ModelEditor({
         </Field>
       )}
 
-      <Field label="块名" hint="模型引用会是 渠道名/块名，只能用字母、数字、-、_">
+      <Field label={t("mEdit.blockName")} hint={t("mEdit.blockNameHint")}>
         <Input
           mono
           value={name}
           onChange={(e) => setName(e.target.value)}
           disabled={nameLocked}
-          placeholder="例如 sonnet"
+          placeholder={t("mEdit.blockNamePlaceholder")}
         />
       </Field>
 
@@ -231,7 +233,7 @@ export function ModelEditor({
             className="inline-flex items-center gap-1 text-dim transition-colors hover:text-ink"
           >
             <Search size={10} />
-            在目录里搜
+            {t("mEdit.searchCatalog")}
           </button>
         }
       >
@@ -239,36 +241,37 @@ export function ModelEditor({
           mono
           value={meta}
           onChange={(e) => setMeta(e.target.value)}
-          placeholder="例如 anthropic/claude-sonnet-4-5"
+          placeholder={t("mEdit.metaPlaceholder")}
         />
       </Field>
       <div className="-mt-2 mb-3">
         <MetaFacts meta={meta} info={info} />
       </div>
 
-      <Field label="下发名 api_name" hint="留空 = 用块名">
+      <Field label={t("mEdit.apiName")} hint={t("mEdit.apiNameHint")}>
         <Input
           mono
           value={apiName}
           onChange={(e) => setApiName(e.target.value)}
-          placeholder="真正发给上游的模型名"
+          placeholder={t("mEdit.apiNamePlaceholder")}
         />
       </Field>
 
       <Field
-        label="默认推理档位"
-        hint={reasoningCustom ? "配置里是自定义取值，界面改不了" : "留空 = 不写这个键"}
+        label={t("mEdit.reasoning")}
+        hint={reasoningCustom ? t("mEdit.reasoningCustom") : t("mEdit.reasoningEmpty")}
       >
         {reasoningCustom ? (
           <div className="rounded-md border border-dashed border-edge px-3 py-2 text-sm text-dim">
-            配置里写的是 <span className="mono">{JSON.stringify(editing?.default_reasoning)}</span>
-            ，这种形态界面表达不了 —— 要改请编辑配置文件。
+            {t("mEdit.reasoningCustomBody", {
+              value: JSON.stringify(editing?.default_reasoning),
+            })}
           </div>
         ) : (
           <Select
             value={reasoning}
             onChange={setReasoning}
-            options={REASONING_EFFORTS.map((r) => ({ value: r.value, label: r.label }))}
+            options={REASONING_EFFORTS.map((r) => ({ value: r.value, label: t(r.label) }))}
           />
         )}
       </Field>
@@ -280,7 +283,7 @@ export function ModelEditor({
 
       {searching && (
         <MetaSearchDialog
-          title="在目录里搜一个 meta"
+          title={t("mEdit.searchMeta")}
           initial={name || apiName}
           onClose={() => setSearching(false)}
           onPick={(hit) => {
@@ -295,20 +298,13 @@ export function ModelEditor({
 
       {confirmDelete && editing && (
         <ConfirmDialog
-          title="删除模型"
+          title={t("mEdit.delete")}
           danger
-          confirmLabel="确认删除"
+          confirmLabel={t("common.confirmDelete")}
           message={
-            <>
-              将从配置里移除 <span className="mono text-ink">{editing.reference}</span>。
-              <strong className="font-medium">不可恢复</strong>。
-              {editing.is_default && (
-                <>
-                  <br />
-                  它当前是默认模型，删掉之后新会话会因为没有默认模型而起不来 —— 记得另选一个。
-                </>
-              )}
-            </>
+            editing.is_default
+              ? `${t("mEdit.deleteMessage", { ref: editing.reference })} ${t("mEdit.deleteDefaultWarn")}`
+              : t("mEdit.deleteMessage", { ref: editing.reference })
           }
           onCancel={() => setConfirmDelete(false)}
           onConfirm={() => {
@@ -323,10 +319,11 @@ export function ModelEditor({
 
 /** 当前渠道下已有的模型名。纯提示，不可点。 */
 function ExistingModels({ models }: { models: string[] }) {
+  const t = useT();
   if (models.length === 0) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-dim">
-      <span>该渠道下已有：</span>
+      <span>{t("mEdit.existing")}</span>
       {models.map((n) => (
         <span key={n} className="mono rounded bg-bubble px-1.5 py-0.5">
           {n}

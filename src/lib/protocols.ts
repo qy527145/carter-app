@@ -148,7 +148,7 @@ export function reasoningDisplay(v: unknown): string {
 
 /** 推理档位。carter 的 `ReasoningEffort` 认这几个字符串。 */
 export const REASONING_EFFORTS = [
-  { value: "", label: "（不指定）" },
+  { value: "", label: "reasoning.none" },
   { value: "none", label: "none" },
   { value: "low", label: "low" },
   { value: "medium", label: "medium" },

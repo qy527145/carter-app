@@ -380,7 +380,7 @@ function ModelRow({
                 className="w-40"
                 value={m.reasoning}
                 onChange={(v) => onPatch({ reasoning: v })}
-                options={REASONING_EFFORTS.map((r) => ({ value: r.value, label: r.label }))}
+                options={REASONING_EFFORTS.map((r) => ({ value: r.value, label: t(r.label) }))}
               />
             )}
             <span className="text-[10px] text-dim">{t("modelRows.reasoningPlaceholder")}</span>
