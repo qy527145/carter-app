@@ -168,6 +168,29 @@ pub fn interval_ms(source: &Source, urgent: bool) -> u64 {
     }
 }
 
+/// 连续失败后的退避上限。一个挂掉的 `gh` 不该按原节奏一直烧 —— 但也不能退到
+/// 「半天才试一次」，用户修好命令之后要能较快恢复。
+const MAX_BACKOFF_MS: u64 = 2 * 60 * 60 * 1000;
+/// 有人在等这条来源时，退避得短一些：对方可能已经回了，只是命令坏了。
+const MAX_URGENT_BACKOFF_MS: u64 = 5 * 60 * 1000;
+
+/// 失败后的下一次间隔：按 2 的失败次数次方退避，封顶见上。
+///
+/// `failures = 0` 时就是正常间隔 —— 成功一次就把节奏还回去。
+pub fn backoff_ms(source: &Source, failures: u32, urgent: bool) -> u64 {
+    let base = interval_ms(source, urgent);
+    if failures == 0 {
+        return base;
+    }
+    let cap = if urgent {
+        MAX_URGENT_BACKOFF_MS
+    } else {
+        MAX_BACKOFF_MS
+    };
+    let shift = failures.min(8);
+    base.saturating_mul(1u64 << shift).min(cap)
+}
+
 async fn run_builtin(name: &str, cwd: &Path) -> Result<String, String> {
     match name {
         "team-inbox" => {
@@ -202,7 +225,6 @@ pub const URGENT_SECS: u64 = 30;
 pub async fn poll(source: &Source, urgent: bool) -> (SourceState, Result<Vec<String>, String>) {
     let mut state = source.state.clone();
     let now = now_ms();
-    state.next_at = now + interval_ms(source, urgent);
     state.last_polled_at = Some(now);
     match run_command(&source.command, Path::new(&source.cwd)).await {
         Ok(out) => {
@@ -210,12 +232,14 @@ pub async fn poll(source: &Source, urgent: bool) -> (SourceState, Result<Vec<Str
             state.last_new = fresh.len() as u32;
             state.last_error = None;
             state.failures = 0;
+            state.next_at = now + interval_ms(source, urgent);
             (state, Ok(fresh))
         }
         Err(e) => {
             state.last_new = 0;
             state.failures += 1;
             state.last_error = Some(e.clone());
+            state.next_at = now + backoff_ms(source, state.failures, urgent);
             (state, Err(e))
         }
     }
@@ -240,10 +264,25 @@ mod tests {
         );
     }
 
+    /// 失败一次就退，成功一次就回到原节奏；有人等的时候退得短一些。
+    #[test]
+    fn a_broken_source_backs_off_but_recovers_immediately() {
+        let mut src = super::super::tests::source();
+        src.every_minutes = 10;
+        let base = interval_ms(&src, false);
+        assert_eq!(backoff_ms(&src, 0, false), base, "没失败时不该退");
+        assert_eq!(backoff_ms(&src, 1, false), base * 2);
+        assert_eq!(backoff_ms(&src, 2, false), base * 4);
+        // 一直失败也不会超过上限。
+        assert_eq!(backoff_ms(&src, 99, false), MAX_BACKOFF_MS);
+        // 有人在等：退避上限压到 5 分钟，但不会比正常间隔更快。
+        assert!(backoff_ms(&src, 99, true) <= MAX_URGENT_BACKOFF_MS);
+        assert!(backoff_ms(&src, 99, true) >= interval_ms(&src, true));
+    }
+
     /// 第一次只建基线：已有的东西不算新事件。
     #[test]
-    fn the_first_poll_only_records_a_baseline() {
-        let mut st = SourceState::default();
+    fn the_first_poll_only_records_a_baseline() {        let mut st = SourceState::default();
         assert!(diff(&mut st, "a\nb\nc\n").is_empty());
         assert!(st.baselined);
         assert_eq!(st.seen.len(), 3);
@@ -330,14 +369,14 @@ mod tests {
         let (st, res) = poll(&s, false).await;
         assert_eq!(
             st.next_at - st.last_polled_at.unwrap(),
-            300_000,
-            "按配置推下一次"
+            600_000,
+            "失败一次，下一次按两倍间隔退避"
         );
         let (st, _) = poll(&s, true).await;
         assert_eq!(
             st.next_at - st.last_polled_at.unwrap(),
-            URGENT_SECS * 1000,
-            "有人在等时加密"
+            URGENT_SECS * 1000 * 2,
+            "有人在等时本来就会加密，失败也按两倍退"
         );
         assert!(res.is_err());
         assert_eq!(st.failures, 1);

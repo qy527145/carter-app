@@ -143,6 +143,12 @@ pub struct Settings {
     /// 秘书的名字。默认「卡特」，用户可以改。界面上的「和 X 说话」「X 在做什么」、
     /// 系统提示里的自称、工作台里的称呼都跟着它走。
     pub name: String,
+    /// 每天给工单花的钱上限（USD）。`0` = 不限。
+    ///
+    /// 主动式助理会在用户不在场时自己开工，唯一可能失控的就是花费 —— 一个循环
+    /// 返工的工单能在半小时里烧掉几十美元。到线之后不再开新单，已经在跑的照常收尾。
+    /// 口径是「今天动过的工单各自执行会话的累计成本」，见 `runtime::cost_today`。
+    pub daily_cost_usd: f64,
 }
 
 /// 秘书的默认名字。
@@ -258,6 +264,7 @@ impl Default for Settings {
             supervisor: SupervisorSettings::default(),
             briefing: briefing::BriefingSettings::default(),
             name: DEFAULT_NAME.to_string(),
+            daily_cost_usd: 0.0,
         }
     }
 }
@@ -824,6 +831,8 @@ pub struct State {
     pub obligations: Vec<Obligation>,
     /// 上次发简报的时间。
     pub last_briefing_at: u64,
+    /// 上次因为「今日预算用完」在面板上出声的时间。见 [`Settings::daily_cost_usd`]。
+    pub cost_warned_at: u64,
 }
 
 impl State {

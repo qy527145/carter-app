@@ -890,6 +890,15 @@ function RulesSection({ settings }: { settings: AssistantSettings }) {
       .catch(toastError)
       .finally(() => setBusy(false));
   };
+  // 0 = 不限。负数按 0 处理，非数字不动。
+  const setCost = (n: number) => {
+    const v = Number.isFinite(n) ? Math.max(0, n) : 0;
+    if (v === settings.daily_cost_usd) return;
+    setBusy(true);
+    saveAssistantSettings({ ...settings, daily_cost_usd: v })
+      .catch(toastError)
+      .finally(() => setBusy(false));
+  };
   return (
     <Section
       title="接单规则"
@@ -932,6 +941,22 @@ function RulesSection({ settings }: { settings: AssistantSettings }) {
                 className="w-10 rounded bg-ink/[0.06] px-1 py-0.5 text-center tabular-nums text-ink outline-none focus:ring-1 focus:ring-tone-blue/40"
               />
               张工单在跑
+            </span>
+            <span className="text-dim/40">·</span>
+            <span className="flex items-center gap-1">
+              每天最多
+              <span className="text-dim/60">$</span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={settings.daily_cost_usd}
+                disabled={busy}
+                aria-label="每天给工单花的钱上限，0 表示不限"
+                onChange={(e) => setCost(Number(e.target.value))}
+                className="w-14 rounded bg-ink/[0.06] px-1 py-0.5 text-center tabular-nums text-ink outline-none focus:ring-1 focus:ring-tone-blue/40"
+              />
+              <span className="text-dim/60">{settings.daily_cost_usd > 0 ? "" : "（不限）"}</span>
             </span>
             <span className="text-dim/40">·</span>
             <span>{settings.mode === "auto" ? "命中就开工" : "只记录「本来会接」，等你批准"}</span>

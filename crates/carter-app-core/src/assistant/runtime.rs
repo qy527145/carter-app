@@ -449,6 +449,27 @@ pub fn wake_waiters(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
     rest
 }
 
+/// 跨来源去重的窗口。事件只在「新出现的行」时产生，但两个盯同一件事的来源会
+/// 各自看到同一行；窗口太短挡不住，太长又会把「几分钟后再次失败」当成重复。
+const DEDUPE_WINDOW_MS: u64 = 30 * 60 * 1000;
+
+/// 去掉最近 [`DEDUPE_WINDOW_MS`] 内已经记过的事件行（按去掉首尾空白后的原文比）。
+fn dedupe_recent(state: &State, events: Vec<String>, now: u64) -> Vec<String> {
+    let recent: Vec<&str> = state
+        .decisions
+        .iter()
+        .filter(|d| now.saturating_sub(d.at) <= DEDUPE_WINDOW_MS)
+        .flat_map(|d| d.events.iter().map(|s| s.trim()))
+        .collect();
+    events
+        .into_iter()
+        .filter(|e| {
+            let t = e.trim();
+            !recent.iter().any(|r| *r == t)
+        })
+        .collect()
+}
+
 /// 评估一批事件，并按决定执行。返回记下的那条决定。
 pub async fn assess(shell: &Arc<AppShell>, source: &Source, events: Vec<String>) -> Decision {
     let (settings, state) = shell.assistant.read(|s| (s.settings.clone(), s.clone()));
@@ -473,6 +494,16 @@ pub async fn assess(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
         record(shell, d.clone());
         return d;
     }
+
+    // 去重：同一行在窗口内已经被别的来源（或本来源上一轮）处理过，就不再评估一遍。
+    // 多个观察源盯同一件事很常见（一个看 CI、一个看 PR），重复派单等于同一件事做两次。
+    let events = dedupe_recent(&state, events, now_ms());
+    if events.is_empty() {
+        d.reason = "这批事件最近已经处理过（30 分钟内），不再重复评估".into();
+        record(shell, d.clone());
+        return d;
+    }
+    d.events = events.clone();
 
     let outcome = match judge(shell, &settings, &state, source, &events).await {
         Ok(o) => o,
@@ -1146,6 +1177,33 @@ pub async fn poll_now(shell: &Arc<AppShell>, source_id: &str) -> Result<u32, Str
 // 开工
 // ---------------------------------------------------------------------------
 
+/// 今天（本机时区）工单已经花掉的钱。
+///
+/// 口径是「今天动过的工单，各自执行会话的累计成本」。工单收尾后会话文件还在，
+/// 用量也跟着在；被清理掉的老工单不再计入 —— 那已经超出「今天」的范围了。
+fn cost_today(shell: &AppShell, now: u64) -> f64 {
+    let Some(day_start) = local_midnight(now) else {
+        return 0.0;
+    };
+    shell.assistant.read(|s| {
+        s.tickets
+            .iter()
+            .filter(|t| t.updated_at >= day_start)
+            .filter_map(|t| t.session_id.as_deref())
+            .map(|sid| crate::usage::load(sid).cost)
+            .sum()
+    })
+}
+
+/// 本机时区当天 0 点（epoch 毫秒）。时区算不出来时就当没有这一天。
+fn local_midnight(now: u64) -> Option<u64> {
+    use chrono::{Local, TimeZone};
+    let local = Local.timestamp_millis_opt(i64::try_from(now).ok()?).single()?;
+    let midnight = local.date_naive().and_hms_opt(0, 0, 0)?;
+    let at = midnight.and_local_timezone(Local).single()?;
+    u64::try_from(at.timestamp_millis()).ok()
+}
+
 /// 一次开工要发出去的东西。在锁里算好，锁外开会话。
 struct Launch {
     ticket: Ticket,
@@ -1154,10 +1212,39 @@ struct Launch {
 
 /// 有空位就把排队的工单开起来（先排先开）。
 pub async fn launch_queued(shell: &Arc<AppShell>) {
+    let now = now_ms();
+    // 今日预算（见 `Settings::daily_cost_usd`）。只在设了上限时去读用量文件。
+    let limit = shell.assistant.read(|s| s.settings.daily_cost_usd);
+    let spent = if limit > 0.0 {
+        cost_today(shell, now)
+    } else {
+        0.0
+    };
+    let over = limit > 0.0 && spent >= limit;
+    if over {
+        let warn = shell
+            .assistant
+            .read(|s| now.saturating_sub(s.cost_warned_at) > 3_600_000);
+        if warn {
+            let _ = shell.assistant.with(|s| s.cost_warned_at = now);
+            feed(
+                shell,
+                super::feed::FeedItem::new(
+                    super::feed::FeedKind::Alert,
+                    super::feed::FeedActor::System,
+                    "今日预算用完，暂停派新单",
+                )
+                .body(format!(
+                    "今天工单已花 ${spent:.2}，上限 ${limit:.2}。在跑的照常收尾；要接着派单，去助理设置里调高上限或把上限清零（不限）。"
+                ))
+                .tone("warn"),
+            );
+        }
+    }
     let picked = shell
         .assistant
         .with(|s| {
-            if s.settings.paused {
+            if s.settings.paused || over {
                 return Vec::new();
             }
             let slots = (s.settings.max_running.max(1) as usize).saturating_sub(s.working());
@@ -2997,6 +3084,53 @@ mod tests {
         t.runs = 1;
         t.pending = vec!["用户回复：好".into(), "新事件".into()];
         assert_eq!(compose(&settings(), &t), "用户回复：好\n\n新事件");
+    }
+
+    #[test]
+    fn the_daily_cost_window_starts_at_local_midnight() {
+        let now = 1_800_000_000_000u64;
+        let start = local_midnight(now).expect("时区算得出来");
+        assert!(start <= now);
+        assert!(now - start < 24 * 60 * 60 * 1000);
+        // 幂等：从 0 点再算一次还是它自己。
+        assert_eq!(local_midnight(start), Some(start));
+    }
+
+    #[test]
+    fn events_seen_recently_are_not_assessed_twice() {        let now = 1_000_000;
+        let mut s = State::default();
+        s.push_decision(Decision {
+            id: "d".into(),
+            at: now - 60_000,
+            source_id: "ci".into(),
+            source_name: "CI".into(),
+            events: vec!["build failed on main".into(), "pr #7 needs review".into()],
+            verdict: Verdict::WouldAccept,
+            rule: None,
+            reason: String::new(),
+            title: None,
+            task: None,
+            ticket_id: None,
+            dismissed: false,
+        });
+        // 两个来源盯同一件事：都看到同一行，只该有一份进入评估。
+        let got = dedupe_recent(
+            &s,
+            vec![
+                "build failed on main".into(),
+                "  pr #7 needs review  ".into(),
+                "new issue #9".into(),
+            ],
+            now,
+        );
+        assert_eq!(got, vec!["new issue #9".to_string()]);
+
+        // 超出窗口的旧事件不再挡路。
+        let later = now + DEDUPE_WINDOW_MS + 1;
+        assert_eq!(
+            dedupe_recent(&s, vec!["build failed on main".into()], later).len(),
+            1
+        );
     }
 
     #[test]

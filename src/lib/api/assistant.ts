@@ -48,6 +48,13 @@ export type AssistantSettings = {
   briefing: { every_minutes: number };
   /** 秘书的名字。默认「卡特」，用户可以改；界面上所有称呼都跟着它。 */
   name: string;
+  /**
+   * 每天给工单花的钱上限（USD）。`0` = 不限。
+   *
+   * 助理在你不在场时自己开工，唯一可能失控的就是花费。到线之后不再开新单，
+   * 已经在跑的照常收尾。
+   */
+  daily_cost_usd: number;
 };
 
 /** 秘书的默认名字，与 core 的 `assistant::DEFAULT_NAME` 一致。 */
