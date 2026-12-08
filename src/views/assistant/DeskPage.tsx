@@ -12,32 +12,18 @@
 
 import {
   Activity,
-  ArrowDown,
   BadgeCheck,
   Bell,
-  Bot,
   ChevronRight,
-  ChevronUp,
-  ClipboardCheck,
-  Gavel,
-  HandHelping,
-  Inbox,
   ListChecks,
-  Mail,
   Megaphone,
   MessageSquare,
-  Radar,
   Scale,
   Search,
-  Send,
-  ShieldAlert,
-  Sparkles,
   Square,
-  TriangleAlert,
-  User,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { MarkdownBlock } from "../../components/chat/secretary";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Badge, ConfirmDialog, EmptyState, Loading, Modal } from "../../components/ui/Panel";
@@ -45,9 +31,7 @@ import {
   type AssistantDecision,
   type AssistantTicket,
   assistantTicketAction,
-  type FeedActor,
   type FeedItem,
-  type FeedKind,
   getAssistantFeed,
   sendAssistantBriefing,
 } from "../../lib/api";
@@ -71,91 +55,16 @@ import { TICKET_STATUS_LABEL, TICKET_STATUS_TONE, ticketLive } from "../../lib/t
 import { toastError, toastOk } from "../../lib/toast";
 import { type DeskView, useStore } from "../../store";
 import { DecisionActions } from "./DecisionActions";
+import { chipClass, dayLabel, hhmm, KIND_ICON, toneClass } from "./feedUi";
+import { WorkFeed } from "./WorkFeed";
 
 // ---------------------------------------------------------------------------
 // 词表
 // ---------------------------------------------------------------------------
 
-const KIND_ICON: Record<FeedKind, typeof Bot> = {
-  brief: User,
-  intake: Radar,
-  dispatch: Send,
-  report: Inbox,
-  letter: Mail,
-  verify: ClipboardCheck,
-  directive: Gavel,
-  proposal: Sparkles,
-  escalation: HandHelping,
-  answer: BadgeCheck,
-  close: ListChecks,
-  action: ShieldAlert,
-  alert: TriangleAlert,
-  briefing: Megaphone,
-};
-
-const ACTOR_LABEL: Record<FeedActor, string> = {
-  boss: "你",
-  // 秘书一项在渲染时换成用户起的名字（见 `actorLabel`）。
-  secretary: "",
-  worker: "工单",
-  system: "系统",
-};
-
-/** 筛选：老板最关心的几类放前面。 */
-type Filter = "all" | "decided" | "asked" | "dispatch" | "report" | "alert";
-
-const FILTERS: { id: Filter; label: string; kinds: FeedKind[] | null }[] = [
-  { id: "all", label: "全部", kinds: null },
-  { id: "decided", label: "替你拍板", kinds: ["directive", "proposal"] },
-  { id: "asked", label: "向你请示", kinds: ["escalation", "answer"] },
-  { id: "dispatch", label: "派活", kinds: ["dispatch", "intake", "brief"] },
-  { id: "report", label: "工单汇报", kinds: ["report", "letter", "verify", "close"] },
-  { id: "alert", label: "出岔子", kinds: ["alert", "action"] },
-];
-
-function toneClass(item: FeedItem): string {
-  if (item.tone === "error") return "text-danger";
-  if (item.tone === "warn") return "text-tone-orange";
-  if (item.tone === "ok") return "text-tone-green";
-  if (item.actor === "secretary") return "text-tone-blue";
-  if (item.actor === "boss") return "text-tone-violet";
-  return "text-dim";
-}
-
-/** 时间线圆点的底色：秘书的事用蓝色，工单的事安静，异常才上色。 */
-function chipClass(item: FeedItem): string {
-  if (item.tone === "error") return "bg-danger/10 text-danger ring-danger/25";
-  if (item.tone === "warn") return "bg-tone-orange/10 text-tone-orange ring-tone-orange/25";
-  if (item.tone === "ok") return "bg-tone-green/10 text-tone-green ring-tone-green/25";
-  if (item.actor === "secretary") return "bg-tone-blue/[0.08] text-tone-blue ring-tone-blue/20";
-  if (item.actor === "boss") return "bg-tone-violet/10 text-tone-violet ring-tone-violet/25";
-  return "bg-card text-dim ring-edge";
-}
-
-function dayLabel(ms: number): string {
-  const d = new Date(ms);
-  const today = new Date();
-  const y = new Date();
-  y.setDate(today.getDate() - 1);
-  const same = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate();
-  if (same(d, today)) return "今天";
-  if (same(d, y)) return "昨天";
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
-}
-
-function hhmm(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
 // ---------------------------------------------------------------------------
 // 面板
 // ---------------------------------------------------------------------------
-
-const PAGE = 200;
 
 /**
  * 「看 X 在做什么」这一栏：上面一个小切换 —— 工作记录（瀑布）/ 工单 / 判定。
@@ -252,187 +161,6 @@ function DeskBar() {
     </div>
   );
 }
-
-/** 工作记录：按时间的瀑布。 */
-function WorkFeed() {
-  const name = useSecretaryName();
-  const feed = useStore((s) => s.feed);
-  const setFeed = useStore((s) => s.setFeed);
-  const prependFeed = useStore((s) => s.prependFeed);
-  const deskTicket = useStore((s) => s.deskTicket);
-  const setDeskTicket = useStore((s) => s.setDeskTicket);
-  const [loaded, setLoaded] = useState(false);
-  const [more, setMore] = useState(true);
-  const [filter, setFilter] = useState<Filter>("all");
-  const scroller = useRef<HTMLDivElement>(null);
-  // 「跟着最新走」。进来时、切筛选时、有新的一条时都回到最底下；人往上翻就停。
-  const stick = useRef(true);
-  const [away, setAway] = useState(false);
-
-  /**
-   * 滚到最底下。
-   *
-   * 内容异步来，折行与排版落地后总高还会变，所以不能只设一次
-   * `scrollTop = scrollHeight` —— 那时量到的是「还没排完」的高度，人一进来会停在半截。
-   * 调用方负责在之后补一次（见下面那个 effect）。
-   */
-  const toLatest = (smooth = false) => {
-    const el = scroller.current;
-    if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
-    setAway(false);
-  };
-
-  useEffect(() => {
-    void refreshAssistant();
-    getAssistantFeed({ limit: PAGE })
-      .then((items) => {
-        setFeed(items);
-        setMore(items.length >= PAGE);
-      })
-      .catch(toastError)
-      .finally(() => setLoaded(true));
-  }, [setFeed]);
-
-  const shown = useMemo(() => {
-    const kinds = FILTERS.find((f) => f.id === filter)?.kinds;
-    return kinds ? feed.filter((x) => kinds.includes(x.kind)) : feed;
-  }, [feed, filter]);
-
-  // 进来、切换筛选、来新条：停在最新。人往上翻着看的时候（stick = false）不打扰。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在条数与筛选变化时定位，正文不读
-  useEffect(() => {
-    if (!stick.current) {
-      setAway(true);
-      return;
-    }
-    toLatest();
-    // 两帧之后再补一次：首屏内容是异步来的，排版落地后总高还会变。
-    let inner = 0;
-    const outer = requestAnimationFrame(() => {
-      if (stick.current) toLatest();
-      inner = requestAnimationFrame(() => {
-        if (stick.current) toLatest();
-      });
-    });
-    return () => {
-      cancelAnimationFrame(outer);
-      cancelAnimationFrame(inner);
-    };
-  }, [shown.length, filter, loaded]);
-
-  const loadOlder = () => {
-    const first = feed[0];
-    if (!first) return;
-    const el = scroller.current;
-    const before = el ? el.scrollHeight - el.scrollTop : 0;
-    getAssistantFeed({ limit: PAGE, before: first.at })
-      .then((items) => {
-        prependFeed(items);
-        setMore(items.length >= PAGE);
-        requestAnimationFrame(() => {
-          if (el) el.scrollTop = el.scrollHeight - before;
-        });
-      })
-      .catch(toastError);
-  };
-
-  const counts = useMemo(() => {
-    const by = (kinds: FeedKind[]) => feed.filter((x) => kinds.includes(x.kind)).length;
-    return {
-      all: feed.length,
-      decided: by(["directive", "proposal"]),
-      asked: by(["escalation"]),
-      dispatch: by(["dispatch", "intake", "brief"]),
-      report: by(["report", "letter", "verify", "close"]),
-      alert: by(["alert", "action"]),
-    } as Record<Filter, number>;
-  }, [feed]);
-
-  return (
-    <>
-      {/* 筛选：做成一条能横扫的胶囊行，数量跟着走。 */}
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {FILTERS.map((f) => {
-          const on = filter === f.id;
-          const n = counts[f.id];
-          return (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => {
-                stick.current = true;
-                setFilter(f.id);
-              }}
-              aria-pressed={on}
-              className={`carter-press flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] transition-colors ${
-                on
-                  ? "bg-ink text-[var(--accent-contrast)]"
-                  : "bg-ink/[0.045] text-dim hover:bg-ink/[0.08] hover:text-ink"
-              }`}
-            >
-              {f.label}
-              {n > 0 && (
-                <span className={`tabular-nums ${on ? "opacity-70" : "text-dim/70"}`}>{n}</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      <div
-        ref={scroller}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-          setAway(!stick.current);
-        }}
-        className="min-h-0 flex-1 overflow-y-auto"
-      >
-        <div className="mx-auto max-w-3xl px-6 pb-16 pt-1">
-          {!loaded ? (
-            <Loading />
-          ) : shown.length === 0 ? (
-            <EmptyState icon={<Bot size={20} />} title="这里还空着">
-              在「和{name}说话」里交代一件事，或者配好观察源；它开始干活后，每一步都会落到这里。
-            </EmptyState>
-          ) : (
-            <>
-              {more && filter === "all" && (
-                <div className="mb-2 flex justify-center">
-                  <Button size="sm" variant="ghost" onClick={loadOlder}>
-                    <ChevronUp size={12} />
-                    更早的记录
-                  </Button>
-                </div>
-              )}
-              <Waterfall items={shown} active={deskTicket} onTicket={setDeskTicket} />
-            </>
-          )}
-        </div>
-      </div>
-      {away && shown.length > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
-          <button
-            type="button"
-            onClick={() => {
-              stick.current = true;
-              toLatest(true);
-            }}
-            className="pointer-events-auto flex items-center gap-1 rounded-full bg-elevated px-3 py-1.5 text-[11px] font-medium text-ink shadow-lg ring-1 ring-edge"
-          >
-            <ArrowDown size={12} />
-            回到最新
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 工单：派出去的全部单子
-// ---------------------------------------------------------------------------
 
 /** 工单表的分组。顺序就是重要性：要你的在最上面，收了尾的在最下面。 */
 type Bucket = "attention" | "active" | "waiting" | "done";
@@ -914,146 +642,6 @@ function DecisionEntry({ d, onTicket }: { d: AssistantDecision; onTicket: (id: s
   );
 }
 
-// ---------------------------------------------------------------------------
-// 瀑布
-// ---------------------------------------------------------------------------
-
-function Waterfall({
-  items,
-  active,
-  onTicket,
-}: {
-  items: FeedItem[];
-  active: string | null;
-  onTicket: (id: string) => void;
-}) {
-  const rows: ReactNode[] = [];
-  let day = "";
-  for (const x of items) {
-    const d = dayLabel(x.at);
-    if (d !== day) {
-      day = d;
-      rows.push(
-        <div
-          key={`d-${x.id}`}
-          className="sticky top-0 z-10 -mx-2 mb-1 mt-4 flex items-center gap-2 bg-base/85 px-2 py-1.5 text-[11px] font-medium text-dim backdrop-blur first:mt-0"
-        >
-          {d}
-          <span className="h-px flex-1 bg-edge" />
-        </div>,
-      );
-    }
-    rows.push(<Entry key={x.id} x={x} active={active} onTicket={onTicket} />);
-  }
-  return <div className="relative">{rows}</div>;
-}
-
-function Entry({
-  x,
-  active,
-  onTicket,
-}: {
-  x: FeedItem;
-  active: string | null;
-  onTicket: (id: string) => void;
-}) {
-  const Icon = KIND_ICON[x.kind] ?? Bell;
-  const name = useSecretaryName();
-  const [open, setOpen] = useState(false);
-  const body = x.body?.trim() ?? "";
-  const long = body.length > 180 || body.split("\n").length > 3;
-  const selected = !!x.ticket && x.ticket === active;
-  const asked = x.kind === "escalation";
-  return (
-    <div className="group relative flex gap-3">
-      {/* 时间线：一根竖线串起所有条目，时间是安静的那一列。 */}
-      <div className="flex w-10 shrink-0 justify-end pt-1.5">
-        <span className="text-[10px] tabular-nums text-dim/70" title={fullTime(x.at)}>
-          {hhmm(x.at)}
-        </span>
-      </div>
-      <div className="relative flex flex-col items-center">
-        <span
-          className={`z-[1] flex size-6 items-center justify-center rounded-full ring-1 ${chipClass(x)}`}
-        >
-          <Icon size={12} />
-        </span>
-        <span className="absolute bottom-0 top-6 w-px bg-edge group-last:hidden" />
-      </div>
-      <div
-        className={`mb-1.5 min-w-0 flex-1 rounded-lg px-3 py-2 transition-colors ${
-          selected
-            ? "bg-tone-blue/[0.07] ring-1 ring-tone-blue/25"
-            : asked
-              ? "bg-tone-orange/[0.06] ring-1 ring-tone-orange/25"
-              : "bg-card/60 hover:bg-card"
-        }`}
-      >
-        <div className="flex items-center gap-1.5 text-[12px]">
-          <span className="shrink-0 text-[10px] uppercase tracking-wide text-dim/80">
-            {x.actor === "secretary" ? name : ACTOR_LABEL[x.actor]}
-          </span>
-          <span className={`min-w-0 truncate font-medium ${toneClass(x)}`}>{x.title}</span>
-          {x.ticket && (
-            <button
-              type="button"
-              onClick={() => x.ticket && onTicket(x.ticket)}
-              className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-ink/5 hover:text-ink"
-              title="看这张工单的来龙去脉"
-            >
-              {x.ticket_label?.split(" ")[0] || "工单"} ›
-            </button>
-          )}
-        </div>
-        {body && (
-          <div
-            className={`mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink/80 ${
-              long && !open ? "line-clamp-3" : ""
-            }`}
-          >
-            {body}
-          </div>
-        )}
-        {long && (
-          <button
-            type="button"
-            onClick={() => setOpen((o) => !o)}
-            className="mt-0.5 text-[11px] text-dim hover:text-ink"
-          >
-            {open ? "收起" : "展开全部"}
-          </button>
-        )}
-        {asked && x.escalation && <EscalationHint id={x.escalation} />}
-      </div>
-    </div>
-  );
-}
-
-/** 请示条目上：还开着就提示去对话里拍板。 */
-function EscalationHint({ id }: { id: string }) {
-  const e = useStore((s) => s.assistant?.escalations?.find((x) => x.id === id));
-  if (!e) return null;
-  if (e.status !== "open") {
-    return (
-      <div className="mt-1 text-[11px] text-dim">
-        {e.status === "answered" ? "你已经拍板了" : "已不再等待"}
-      </div>
-    );
-  }
-  return (
-    <button
-      type="button"
-      onClick={() => void openSecretaryChat()}
-      className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-tone-orange hover:underline"
-    >
-      <HandHelping size={11} />
-      等你拍板 —— 回对话里给个准话
-    </button>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 工单详情：这张工单的来龙去脉
 // ---------------------------------------------------------------------------
 
 function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
