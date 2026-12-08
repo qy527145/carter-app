@@ -37,6 +37,22 @@ pub(crate) fn save_assistant_settings(
     assistant::save_settings(shell.inner(), settings)
 }
 
+/// 测一段**还没保存**的 Jev 判定配置：最小示例事件走一遍完整请求。
+///
+/// 参数直接来自设置页的输入框，不读 `AppSettings` —— 测试按钮的意义在于「先试再存」。
+/// HTTP 错误不算 reject：界面要同时显示实际打到的地址与延迟。
+#[tauri::command]
+pub(crate) async fn test_decision_model(
+    base_url: String,
+    model: String,
+    api_key: String,
+) -> carter_app_core::assistant::decision::TestOutcome {
+    carter_app_core::assistant::decision::test(carter_app_core::assistant::decision::Config::new(
+        &base_url, &model, &api_key,
+    ))
+    .await
+}
+
 #[tauri::command]
 pub(crate) fn save_assistant_source(
     shell: State<'_, Arc<AppShell>>,

@@ -35,11 +35,19 @@ export type AssistantRule = {
   enabled: boolean;
 };
 
+/** 工单判定用哪个引擎：大语言模型，或 Jev 决策模型（`POST /v1/decisions`）。 */
+export type JudgeEngine = "llm" | "jev";
+
 export type AssistantSettings = {
   mode: AssistantMode;
   rules: AssistantRule[];
   scope: string;
   max_running: number;
+  /**
+   * 判定引擎。`llm` 用 `eval_model` 的回落链；`jev` 走应用设置里的
+   * `decision_base_url` / `decision_model`，`eval_model` 不再生效。
+   */
+  judge_engine: JudgeEngine;
   eval_model: string | null;
   work_model: string | null;
   paused: boolean;
@@ -481,6 +489,25 @@ export function newAssistantEpisode(): Promise<void> {
 
 export function saveAssistantSettings(settings: AssistantSettings): Promise<void> {
   return invoke<void>("save_assistant_settings", { settings });
+}
+
+/** 测一段**还没保存**的 Jev 判定配置。失败也带回实际打到的地址与延迟。 */
+export type DecisionTestOutcome = {
+  endpoint: string;
+  model: string;
+  latency_ms: number;
+  ok: boolean;
+  decision: string;
+  reason: string;
+  error: string | null;
+};
+
+export function testDecisionModel(
+  baseUrl: string,
+  model: string,
+  apiKey: string,
+): Promise<DecisionTestOutcome> {
+  return invoke<DecisionTestOutcome>("test_decision_model", { baseUrl, model, apiKey });
 }
 
 export function saveAssistantSource(source: AssistantSource): Promise<void> {

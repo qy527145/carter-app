@@ -38,8 +38,8 @@ use serde::Serialize;
 
 use super::eval::{self, Outcome};
 use super::{
-    Decision, Mode, Settings, Source, State, Ticket, TicketStatus, Verdict, charter, escalation,
-    ledger, new_id, supervise,
+    Decision, JudgeEngine, Mode, Settings, Source, State, Ticket, TicketStatus, Verdict, charter,
+    escalation, ledger, new_id, supervise,
 };
 use crate::protocol::{AppEvent, Command, SessionEvent, now_ms};
 use crate::shell::{AppShell, SessionHandle};

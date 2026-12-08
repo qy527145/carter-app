@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Badge, Banner, Card } from "../../components/ui/Panel";
 import { type ChannelRow, listChannels } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { presetFor } from "../../lib/protocols";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
@@ -13,6 +14,7 @@ import { ProviderEditor } from "./ProviderEditor";
 
 /** 一个渠道卡片。整块可点，点开编辑。 */
 function ChannelCard({ c, onEdit }: { c: ChannelRow; onEdit: () => void }) {
+  const t = useT();
   const preset = presetFor(c.kind);
   return (
     <Card onClick={onEdit} className="space-y-2">
@@ -21,7 +23,7 @@ function ChannelCard({ c, onEdit }: { c: ChannelRow; onEdit: () => void }) {
         {c.is_default && (
           <span className="inline-flex items-center gap-1 text-[10px] text-tone-blue">
             <Star size={10} />
-            默认
+            {t("channels.default")}
           </span>
         )}
         <span className="ml-auto flex items-center gap-1.5">
@@ -39,27 +41,32 @@ function ChannelCard({ c, onEdit }: { c: ChannelRow; onEdit: () => void }) {
         </span>
       </div>
 
-      <div className="mono truncate text-[11px] text-dim" title={c.base_url || "(协议默认)"}>
-        {c.base_url || preset?.defaultBaseUrl || "(协议默认)"}
+      <div
+        className="mono truncate text-[11px] text-dim"
+        title={c.base_url || t("channels.protocolDefault")}
+      >
+        {c.base_url || preset?.defaultBaseUrl || t("channels.protocolDefault")}
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-[11px]">
         {c.has_api_key ? (
           <span className="inline-flex items-center gap-1 text-tone-green">
             <CircleCheck size={11} />
-            密钥已配置
+            {t("channels.keySet")}
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 text-dim">
             <CircleX size={11} />
-            未配置密钥
+            {t("channels.keyMissing")}
           </span>
         )}
         <span className="text-dim" title={c.models.join("\n")}>
-          {c.models.length} 个模型
+          {t("channels.modelCount", { n: c.models.length })}
         </span>
         {c.supported_server_tools.length > 0 && (
-          <span className="text-dim">服务端工具 {c.supported_server_tools.length} 个</span>
+          <span className="text-dim">
+            {t("channels.toolCount", { n: c.supported_server_tools.length })}
+          </span>
         )}
       </div>
 
@@ -69,9 +76,10 @@ function ChannelCard({ c, onEdit }: { c: ChannelRow; onEdit: () => void }) {
         <div className="flex items-start gap-1.5 rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2 py-1.5 text-[11px] leading-relaxed">
           <AlertTriangle size={12} className="icon-optical shrink-0 text-tone-orange" />
           <span>
-            声明了 <span className="mono">{c.unsupported_server_tools.join("、")}</span>，但{" "}
-            <span className="mono">{c.protocol}</span> 没有对应物，
-            <strong className="font-medium">请求时会被丢掉</strong> —— 模型不会真的调用它们。
+            {t("channels.unsupported", {
+              tools: c.unsupported_server_tools.join(", "),
+              protocol: c.protocol,
+            })}
           </span>
         </div>
       )}
@@ -81,34 +89,22 @@ function ChannelCard({ c, onEdit }: { c: ChannelRow; onEdit: () => void }) {
 
 /** 三协议对照。解释了「为什么这个渠道的 web_search 不生效」。 */
 function ProtocolNotes() {
+  const t = useT();
   return (
     <div className="rounded-xl bg-card p-4">
-      <div className="mb-2 text-sm font-medium">三种线协议</div>
+      <div className="mb-2 text-sm font-medium">{t("channels.protocolsTitle")}</div>
       <div className="space-y-2 text-[11px] leading-relaxed text-dim">
-        <div>
-          <span className="mono text-ink">anthropic</span> —— Anthropic Messages。 服务端工具支持
-          web_search / web_fetch / code_execution / computer_use。
-        </div>
-        <div>
-          <span className="mono text-ink">openai_responses</span> —— OpenAI Responses。
-          服务端工具支持 web_search / web_search_preview / code_interpreter / file_search。
-        </div>
-        <div>
-          <span className="mono text-ink">openai_chat</span> —— OpenAI Chat Completions。
-          <strong className="font-medium text-ink">没有任何服务端工具</strong>
-          ，渠道里声明的会被明确报出来并忽略。
-        </div>
-        <div className="pt-1">
-          渠道用的是哪一种由 <span className="mono">kind</span> 决定； kind 可以是别名（
-          <span className="mono">deepseek</span>、<span className="mono">ollama</span>…），carter
-          会把它映射到上面三种之一， 并补上默认地址。
-        </div>
+        <div>{t("channels.protocol.anthropic")}</div>
+        <div>{t("channels.protocol.responses")}</div>
+        <div>{t("channels.protocol.chat")}</div>
+        <div className="pt-1">{t("channels.protocol.kind")}</div>
       </div>
     </div>
   );
 }
 
 export function ChannelsPage() {
+  const t = useT();
   const state = useAsync(listChannels, []);
   const [editing, setEditing] = useState<string | null | undefined>(undefined);
   const appInfo = useStore((s) => s.appInfo);
@@ -119,30 +115,16 @@ export function ChannelsPage() {
         <PageTitle id="channels" fallback="渠道" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
-          新建渠道
+          {t("channels.new")}
         </Button>
       </div>
 
       <PageIntro>
-        渠道写在 <span className="mono">{appInfo?.config_path ?? "~/.carter/config.toml"}</span> 的{" "}
-        <span className="mono">[providers.*]</span> 下。这里改完
-        <strong className="font-medium text-ink">会保留文件里的注释与 </strong>
-        <span className="mono">{"${环境变量}"}</span>
-        <strong className="font-medium text-ink"> 引用</strong>，只动你改过的那几个键。
+        {t("channels.intro", { path: appInfo?.config_path ?? "~/.carter/config.toml" })}
       </PageIntro>
 
       <div className="space-y-2">
-        <AsyncBody
-          state={state}
-          empty={
-            <>
-              还没有配置任何渠道。
-              <br />
-              点右上角「新建渠道」，或者在配置文件里加一段{" "}
-              <span className="mono">[providers.名字]</span>。
-            </>
-          }
-        >
+        <AsyncBody state={state} empty={<>{t("channels.empty")}</>}>
           {(channels: ChannelRow[]) => (
             <>
               {channels.map((c) => (
@@ -161,9 +143,7 @@ export function ChannelsPage() {
 
       {state.loading === false && state.data?.length === 0 && (
         <div className="mt-4">
-          <Banner kind="info">
-            没有渠道时无法新建会话 —— 会话要挑一个模型，而模型挂在渠道下。
-          </Banner>
+          <Banner kind="info">{t("channels.noChannelHint")}</Banner>
         </div>
       )}
 

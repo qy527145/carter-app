@@ -58,6 +58,8 @@ import { ContextPanel } from "./ContextPanel";
 
 import { builtinOf, focusEnd, runBuiltin } from "./composer/builtins";
 import { MessageImages, Thumb } from "./composer/images";
+import { VoiceButton } from "./composer/VoiceButton";
+import { VoiceStatus } from "./composer/VoiceStatus";
 import { COMMAND_ICONS, type MenuItem, Popup, type Tone } from "./composer/menu";
 
 export { MessageImages };
@@ -137,6 +139,9 @@ export function Composer() {
   const recorderRef = useRef<Recorder | null>(null);
   // 回调里判断「还在不在录」要读当前值，不能读渲染时闭包里的 state。
   const recordingRef = useRef(false);
+  // 这一次录音的开始时刻与已转写字数：状态条按它们显示时长/进度。
+  const [voiceStartedAt, setVoiceStartedAt] = useState(0);
+  const [voiceChars, setVoiceChars] = useState(0);
   // 选定的斜杠命令（不带 `/`）。它是一枚整体的标签，不在 `text` 里：
   // 否则退格一下就成了残缺的命令名，还会把菜单重新弹出来。
   const [command, setCommand] = useState<string | null>(null);

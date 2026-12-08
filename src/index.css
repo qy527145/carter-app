@@ -478,6 +478,23 @@ body {
   animation: carter-pop 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
+/* 录音指示点：呼吸而不是闪烁。1.4 s 一个周期、只缩到 0.72 ——
+   长时间录音时它一直在余光里，亮灭式闪烁会打断阅读。 */
+@keyframes carter-live {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.72);
+    opacity: 0.55;
+  }
+}
+.carter-live {
+  animation: carter-live 1400ms var(--ease-in-out) infinite;
+}
+
 /* ==========================================================================
    可折叠区段
    --------------------------------------------------------------------------
@@ -519,6 +536,7 @@ body {
   .carter-modal-body,
   .carter-toast,
   .carter-pop,
+  .carter-live,
   .carter-enter,
   .carter-view,
   .carter-drawer {

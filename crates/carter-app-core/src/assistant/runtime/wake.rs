@@ -223,14 +223,7 @@ async fn judge(
     source: &Source,
     events: &[String],
 ) -> Result<Outcome, String> {
-    let config = shell.config.load_full();
-    let (provider, model) = eval::resolve(&config, settings)?;
-    let raw = eval::judge_call(
-        &*provider,
-        &model,
-        eval::prompt(settings, state, &source.name, events),
-    )
-    .await?;
+    let raw = ask(shell, settings, state, source, events).await?;
     // 用**此刻**的状态校验：模型想的这几秒里，用户可能叫停了它要送进去的那张工单。
     let (stale, outcome) = shell.assistant.read(|s| {
         (
@@ -242,17 +235,36 @@ async fn judge(
     // 只重判一次 —— 再撞上就是又有人动过它，那时按忽略处理也不会差。
     if stale {
         let now = shell.assistant.snapshot();
-        let raw = eval::judge_call(
-            &*provider,
-            &model,
-            eval::prompt(&now.settings, &now, &source.name, events),
-        )
-        .await?;
+        let raw = ask(shell, &now.settings, &now, source, events).await?;
         return Ok(shell
             .assistant
             .read(|s| eval::validate(&raw, &s.settings, s)));
     }
     Ok(outcome)
+}
+
+/// 问一次判定引擎。两个引擎吃同一段提示词、吐同一个 [`eval::Raw`]，之后走同一套校验。
+async fn ask(
+    shell: &Arc<AppShell>,
+    settings: &Settings,
+    state: &State,
+    source: &Source,
+    events: &[String],
+) -> Result<eval::Raw, String> {
+    let prompt = eval::prompt(settings, state, &source.name, events);
+    match settings.judge_engine {
+        JudgeEngine::Llm => {
+            let config = shell.config.load_full();
+            let (provider, model) = eval::resolve(&config, settings)?;
+            eval::judge_call(&*provider, &model, prompt).await
+        }
+        JudgeEngine::Jev => {
+            // 地址与密钥存在应用设置里：与语音转写同一种「用户自己配的外部接口」。
+            let app = crate::app_settings::AppSettings::load();
+            let cfg = crate::assistant::decision::Config::from_settings(&app)?;
+            crate::assistant::decision::call(&cfg, &prompt).await
+        }
+    }
 }
 
 pub(crate) fn record(shell: &Arc<AppShell>, d: Decision) {

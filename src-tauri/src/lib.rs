@@ -299,6 +299,7 @@ pub fn run() {
             // 常驻助理
             get_assistant,
             save_assistant_settings,
+            test_decision_model,
             save_assistant_memory,
             get_assistant_episode,
             save_assistant_source,

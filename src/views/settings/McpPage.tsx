@@ -16,6 +16,7 @@ import {
   type McpServerRow,
   saveMcpServer,
 } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
@@ -32,6 +33,7 @@ function PairEditor({
   onChange: (p: Pair[]) => void;
   keyPlaceholder: string;
 }) {
+  const t = useT();
   return (
     <div className="space-y-1.5">
       {pairs.map((p, i) => (
@@ -48,17 +50,20 @@ function PairEditor({
             mono
             value={p[1]}
             onChange={(e) => onChange(pairs.map((x, j) => (j === i ? [x[0], e.target.value] : x)))}
-            placeholder="值"
+            placeholder={t("common.value")}
             className="flex-1 py-1.5 text-xs"
           />
-          <IconButton title="移除这一行" onClick={() => onChange(pairs.filter((_, j) => j !== i))}>
+          <IconButton
+            title={t("mcp.removeRow")}
+            onClick={() => onChange(pairs.filter((_, j) => j !== i))}
+          >
             <X size={12} />
           </IconButton>
         </div>
       ))}
       <Button size="sm" onClick={() => onChange([...pairs, ["", ""]])}>
         <Plus size={12} />
-        添加一项
+        {t("mcp.addPair")}
       </Button>
     </div>
   );
@@ -71,6 +76,7 @@ function McpEditor({
   editing: McpServerRow | null;
   onClose: (changed: boolean) => void;
 }) {
+  const t = useT();
   const [name, setName] = useState(editing?.name ?? "");
   const [enabled, setEnabled] = useState(editing?.enabled ?? true);
   const [transport, setTransport] = useState(editing?.transport ?? "stdio");
@@ -114,44 +120,44 @@ function McpEditor({
 
   return (
     <Modal
-      title={editing ? `编辑 MCP server · ${editing.name}` : "添加 MCP server"}
+      title={editing ? t("mcp.editTitle", { name: editing.name }) : t("mcp.addTitle")}
       onClose={() => onClose(false)}
       width={560}
       footer={
         <>
           <Button onClick={() => onClose(false)} disabled={saving}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button variant="primary" onClick={submit} disabled={!valid || saving}>
-            {saving ? "保存中…" : "保存"}
+            {saving ? t("common.saving") : t("common.save")}
           </Button>
         </>
       }
     >
-      <Field label="名称" hint="只能用字母、数字、-、_">
+      <Field label={t("mcp.name")} hint={t("mcp.nameHint")}>
         <Input
           mono
           value={name}
           onChange={(e) => setName(e.target.value)}
           disabled={editing !== null}
-          placeholder="例如 fs、github"
+          placeholder={t("mcp.namePlaceholder")}
         />
       </Field>
 
-      <Field label="传输方式">
+      <Field label={t("mcp.transport")}>
         <Segmented
           value={transport}
           onChange={setTransport}
           options={[
-            { id: "stdio", label: "stdio（本地子进程）" },
-            { id: "http", label: "http（远程）" },
+            { id: "stdio", label: t("mcp.stdio") },
+            { id: "http", label: t("mcp.http") },
           ]}
         />
       </Field>
 
       {isStdio ? (
         <>
-          <Field label="command" hint="必填">
+          <Field label="command" hint={t("common.required")}>
             <Input
               mono
               value={command}
@@ -159,7 +165,7 @@ function McpEditor({
               placeholder="npx"
             />
           </Field>
-          <Field label="args" hint="一行一个">
+          <Field label="args" hint={t("mcp.argsHint")}>
             <textarea
               value={args}
               onChange={(e) => setArgs(e.target.value)}
@@ -168,13 +174,13 @@ function McpEditor({
               className="carter-field mono w-full resize-y rounded-md border border-edge bg-base px-3 py-2 text-sm text-ink outline-none transition-[border-color,box-shadow] placeholder:text-dim"
             />
           </Field>
-          <Field label="环境变量 env" hint="键值对">
-            <PairEditor pairs={env} onChange={setEnv} keyPlaceholder="变量名" />
+          <Field label={t("mcp.env")} hint={t("mcp.pairs")}>
+            <PairEditor pairs={env} onChange={setEnv} keyPlaceholder={t("mcp.envKey")} />
           </Field>
         </>
       ) : (
         <>
-          <Field label="url" hint="必填">
+          <Field label="url" hint={t("common.required")}>
             <Input
               mono
               value={url}
@@ -182,8 +188,8 @@ function McpEditor({
               placeholder="https://mcp.example.com/sse"
             />
           </Field>
-          <Field label="请求头 headers" hint="键值对">
-            <PairEditor pairs={headers} onChange={setHeaders} keyPlaceholder="头名" />
+          <Field label={t("mcp.headers")} hint={t("mcp.pairs")}>
+            <PairEditor pairs={headers} onChange={setHeaders} keyPlaceholder={t("mcp.headerKey")} />
           </Field>
         </>
       )}
@@ -195,18 +201,16 @@ function McpEditor({
           onChange={(e) => setEnabled(e.target.checked)}
           className="h-3.5 w-3.5 accent-[var(--accent)]"
         />
-        启用这个 server
+        {t("mcp.enable")}
       </label>
 
-      <Banner kind="info">
-        MCP server 是在<strong className="font-medium">会话建立时</strong>连的。
-        改完要新开一个会话才会生效 —— 正在跑的对话不会中途重连。
-      </Banner>
+      <Banner kind="info">{t("mcp.sessionNote")}</Banner>
     </Modal>
   );
 }
 
 export function McpPage() {
+  const t = useT();
   const state = useAsync(listMcpServers, []);
   const [editing, setEditing] = useState<McpServerRow | null | undefined>(undefined);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -217,26 +221,14 @@ export function McpPage() {
         <PageTitle id="mcp" fallback="MCP" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
-          添加 server
+          {t("mcp.addServer")}
         </Button>
       </div>
 
-      <PageIntro>
-        写在配置的 <span className="mono">[mcp.servers.*]</span> 下。server 提供的工具会在
-        会话建立时并入工具池，与内置工具共用一个命名空间。
-      </PageIntro>
+      <PageIntro>{t("mcp.intro")}</PageIntro>
 
       <div className="space-y-2">
-        <AsyncBody
-          state={state}
-          empty={
-            <>
-              没有配置 MCP server。
-              <br />
-              点右上角「添加 server」。stdio 跑本地子进程，http 连远程端点。
-            </>
-          }
-        >
+        <AsyncBody state={state} empty={<>{t("mcp.empty")}</>}>
           {(servers: McpServerRow[]) => (
             <>
               {servers.map((s) => (
@@ -245,12 +237,12 @@ export function McpPage() {
                     <Server size={13} className="shrink-0 text-tone-blue" />
                     <span className="text-sm font-medium text-ink">{s.name}</span>
                     <Badge>{s.transport}</Badge>
-                    {!s.enabled && <Badge tone="orange">已停用</Badge>}
+                    {!s.enabled && <Badge tone="orange">{t("common.disabled")}</Badge>}
                     <span className="ml-auto flex shrink-0 items-center gap-1">
-                      <IconButton title="编辑" onClick={() => setEditing(s)}>
+                      <IconButton title={t("common.edit")} onClick={() => setEditing(s)}>
                         <Pencil size={12} />
                       </IconButton>
-                      <IconButton title="删除" onClick={() => setConfirming(s.name)}>
+                      <IconButton title={t("common.delete")} onClick={() => setConfirming(s.name)}>
                         <Trash size={12} />
                       </IconButton>
                     </span>
@@ -285,21 +277,17 @@ export function McpPage() {
 
       {confirming && (
         <ConfirmDialog
-          title="删除 MCP server"
+          title={t("mcp.deleteTitle")}
           danger
-          confirmLabel="确认删除"
-          message={
-            <>
-              将从配置里移除 <span className="mono text-ink">[mcp.servers.{confirming}]</span>。
-            </>
-          }
+          confirmLabel={t("common.confirmDelete")}
+          message={<>{t("mcp.deleteMessage", { name: confirming })}</>}
           onCancel={() => setConfirming(null)}
           onConfirm={() => {
             const name = confirming;
             setConfirming(null);
             deleteMcpServer(name)
               .then(() => {
-                toastOk(`已删除 ${name}`);
+                toastOk(t("mcp.deleted", { name }));
                 state.reload();
               })
               .catch(toastError);

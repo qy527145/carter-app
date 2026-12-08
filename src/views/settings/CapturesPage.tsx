@@ -9,6 +9,7 @@ import { Button } from "../../components/ui/Button";
 import { Card, ConfirmDialog, Section } from "../../components/ui/Panel";
 import { captureUsage, clearCaptures } from "../../lib/api";
 import { fmtBytes } from "../../lib/format";
+import { useT } from "../../lib/i18n";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
@@ -18,12 +19,15 @@ export function CapturesPage() {
   const [confirming, setConfirming] = useState(false);
   const [clearing, setClearing] = useState(false);
 
+  const t = useT();
   async function clear() {
     setClearing(true);
     try {
       const freed = await clearCaptures();
       toastOk(
-        freed.files > 0 ? `已清理 ${fmtBytes(freed.bytes)} 的报文记录` : "没有可清理的报文记录",
+        freed.files > 0
+          ? t("captures.cleared", { size: fmtBytes(freed.bytes) })
+          : t("captures.nothing"),
       );
       setConfirming(false);
     } catch (e) {
@@ -39,15 +43,9 @@ export function CapturesPage() {
     <>
       <PageTitle id="captures" fallback="报文" className="mb-4" />
 
-      <PageIntro>
-        对话右侧的报文面板能查到每次模型调用的
-        <strong className="font-medium text-ink">原始 HTTP 报文</strong>
-        。这些记录按会话存在 <span className="mono">~/.carter-app/captures/</span>
-        ，每次请求都带着当时的完整上下文，所以只增不减 —— 长会话一条就可能有几百 MB。
-        删除会话时会一并删掉它的报文记录。
-      </PageIntro>
+      <PageIntro>{t("captures.intro")}</PageIntro>
 
-      <Section title="磁盘占用">
+      <Section title={t("captures.disk")}>
         <Card>
           <AsyncBody state={usage} empty={null}>
             {(u) => (
@@ -55,12 +53,12 @@ export function CapturesPage() {
                 <div className="min-w-0">
                   <div className="text-sm text-ink">{fmtBytes(u.bytes)}</div>
                   <div className="mt-0.5 text-[11px] text-dim">
-                    {u.files > 0 ? `${u.files} 条会话的报文记录` : "还没有报文记录"}
+                    {u.files > 0 ? t("captures.files", { n: u.files }) : t("captures.empty")}
                   </div>
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
                   <Button size="sm" variant="ghost" onClick={usage.reload}>
-                    刷新
+                    {t("captures.refresh")}
                   </Button>
                   <Button
                     size="sm"
@@ -68,7 +66,7 @@ export function CapturesPage() {
                     disabled={u.files === 0}
                     onClick={() => setConfirming(true)}
                   >
-                    清理全部
+                    {t("captures.clearAll")}
                   </Button>
                 </div>
               </div>
@@ -79,19 +77,11 @@ export function CapturesPage() {
 
       {confirming && usage.data && (
         <ConfirmDialog
-          title="清理全部报文记录"
+          title={t("captures.clearTitle")}
           danger
           busy={clearing}
-          confirmLabel={`清理 ${fmtBytes(usage.data.bytes)}`}
-          message={
-            <>
-              将删除全部 {usage.data.files} 条会话的报文记录，
-              <strong className="font-medium">不可恢复</strong>。
-              <br />
-              对话历史不受影响，只是这些历史回答的「查看报文」不再有内容；
-              正在进行的请求会照常记录。
-            </>
-          }
+          confirmLabel={t("captures.clearLabel", { size: fmtBytes(usage.data.bytes) })}
+          message={<>{t("captures.clearMessage", { n: usage.data.files })}</>}
           onConfirm={() => void clear()}
           onCancel={() => setConfirming(false)}
         />

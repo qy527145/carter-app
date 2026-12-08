@@ -92,6 +92,14 @@ pub struct AppSettings {
     pub stt_model: String,
     /// 转写接口的密钥。留空表示不需要（本地服务常常如此）。
     pub stt_api_key: String,
+    /// Jev 决策模型的接口地址（`POST …/v1/decisions`）。空 = 没配，判定页会提示。
+    ///
+    /// 与语音转写同为「用户自己配的外部接口」：转弯写在页面上，不经过本应用中转。
+    pub decision_base_url: String,
+    /// Jev 的模型名。默认 `decision-model-preview`。
+    pub decision_model: String,
+    /// Jev 接口的密钥。留空表示不需要（本地服务常常如此）。
+    pub decision_api_key: String,
     /// 用户自定义的快捷动作：命令面板里多出这几条，选中就把 `prompt` 填进输入框。
     ///
     /// 这是不给插件执行代码的那条扩展路径：一句话 + 一段提示词，用户能看懂、
@@ -131,6 +139,9 @@ impl Default for AppSettings {
             stt_base_url: String::new(),
             stt_model: "whisper-1".into(),
             stt_api_key: String::new(),
+            decision_base_url: String::new(),
+            decision_model: crate::assistant::decision::DEFAULT_MODEL.into(),
+            decision_api_key: String::new(),
             quick_actions: Vec::new(),
             scene_models: Default::default(),
         }

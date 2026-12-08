@@ -64,6 +64,15 @@ export type AppSettings = {
   /** 转写接口的密钥；本地服务常常不需要，留空即可。 */
   stt_api_key: string;
   /**
+   * Jev 决策模型的接口地址（`POST …/v1/decisions`）。空 = 没配。
+   * 只有工单判定选择「Jev 决策模型」时才会用到。
+   */
+  decision_base_url: string;
+  /** Jev 的模型名，默认 `decision-model-preview`。 */
+  decision_model: string;
+  /** Jev 接口的密钥；本地服务常常不需要，留空即可。 */
+  decision_api_key: string;
+  /**
    * 命令面板里的自定义快捷动作：选中就把 `prompt` 填进输入框（不直接发送）。
    * 这是不执行脚本的那条扩展路径 —— 用户能读懂、能改。
    */

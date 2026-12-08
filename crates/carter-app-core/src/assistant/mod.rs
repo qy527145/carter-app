@@ -48,6 +48,7 @@
 pub mod briefing;
 pub mod charter;
 pub mod chat;
+pub mod decision;
 pub mod escalation;
 pub mod eval;
 pub mod feed;
@@ -97,6 +98,29 @@ pub enum Mode {
     Auto,
 }
 
+/// 工单判定用哪个引擎。
+///
+/// 两个引擎吃同一段提示词、吐同一个决定，之后的校验与执行完全一致 —— 换引擎
+/// 只换「谁来读这些事件」，不换「什么决定算数」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JudgeEngine {
+    /// 大语言模型：按「工单评估」场景的回落链挑一个（见 `scene_models`）。
+    #[default]
+    Llm,
+    /// Jev 决策模型：`POST …/v1/decisions`，地址与模型在应用设置里配。
+    Jev,
+}
+
+impl JudgeEngine {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Llm => "大语言模型",
+            Self::Jev => "Jev 决策模型",
+        }
+    }
+}
+
 /// 一条接单规则。`instruction` 是写给模型看的一段话。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Rule {
@@ -129,8 +153,10 @@ pub struct Settings {
     pub scope: String,
     /// 同时最多几张工单在跑。多出来的排队。
     pub max_running: u32,
+    /// 判定用哪个引擎。默认大语言模型；换成 Jev 时 `eval_model` 不再生效。
+    pub judge_engine: JudgeEngine,
     /// 评估用的模型：`@main` / `@fast` / `渠道/显示名`。`None` = 场景默认（副模型）。
-    /// 回落链见 `scene_models`。
+    /// 回落链见 `scene_models`。只在 `judge_engine = llm` 时使用。
     pub eval_model: Option<String>,
     /// 执行工单用的模型，取值同上。`None` = 场景默认（主模型）。
     pub work_model: Option<String>,
@@ -258,6 +284,7 @@ impl Default for Settings {
             rules: Vec::new(),
             scope: DEFAULT_SCOPE.to_string(),
             max_running: 2,
+            judge_engine: JudgeEngine::Llm,
             eval_model: None,
             work_model: None,
             paused: false,
