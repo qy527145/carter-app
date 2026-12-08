@@ -352,6 +352,7 @@ pub fn run() {
             read_image,
             preview_file,
             file_diff,
+            revert_file,
             change_rules,
             // 报文检视
             list_exchanges,

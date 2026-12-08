@@ -115,3 +115,21 @@ pub(crate) async fn file_diff(
         reason: "计算 diff 失败".into(),
     })
 }
+
+/// 把一个文件恢复到本轮开始之前（见 core 的 `changes::revert_file`）。
+///
+/// `spawn_blocking`：要起 git 进程并写文件。失败的原因原样返回 —— 「没有基线」
+/// 与「路径越界」是用户要能看懂的两句不同的话。
+#[tauri::command]
+pub(crate) async fn revert_file(
+    session_id: String,
+    since: u32,
+    cwd: String,
+    path: String,
+) -> Result<carter_app_core::RevertOutcome, String> {
+    tokio::task::spawn_blocking(move || {
+        carter_app_core::changes::revert_file(&session_id, since, std::path::Path::new(&cwd), &path)
+    })
+    .await
+    .map_err(|e| format!("撤回失败：{e}"))?
+}

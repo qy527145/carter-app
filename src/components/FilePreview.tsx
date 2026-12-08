@@ -16,18 +16,25 @@ import {
   FileText,
   FolderOpen,
   LoaderCircle,
+  RotateCcw,
   TriangleAlert,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { type FileDiff, fileDiff, type FilePreview as Preview, previewFile } from "../lib/api";
+import {
+  type FileDiff,
+  fileDiff,
+  type FilePreview as Preview,
+  previewFile,
+  revertFile,
+} from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { fmtBytes, relTime } from "../lib/format";
-import { TOAST_MS, toastError } from "../lib/toast";
+import { TOAST_MS, toastError, toastOk } from "../lib/toast";
 import { HtmlFrame, isHtmlFile, isSvgPath, SvgCanvas } from "./Media";
 import { Button } from "./ui/Button";
 import { Segmented } from "./ui/Input";
-import { Modal } from "./ui/Panel";
+import { ConfirmDialog, Modal } from "./ui/Panel";
 
 /** 路径的末段，用作弹窗标题。 */
 function baseName(path: string): string {
@@ -137,6 +144,10 @@ export function FilePreviewModal({
   // 「复制内容」按一下就变对勾，2.5 秒后自己复位。比弹一条 toast 克制 ——
   // 反馈发生在手指落下的那个点上，不用把视线挪到右上角。
   const [copied, setCopied] = useState(false);
+  // 撤回：先问一句（它真的会动磁盘上的文件），成功后把预览与 diff 重新拉一遍。
+  const [confirmRevert, setConfirmRevert] = useState(false);
+  const [reverting, setReverting] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!copied) return;
@@ -144,6 +155,8 @@ export function FilePreviewModal({
     return () => clearTimeout(t);
   }, [copied]);
 
+  // `reload` 只是「撤回之后重新拉一遍」的触发信号，正文不直接读它。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 同上一句
   useEffect(() => {
     let cancelled = false;
     setPreview(null);
@@ -160,8 +173,9 @@ export function FilePreviewModal({
     return () => {
       cancelled = true;
     };
-  }, [cwd, path]);
+  }, [cwd, path, reload]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload 是「撤回后重算」的触发信号
   useEffect(() => {
     setDiff(null);
     setTab("diff");
@@ -182,7 +196,7 @@ export function FilePreviewModal({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, since, cwd, path]);
+  }, [sessionId, since, cwd, path, reload]);
 
   // 没有可用 diff 时不要停在空页面上 —— 直接落到「当前内容」。
   useEffect(() => {
@@ -236,6 +250,16 @@ export function FilePreviewModal({
             <Button size="sm" onClick={() => openPath(absolute).catch(toastError)}>
               <ExternalLink size={12} />
               用默认应用打开
+            </Button>
+          )}
+          {diffUsable && (
+            <Button
+              size="sm"
+              title="把这个文件恢复到统计起点那一轮开始之前"
+              onClick={() => setConfirmRevert(true)}
+            >
+              <RotateCcw size={12} />
+              撤回改动
             </Button>
           )}
           <Button size="sm" variant="primary" onClick={onClose}>
@@ -370,6 +394,36 @@ export function FilePreviewModal({
             <Notice kind="error">读不了这个文件：{preview.message}</Notice>
           )}
         </>
+      )}
+
+      {confirmRevert && (
+        <ConfirmDialog
+          title="撤回这个文件的改动"
+          danger
+          busy={reverting}
+          confirmLabel="撤回"
+          message={
+            <>
+              把 <span className="mono text-ink">{path}</span> 恢复到统计起点那一轮开始之前的样子 ——
+              起点以来对它做的修改都会被覆盖；这一轮才新建的文件会直接被删掉。 这一步不经过
+              git，无法撤销。
+            </>
+          }
+          onCancel={() => setConfirmRevert(false)}
+          onConfirm={async () => {
+            setReverting(true);
+            try {
+              const outcome = await revertFile(sessionId, since, cwd, path);
+              toastOk(outcome === "removed" ? "已删除（本轮新建的文件）" : "已恢复到本轮开始前");
+              setConfirmRevert(false);
+              setReload((n) => n + 1);
+            } catch (e) {
+              toastError(e);
+            } finally {
+              setReverting(false);
+            }
+          }}
+        />
       )}
     </Modal>
   );

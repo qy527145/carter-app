@@ -33,6 +33,13 @@
 //!
 //! diff 在用户点开预览时才计算（见 [`diff_for`]），事件与落盘只带路径与基线 SHA。
 //!
+//! ## 撤回
+//!
+//! 有基线就能把单个文件恢复到「本轮开始之前」：[`revert_file`] 从基线那个提交里
+//! 取出该文件的原始字节写回去；基线里本来没有这个文件（本轮新建的）就删掉它。
+//! 只做单文件、只回退到基线 —— 逐块接受/回滚要维护一份 hunk 级别的补丁，
+//! 而基线本身已经是完整快照，按文件粒度足够覆盖「这一处改坏了」这个场景。
+//!
 //! ## 边界
 //!
 //! * 只覆盖**会话 cwd 之下**。写到 `/tmp`、cwd 之外的路径看不见 —— 那部分由前端
@@ -284,6 +291,11 @@ fn in_git_repo(cwd: &Path) -> bool {
 
 /// 跑一条 git 命令，成功则返回 stdout（去掉尾部空白）。
 fn git(cwd: &Path, args: &[&str]) -> Option<String> {
+    git_bytes(cwd, args).map(|b| String::from_utf8_lossy(&b).trim().to_string())
+}
+
+/// 同上，但保留原始字节 —— 恢复文件内容时不能用 `git()`：它会把尾部换行 trim 掉。
+fn git_bytes(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
     if !git_available() {
         return None;
     }
@@ -298,9 +310,7 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
     #[cfg(windows)]
     crate::platform::hide_console(&mut cmd);
     let out = cmd.output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    out.status.success().then_some(out.stdout)
 }
 
 /// 轮首基线：当前工作区的一个提交 SHA；不是 git 仓库 / git 不可用时为 `None`。
@@ -676,6 +686,83 @@ pub fn diff_for(session_id: &str, since: u32, cwd: &Path, raw_path: &str) -> Fil
         text,
         truncated,
     }
+}
+
+// ---------------------------------------------------------------------------
+// 撤回
+// ---------------------------------------------------------------------------
+
+/// 撤回的结果。界面上两种说法的差别很大 —— 「恢复成原来的样子」和「把这个新文件删了」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevertOutcome {
+    /// 基线里有这个文件，已按基线内容写回。
+    Restored,
+    /// 基线里没有这个文件 —— 它是这一轮新建的，撤回即删除。
+    Removed,
+}
+
+/// 把 `raw_path` 恢复到第 `since` 轮**开始之前**的样子。
+///
+/// 基线取法与 [`diff_for`] 一致：`since` 及之后最早那条带基线的记录。
+/// 用的是 `git show <基线>:<路径>` 而不是 `git checkout` —— checkout 会顺带覆盖
+/// 索引里的状态，而这里只该动工作区里这一个文件。
+///
+/// 不做逐块回滚：hunk 级补丁要维护一份可重放的偏移表，而「这一处改坏了」在
+/// 文件粒度上已经能解决，剩下的交给用户自己的 git。
+pub fn revert_file(
+    session_id: &str,
+    since: u32,
+    cwd: &Path,
+    raw_path: &str,
+) -> Result<RevertOutcome, String> {
+    let path = raw_path.trim().replace('\\', "/");
+    if path.is_empty() {
+        return Err("没有指定文件".into());
+    }
+    let rel = Path::new(&path);
+    // 只认工作目录下的普通相对路径：`..`、绝对路径、盘符一概不接，
+    // 否则这个命令就成了「把 ~/.ssh/id_rsa 写回去」的入口。
+    if rel.is_absolute()
+        || !rel
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err("只能撤回会话工作目录里的文件".into());
+    }
+
+    let records: Vec<TurnFiles> = load(session_id)
+        .into_iter()
+        .filter(|t| t.turn >= since)
+        .collect();
+    let Some(baseline) = records.into_iter().find_map(|t| t.baseline) else {
+        return Err(
+            "没有 git 基线（工作目录不在 git 仓库里，或 git 不可用），恢复不了本轮开始前的样子"
+                .into(),
+        );
+    };
+
+    let target = cwd.join(&path);
+    let at_baseline = format!("{baseline}:{path}");
+
+    // 基线里查不到这个文件 = 它是这一轮才出现的，撤回就是把它删掉。
+    if git(cwd, &["cat-file", "-e", &at_baseline]).is_none() {
+        return match std::fs::remove_file(&target) {
+            Ok(()) => Ok(RevertOutcome::Removed),
+            // 已经没了：撤回的结果就是「不存在」，照样算成功。
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(RevertOutcome::Removed),
+            Err(e) => Err(format!("删不掉 {}：{e}", target.display())),
+        };
+    }
+
+    // 原始字节，不走 `git()` —— 它会把尾部的换行 trim 掉，写回去就少一个字节。
+    let bytes = git_bytes(cwd, &["show", &at_baseline])
+        .ok_or_else(|| format!("从基线里读不出 {path}"))?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("建目录失败：{e}"))?;
+    }
+    std::fs::write(&target, bytes).map_err(|e| format!("写 {} 失败：{e}", target.display()))?;
+    Ok(RevertOutcome::Restored)
 }
 
 // ---------------------------------------------------------------------------
@@ -1337,6 +1424,82 @@ mod tests {
             other => panic!("未跟踪文件应当是整段新增：{other:?}"),
         }
         assert!(matches!(no_base, FileDiff::Unavailable { .. }));
+    }
+
+    /// 撤回一个文件：跟踪过的按基线字节写回（尾部换行不能少），本轮新建的删掉。
+    #[test]
+    fn reverting_restores_tracked_bytes_and_removes_new_files() {
+        let _g = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let home = tmp_dir("reverthome");
+        let prev = std::env::var_os("CARTER_APP_HOME");
+        // SAFETY: 与其它改进程级环境变量的测试共用 paths::ENV_LOCK。
+        unsafe { std::env::set_var("CARTER_APP_HOME", &home) };
+
+        let out = (|| {
+            let repo = tmp_dir("revertrepo");
+            let ok = |args: &[&str]| {
+                Command::new("git")
+                    .arg("-C")
+                    .arg(&repo)
+                    .args(args)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+            };
+            if !ok(&["init", "-q"]) || !ok(&["config", "user.email", "t@example.com"]) {
+                return None;
+            }
+            ok(&["config", "user.name", "t"]);
+            std::fs::write(repo.join("a.txt"), "one\n\n").unwrap();
+            ok(&["add", "a.txt"]);
+            ok(&["commit", "-qm", "init"]);
+
+            let baseline = git_baseline(&repo).expect("基线");
+            std::fs::write(repo.join("a.txt"), "one\ntwo\n").unwrap();
+            std::fs::write(repo.join("b.txt"), "brand new\n").unwrap();
+            record(
+                "sess-revert",
+                3,
+                &["a.txt".to_string(), "b.txt".to_string()],
+                Some(&baseline),
+            )
+            .unwrap();
+
+            let restored = revert_file("sess-revert", 3, &repo, "a.txt").unwrap();
+            let after = std::fs::read_to_string(repo.join("a.txt")).unwrap();
+            let removed = revert_file("sess-revert", 3, &repo, "b.txt").unwrap();
+            let gone = !repo.join("b.txt").exists();
+
+            // 路径越界、没有基线：都拒绝，且不碰文件。
+            let escape = revert_file("sess-revert", 3, &repo, "../escape.txt");
+            let absolute = revert_file("sess-revert", 3, &repo, "/etc/passwd");
+            let no_base = revert_file("sess-nobase", 1, &repo, "a.txt");
+
+            let result = (restored, after, removed, gone, escape, absolute, no_base);
+            std::fs::remove_dir_all(&repo).ok();
+            Some(result)
+        })();
+
+        match prev {
+            Some(v) => unsafe { std::env::set_var("CARTER_APP_HOME", v) },
+            None => unsafe { std::env::remove_var("CARTER_APP_HOME") },
+        }
+        let _ = std::fs::remove_dir_all(&home);
+
+        let Some((restored, after, removed, gone, escape, absolute, no_base)) = out else {
+            return; // 没装 git，跳过
+        };
+        assert_eq!(restored, RevertOutcome::Restored);
+        assert_eq!(after, "one\n\n", "要逐字节恢复，尾部空行不能丢");
+        assert_eq!(removed, RevertOutcome::Removed);
+        assert!(gone, "本轮新建的文件撤回后应当不存在");
+        assert!(escape.is_err(), "`..` 不该被接受");
+        assert!(absolute.is_err(), "绝对路径不该被接受");
+        assert!(no_base.is_err(), "没有基线要明确报错");
     }
 
     /// 测试辅助：直接跑 `git diff`，绕开落盘记录。

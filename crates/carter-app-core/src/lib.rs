@@ -72,7 +72,7 @@ pub use capture::{CaptureHook, CaptureStore, CaptureUsage, ExchangeBrief, Exchan
 /// 长任务目标的数据类型就是 carter 的那份（状态机、持久化、决策都在 carter）。
 pub use carter::goal::{self, Goal, GoalStatus};
 pub use catalog::{CatalogEntry, CatalogHit, MetaMatch, ModelRow};
-pub use changes::{FileDiff, TurnFiles};
+pub use changes::{FileDiff, RevertOutcome, TurnFiles};
 pub use config_edit::{McpDraft, ModelDraft, ProviderDetail, ProviderDraft};
 pub use connectors::{AuthState, CliState, ConnectorRow, SkillState};
 pub use input::{CommandRow, FileKind};

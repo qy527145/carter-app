@@ -74,6 +74,23 @@ export function fileDiff(
   return invoke<FileDiff>("file_diff", { sessionId, since, cwd, path });
 }
 
+/**
+ * 把一个文件恢复到第 `since` 轮开始之前。
+ *
+ * `restored` = 按基线内容写回；`removed` = 这轮新建的，已删除。没有基线时
+ * 会 reject，错误文案后端已经写成一句人话，直接展示即可。
+ */
+export type RevertOutcome = "restored" | "removed";
+
+export function revertFile(
+  sessionId: string,
+  since: number,
+  cwd: string,
+  path: string,
+): Promise<RevertOutcome> {
+  return invoke<RevertOutcome>("revert_file", { sessionId, since, cwd, path });
+}
+
 /** 变更条的固定忽略名单。设置页展示用，真实来源在 core 里。 */
 export type ChangeRules = { dirs: string[]; files: string[] };
 
