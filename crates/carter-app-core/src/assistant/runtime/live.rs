@@ -1,4 +1,5 @@
 use super::*;
+use crate::session::SessionOptions;
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
