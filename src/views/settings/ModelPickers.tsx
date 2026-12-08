@@ -40,17 +40,17 @@ import {
 import { capabilityLabel, fmtPrice, fmtTokens } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 
-/** 匹配可靠度的中文标签与色调。`none` 不在这里 —— 那种行不该被默认勾上。 */
+/** 匹配可靠度的词典 key。`none` 不在这里 —— 那种行不该被默认勾上。 */
 export function matchLabel(kind: string): string {
   switch (kind) {
     case "exact":
-      return "同名";
+      return "pickers.match.same";
     case "alias":
-      return "推断";
+      return "pickers.match.inferred";
     case "reseller":
-      return "转售条目";
+      return "pickers.match.resold";
     default:
-      return "未匹配";
+      return "pickers.match.none";
   }
 }
 

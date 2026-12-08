@@ -38,6 +38,7 @@ import {
   jevConfigured,
   llmChoiceLabel,
 } from "../../lib/decisionEngine";
+import { useT } from "../../lib/i18n";
 import { displayName, useModelCatalog } from "../../lib/modelLabel";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
@@ -49,23 +50,21 @@ const ENGINES: JudgeEngine[] = ["llm", "jev"];
 
 /** 判定结果在测试按钮下面的说法。与服务端枚举一一对应。 */
 const DECISION_LABEL: Record<string, string> = {
-  accept: "接单",
-  attach: "送进已有工单",
-  ignore: "忽略",
+  accept: "dec.accept",
+  attach: "dec.attach",
+  ignore: "dec.ignore",
 };
 
 export function DecisionPage() {
+  const t = useT();
   const view = useAsync(getAssistant);
 
   return (
     <>
       <PageTitle id="decision" fallback="工单判定" />
-      <PageIntro>
-        观察源出现新事件后，由这里的引擎决定：接单、送进已有工单，还是忽略。两个引擎读
-        同一段提示词、回同一个决定；规则与执行都不变，只换「谁来读这些事件」。
-      </PageIntro>
+      <PageIntro>{t("dec.intro")}</PageIntro>
 
-      <AsyncBody state={view} empty="还没有助理设置">
+      <AsyncBody state={view} empty={t("dec.empty")}>
         {(data) => <Body initial={data.settings} />}
       </AsyncBody>
     </>
@@ -73,6 +72,7 @@ export function DecisionPage() {
 }
 
 function Body({ initial }: { initial: AssistantSettings }) {
+  const t = useT();
   const app = useStore((s) => s.settings);
   const setApp = useStore((s) => s.setSettings);
   const appInfo = useStore((s) => s.appInfo);
@@ -107,7 +107,7 @@ function Body({ initial }: { initial: AssistantSettings }) {
     setBusy(true);
     try {
       await saveAssistantSettings({ ...draft, judge_engine: next });
-      toastOk(`判定引擎已切到${ENGINE_LABEL[next]}`);
+      toastOk(t("dec.engineSwitched", { name: ENGINE_LABEL[next] }));
     } catch (e) {
       setDraft(before);
       toastError(e);
@@ -141,9 +141,7 @@ function Body({ initial }: { initial: AssistantSettings }) {
     setSavingJev(true);
     try {
       await setAppSettings(next);
-      toastOk(
-        next.decision_base_url ? "已保存，下一次判定就会用它" : "已清空，Jev 判定会提示缺地址",
-      );
+      toastOk(next.decision_base_url ? t("dec.jevSaved") : t("dec.jevCleared"));
     } catch (e) {
       setApp(before);
       toastError(e);
@@ -181,9 +179,9 @@ function Body({ initial }: { initial: AssistantSettings }) {
   };
 
   const llmOptions = [
-    { value: "", label: "默认（副模型）" },
-    { value: SCENE_MAIN, label: "主模型" },
-    { value: SCENE_FAST, label: "副模型" },
+    { value: "", label: t("dec.llmDefault") },
+    { value: SCENE_MAIN, label: t("dec.llmMain") },
+    { value: SCENE_FAST, label: t("dec.llmFast") },
     ...models.map((m) => ({
       value: m.reference,
       label: m.label ?? m.reference,
@@ -192,12 +190,14 @@ function Body({ initial }: { initial: AssistantSettings }) {
   ];
 
   const jevState = engineState("jev", draft, app, models);
-  const mainModel = appInfo?.default_model ? displayName(appInfo.default_model, models) : "未配置";
+  const mainModel = appInfo?.default_model
+    ? displayName(appInfo.default_model, models)
+    : t("dec.unconfigured");
 
   return (
     <>
-      <Section title="判定引擎">
-        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="判定引擎">
+      <Section title={t("dec.engineSection")}>
+        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label={t("dec.engine")}>
           {ENGINES.map((id) => {
             const active = draft.judge_engine === id;
             const state = engineState(id, draft, app, models);
@@ -230,13 +230,11 @@ function Body({ initial }: { initial: AssistantSettings }) {
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-medium text-ink">{ENGINE_LABEL[id]}</span>
-                      {active && <Badge tone="blue">使用中</Badge>}
-                      {state.blocked && <Badge tone="orange">缺配置</Badge>}
+                      {active && <Badge tone="blue">{t("dec.inUse")}</Badge>}
+                      {state.blocked && <Badge tone="orange">{t("dec.misconfigured")}</Badge>}
                     </span>
                     <span className="mt-1 block text-[11px] leading-relaxed text-dim">
-                      {id === "llm"
-                        ? "按「工单评估」场景的回落链挑模型，一次无工具的对话调用。"
-                        : "把同一段提示词交给专用决策接口，省一次通用对话调用。"}
+                      {id === "llm" ? t("dec.llmBlurb") : t("dec.jevBlurb")}
                     </span>
                     <span className="mono mt-1 block truncate text-[11px] text-dim/80">
                       {state.text}
@@ -253,22 +251,23 @@ function Body({ initial }: { initial: AssistantSettings }) {
             kind="warn"
             action={
               <Button size="sm" onClick={() => void switchEngine("llm")}>
-                改用大语言模型
+                {t("dec.switchToLlm")}
               </Button>
             }
           >
-            <span className="font-medium">选了 Jev，但还没填接口地址。</span>这段期间观察源的
-            新事件会记成「判断失败」，不会误接单；在下面填好地址并保存就恢复。
+            {t("dec.jevMissingBody")}
           </Banner>
         )}
       </Section>
 
       <Section
-        title="大语言模型"
-        action={draft.judge_engine === "llm" ? <Badge tone="blue">使用中</Badge> : undefined}
+        title={t("dec.llmSection")}
+        action={
+          draft.judge_engine === "llm" ? <Badge tone="blue">{t("dec.inUse")}</Badge> : undefined
+        }
       >
         <Card>
-          <Field label="判定模型" hint="与「场景模型 › 工单评估」是同一项">
+          <Field label={t("dec.judgeModel")} hint={t("dec.judgeModelHint")}>
             <Select
               value={draft.eval_model ?? ""}
               options={llmOptions}
@@ -278,10 +277,11 @@ function Body({ initial }: { initial: AssistantSettings }) {
           </Field>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-dim">
             <span>
-              当前 <span className="text-ink">{llmChoiceLabel(draft, models)}</span>
+              {t("dec.currentBefore")}
+              <span className="text-ink">{llmChoiceLabel(draft, models)}</span>
             </span>
             <span className="text-dim/40">·</span>
-            <span>没指定具体模型时走副模型；副模型不可用才回落到主模型。</span>
+            <span>{t("dec.fallbackNote")}</span>
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-dim">
             判定请求优先用 JSON Schema；渠道不支持就自动退到 JSON mode，再退到纯文本。支持关思考的
@@ -289,24 +289,29 @@ function Body({ initial }: { initial: AssistantSettings }) {
           </p>
           <div className="mt-3 flex flex-wrap gap-1.5">
             <Button size="sm" onClick={() => nav("scenes")}>
-              场景模型
+              {t("dec.scenes")}
             </Button>
             <Button size="sm" onClick={() => nav("channels")}>
-              渠道与模型
+              {t("dec.channels")}
             </Button>
             <Button size="sm" onClick={() => nav("models")}>
-              模型清单
+              {t("dec.modelList")}
             </Button>
           </div>
         </Card>
       </Section>
 
       <Section
-        title="Jev 决策模型"
-        action={draft.judge_engine === "jev" ? <Badge tone="blue">使用中</Badge> : undefined}
+        title={t("dec.jevSection")}
+        action={
+          draft.judge_engine === "jev" ? <Badge tone="blue">{t("dec.inUse")}</Badge> : undefined
+        }
       >
         <Card>
-          <Field label="接口地址" hint={jevConfigured(app) ? "已配置" : "留空 = 不用这个引擎"}>
+          <Field
+            label={t("dec.endpoint")}
+            hint={jevConfigured(app) ? t("dec.configured") : t("dec.endpointHintOff")}
+          >
             <Input
               mono
               value={base}
@@ -321,10 +326,13 @@ function Body({ initial }: { initial: AssistantSettings }) {
             className="mono -mt-1 mb-3 truncate text-[11px] text-dim"
             title={endpoint || undefined}
           >
-            {endpoint ? `POST ${endpoint}` : "还没有地址；Jev 一般挂在 …/v1/decisions"}
+            {endpoint ? `POST ${endpoint}` : t("dec.endpointHint")}
           </div>
 
-          <Field label="模型名" hint={`默认 ${DECISION_MODEL_DEFAULT}`}>
+          <Field
+            label={t("dec.modelName")}
+            hint={t("dec.modelDefault", { model: DECISION_MODEL_DEFAULT })}
+          >
             <Input
               mono
               value={model}
@@ -335,7 +343,7 @@ function Body({ initial }: { initial: AssistantSettings }) {
               placeholder={DECISION_MODEL_DEFAULT}
             />
           </Field>
-          <Field label="API Key" hint="本地服务可留空">
+          <Field label={t("dec.apiKey")} hint={t("dec.apiKeyHint")}>
             <Input
               mono
               type="password"
@@ -344,7 +352,7 @@ function Body({ initial }: { initial: AssistantSettings }) {
                 setKey(e.target.value);
                 setResult(null);
               }}
-              placeholder="留空表示不需要"
+              placeholder={t("dec.apiKeyPlaceholder")}
             />
           </Field>
 
@@ -355,60 +363,58 @@ function Body({ initial }: { initial: AssistantSettings }) {
               disabled={savingJev || !dirty}
               onClick={() => void saveJev()}
             >
-              {savingJev ? "保存中…" : dirty ? "保存" : "已保存"}
+              {savingJev ? t("common.saving") : dirty ? t("common.save") : t("dec.saved")}
             </Button>
             <Button size="sm" disabled={testing || !base.trim()} onClick={() => void runTest()}>
               {testing ? (
                 <>
                   <Loader2 className="mr-1 size-3.5 animate-spin" />
-                  测试中
+                  {t("dec.testing")}
                 </>
               ) : (
-                "测试"
+                t("dec.test")
               )}
             </Button>
-            <span className="text-[11px] text-dim">
-              保存后立刻生效，不用重启。测试用的是输入框里这份，不是已保存的。
-            </span>
+            <span className="text-[11px] text-dim">{t("dec.saveNote")}</span>
           </div>
-          <p className="mt-2 text-[11px] leading-relaxed text-dim/80">
-            事件原文、接单规则与已有工单的标题、状态只发到这个地址；本应用不中转、不落盘。
-          </p>
+          <p className="mt-2 text-[11px] leading-relaxed text-dim/80">{t("dec.privacy")}</p>
 
           {result && <TestResult outcome={result} />}
         </Card>
       </Section>
 
-      <Section title="相关模型">
+      <Section title={t("dec.related")}>
         <Card className="divide-y divide-edge p-0">
           <RoleRow
             icon={<Sparkles size={14} />}
-            name="大语言模型"
+            name={t("dec.role.main")}
             value={mainModel}
-            hint="对话、执行与「大语言模型」判定都从渠道里取"
+            hint={t("dec.role.mainHint")}
             action={
               <Button size="sm" onClick={() => nav("channels")}>
-                配置
+                {t("dec.configure")}
               </Button>
             }
           />
           <RoleRow
             icon={<Mic size={14} />}
-            name="语音模型"
-            value={app.stt_model || "未配置"}
-            hint={app.stt_base_url ? "输入框麦克风已启用" : "留空 = 不显示麦克风"}
+            name={t("dec.role.voice")}
+            value={app.stt_model || t("dec.unconfigured")}
+            hint={app.stt_base_url ? t("dec.role.voiceHint") : t("dec.role.voiceHintOff")}
             action={
               <Button size="sm" onClick={() => nav("voice")}>
-                配置
+                {t("dec.configure")}
               </Button>
             }
           />
           <RoleRow
             icon={<Gavel size={14} />}
-            name="Jev 决策模型"
+            name={t("dec.role.jev")}
             value={app.decision_model || DECISION_MODEL_DEFAULT}
-            hint={jevConfigured(app) ? "接口地址已配置" : "还没有接口地址"}
-            action={<Badge tone={jevConfigured(app) ? undefined : "orange"}>本页配置</Badge>}
+            hint={jevConfigured(app) ? t("dec.role.jevHint") : t("dec.role.jevHintOff")}
+            action={
+              <Badge tone={jevConfigured(app) ? undefined : "orange"}>{t("dec.thisPage")}</Badge>
+            }
           />
         </Card>
       </Section>
@@ -447,8 +453,9 @@ function RoleRow({
 
 /** 测试结果。失败时同时显示实际打到的地址与后端原话。 */
 function TestResult({ outcome }: { outcome: DecisionTestOutcome }) {
-  const decision =
-    DECISION_LABEL[outcome.decision?.trim().toLowerCase()] ?? (outcome.decision || "没给出决定");
+  const t = useT();
+  const key = DECISION_LABEL[outcome.decision?.trim().toLowerCase()];
+  const decision = key ? t(key) : outcome.decision || t("dec.noDecision");
   return (
     <div
       className={`mt-3 rounded-lg px-3 py-2 text-[11px] ${
@@ -456,7 +463,7 @@ function TestResult({ outcome }: { outcome: DecisionTestOutcome }) {
       }`}
     >
       <div className="flex flex-wrap items-baseline gap-2">
-        <span className="font-medium">{outcome.ok ? "接口可用" : "没通"}</span>
+        <span className="font-medium">{outcome.ok ? t("dec.okTitle") : t("dec.failTitle")}</span>
         <span className="text-dim">
           {outcome.model} · {outcome.latency_ms} ms
         </span>
@@ -464,7 +471,9 @@ function TestResult({ outcome }: { outcome: DecisionTestOutcome }) {
       <div className="mono mt-0.5 break-all text-dim">{outcome.endpoint}</div>
       {outcome.ok ? (
         <div className="mt-1">
-          判成「<span className="text-ink">{decision}</span>」
+          {t("dec.verdictBefore")}
+          <span className="text-ink">{decision}</span>
+          {t("dec.verdictAfter")}
           {outcome.reason && <span className="text-dim">：{outcome.reason}</span>}
         </div>
       ) : (
