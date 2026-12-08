@@ -359,6 +359,40 @@ const DICT: Record<string, readonly [string, string]> = {
   "sessions.dirs": ["{n} 个目录", "{n} directories"],
   "sessions.current": ["当前", "Current"],
   "sessions.refresh": ["刷新", "Refresh"],
+  "changes.intro": [
+    "输入框上方的变更条会汇总「到目前为止改了哪些文件」（可随时清空、重新统计）。这份清单来自对工作目录的文件系统监听，不是解析模型调用的参数 —— 所以 bash、脚本、子进程的写入都算在内。下面配置的是清单不看哪些文件；点开清单里的文件还能看到改动 diff。",
+    "The change bar above the composer summarizes which files have changed so far (clear and recount at any time). It comes from watching the working directory, not from parsing model calls — writes by bash, scripts and subprocesses all count. Below you configure which files it ignores; clicking a file shows its diff.",
+  ],
+  "changes.extra": ["额外忽略规则", "Extra ignore rules"],
+  "changes.extraHint": [
+    "一行一条，相对会话的工作目录。含 / 的按相对路径匹配（dist/**）；不含 / 的按任意层级的名字匹配（*.log、__generated__）。以 # 开头的行是注释。",
+    "One per line, relative to the session's working directory. Patterns with / match paths (dist/**); those without match names at any depth (*.log, __generated__). Lines starting with # are comments.",
+  ],
+  "changes.extraPlaceholder": [
+    "# 例如\n*.snap\ncoverage/**\nfixtures/large",
+    "# e.g.\n*.snap\ncoverage/**\nfixtures/large",
+  ],
+  "changes.unsaved": ["未保存", "Unsaved"],
+  "changes.always": ["始终忽略", "Always ignored"],
+  "changes.alwaysHint": [
+    "这些是固定规则，不需要也不能在这里配置。构建产物与依赖目录几乎总是噪音，让每个项目手写一遍没有意义。",
+    "Fixed rules — nothing to configure here. Build output and dependency folders are almost always noise; writing them out per project would be pointless.",
+  ],
+  "changes.dirs": ["目录（任意层级）", "Directories (any depth)"],
+  "changes.files": ["文件名", "File names"],
+  "changes.git": ["gitignore 与本轮 diff", "gitignore and this turn's diff"],
+  "changes.gitHint": [
+    "工作目录在 git 仓库里时，清单会尊重 .gitignore（含嵌套的与全局 excludes）—— 装了 git 就用 git check-ignore 判断，没装则用进程内的同一套 ripgrep 引擎，两种情况下清单一致。",
+    "Inside a git repository the list respects .gitignore (including nested and global excludes) — judged by git check-ignore when git is installed, or by the same in-process ripgrep engine otherwise; both give the same list.",
+  ],
+  "changes.turnHint": [
+    "预览里的「本轮改动」也来自 git：每轮开始时用 git stash create 给当前工作区拍一张快照（只写对象，不动工作区），结束时用 git diff 算这一轮真正改了什么。",
+    "The “this turn” diff also comes from git: at the start of each turn git stash create snapshots the working tree (objects only, nothing is touched), and git diff computes what actually changed.",
+  ],
+  "changes.noGitHint": [
+    "不是 git 仓库、或者本机没装 git 时，清单与文件预览仍然可用，但没有 diff —— 没有基线就还原不了改动前的内容。",
+    "Outside git, or without git installed, the list and file preview still work but there is no diff — without a baseline the previous content cannot be recovered.",
+  ],
   "palette.backToChat": ["回到对话", "Back to chat"],
   "palette.assistant": ["助理", "Assistant"],
   "palette.team": ["团队", "Team"],

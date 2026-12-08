@@ -13,12 +13,14 @@ import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Input";
 import { Card, Section } from "../../components/ui/Panel";
 import { type AppSettings, changeRules, setAppSettings } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 export function ChangesPage() {
+  const t = useT();
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
   const rules = useAsync(changeRules, []);
@@ -59,56 +61,40 @@ export function ChangesPage() {
     <>
       <PageTitle id="changes" fallback="变更" className="mb-4" />
 
-      <PageIntro>
-        输入框上方的变更条会汇总「到目前为止改了哪些文件」（可随时清空、重新统计）。这份清单来自对工作目录的
-        <strong className="font-medium text-ink">文件系统监听</strong>
-        ，不是解析模型调用的参数 —— 所以 <code className="mono">bash</code>、脚本、
-        子进程的写入都算在内。下面配置的是清单
-        <strong className="font-medium text-ink">不看哪些文件</strong>
-        ；点开清单里的文件还能看到改动 diff。
-      </PageIntro>
+      <PageIntro>{t("changes.intro")}</PageIntro>
 
-      <Section title="额外忽略规则">
+      <Section title={t("changes.extra")}>
         <Card>
-          <div className="mb-2 text-xs leading-relaxed text-dim">
-            一行一条，相对会话的工作目录。含 <code className="mono">/</code> 的按相对路径 匹配（
-            <code className="mono">dist/**</code>）；不含 <code className="mono">/</code> 的
-            按任意层级的名字匹配（<code className="mono">*.log</code>、
-            <code className="mono">__generated__</code>）。以 <code className="mono">#</code>{" "}
-            开头的行是注释。
-          </div>
+          <div className="mb-2 text-xs leading-relaxed text-dim">{t("changes.extraHint")}</div>
           <Textarea
             mono
             rows={8}
             value={value}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={"# 例如\n*.snap\ncoverage/**\nfixtures/large"}
+            placeholder={t("changes.extraPlaceholder")}
           />
           <div className="mt-3 flex items-center justify-end gap-2">
-            {dirty && <span className="text-[11px] text-dim">未保存</span>}
+            {dirty && <span className="text-[11px] text-dim">{t("changes.unsaved")}</span>}
             <Button
               variant="primary"
               size="sm"
               disabled={!dirty || saving}
               onClick={() => void save()}
             >
-              {saving ? "保存中…" : "保存"}
+              {saving ? t("common.saving") : t("common.save")}
             </Button>
           </div>
         </Card>
       </Section>
 
-      <Section title="始终忽略">
+      <Section title={t("changes.always")}>
         <Card>
-          <div className="mb-2 text-xs leading-relaxed text-dim">
-            这些是固定规则，不需要也不能在这里配置。构建产物与依赖目录几乎总是噪音，
-            让每个项目手写一遍没有意义。
-          </div>
+          <div className="mb-2 text-xs leading-relaxed text-dim">{t("changes.alwaysHint")}</div>
           <AsyncBody state={rules} empty={null}>
             {(r) => (
               <div className="space-y-2">
                 <div>
-                  <div className="mb-1 text-[11px] text-dim">目录（任意层级）</div>
+                  <div className="mb-1 text-[11px] text-dim">{t("changes.dirs")}</div>
                   <div className="flex flex-wrap gap-1">
                     {r.dirs.map((d) => (
                       <span
@@ -122,7 +108,7 @@ export function ChangesPage() {
                 </div>
                 {r.files.length > 0 && (
                   <div>
-                    <div className="mb-1 text-[11px] text-dim">文件名</div>
+                    <div className="mb-1 text-[11px] text-dim">{t("changes.files")}</div>
                     <div className="flex flex-wrap gap-1">
                       {r.files.map((f) => (
                         <span
@@ -141,27 +127,12 @@ export function ChangesPage() {
         </Card>
       </Section>
 
-      <Section title="gitignore 与本轮 diff">
+      <Section title={t("changes.git")}>
         <Card>
           <div className="space-y-2 text-xs leading-relaxed text-dim">
-            <p>
-              工作目录在 git 仓库里时，清单会尊重 <code className="mono">.gitignore</code>
-              （含嵌套的与全局 excludes）—— 装了 git 就用{" "}
-              <code className="mono">git check-ignore</code> 判断， 没装则用进程内的同一套 ripgrep
-              引擎，两种情况下清单一致。
-            </p>
-            <p>
-              预览里的
-              <strong className="font-medium text-ink">「本轮改动」</strong>
-              也来自 git：每轮开始时用 <code className="mono">git stash create</code>{" "}
-              给当前工作区拍一张快照（只写对象，不动工作区），结束时用{" "}
-              <code className="mono">git diff</code> 算这一轮真正改了什么。
-            </p>
-            <p>
-              不是 git 仓库、或者本机没装 git 时，清单与文件预览仍然可用，但
-              <strong className="font-medium text-ink">没有 diff</strong> ——
-              没有基线就还原不了改动前的内容。
-            </p>
+            <p>{t("changes.gitHint")}</p>
+            <p>{t("changes.turnHint")}</p>
+            <p>{t("changes.noGitHint")}</p>
           </div>
         </Card>
       </Section>
