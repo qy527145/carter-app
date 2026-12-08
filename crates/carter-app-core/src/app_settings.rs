@@ -92,10 +92,24 @@ pub struct AppSettings {
     pub stt_model: String,
     /// 转写接口的密钥。留空表示不需要（本地服务常常如此）。
     pub stt_api_key: String,
+    /// 用户自定义的快捷动作：命令面板里多出这几条，选中就把 `prompt` 填进输入框。
+    ///
+    /// 这是不给插件执行代码的那条扩展路径：一句话 + 一段提示词，用户能看懂、
+    /// 能改，也不会因为装了个动作就把整台机器交出去。
+    pub quick_actions: Vec<QuickAction>,
     /// 场景模型的覆盖：场景 id → `渠道/模型`。只放本应用独有的那几个场景
     /// （助理对话、压缩、标题、记忆候选、记忆整理），见 `scene_models` 模块。
     /// 缺省空 = 全部走回落链。
     pub scene_models: std::collections::BTreeMap<String, String>,
+}
+
+/// 一条自定义快捷动作。`title` 显示在命令面板里，`prompt` 填进输入框。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickAction {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub prompt: String,
 }
 
 impl Default for AppSettings {
@@ -117,6 +131,7 @@ impl Default for AppSettings {
             stt_base_url: String::new(),
             stt_model: "whisper-1".into(),
             stt_api_key: String::new(),
+            quick_actions: Vec::new(),
             scene_models: Default::default(),
         }
     }
@@ -316,6 +331,10 @@ mod tests {
             stt_base_url: "http://127.0.0.1:8080/v1".into(),
             stt_model: "whisper-1".into(),
             stt_api_key: "sk-test".into(),
+            quick_actions: vec![QuickAction {
+                title: "审一遍改动".into(),
+                prompt: "看我这一轮的改动".into(),
+            }],
         };
         s.save_to(&path).unwrap();
 

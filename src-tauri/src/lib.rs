@@ -231,6 +231,7 @@ pub fn run() {
             app_info,
             open_devtools,
             open_session_window,
+            custom_css,
             set_app_settings,
             // 自更新
             check_update,

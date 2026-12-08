@@ -163,3 +163,11 @@ fn percent_encode(s: &str) -> String {
     }
     out
 }
+
+/// 用户自定义样式表（`~/.carter-app/custom.css`）。没有就返回 `None`。
+///
+/// 这是界面的最小扩展点：只覆盖样式、不执行脚本，改坏了删掉文件就恢复原样。
+#[tauri::command]
+pub(crate) fn custom_css() -> Option<String> {
+    std::fs::read_to_string(carter_app_core::paths::custom_css_path()).ok()
+}

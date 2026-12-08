@@ -148,6 +148,12 @@ pub fn settings_path() -> PathBuf {
     app_home().join("settings.json")
 }
 
+/// 用户自己的样式表。存在就被注入到界面里 —— 这是最轻的界面扩展点：
+/// 不执行代码，只覆盖样式，改坏了删掉文件即可。
+pub fn custom_css_path() -> PathBuf {
+    app_home().join("custom.css")
+}
+
 /// 原始报文仓库的根目录。
 pub fn captures_dir() -> PathBuf {
     app_home().join("captures")

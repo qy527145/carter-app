@@ -20,6 +20,7 @@ import {
   Mic,
   Palette,
   Plug,
+  Puzzle,
   Radio,
   Route,
   Server,
@@ -36,6 +37,7 @@ import { CapturesPage } from "./CapturesPage";
 import { ChangesPage } from "./ChangesPage";
 import { ChannelsPage } from "./ChannelsPage";
 import { ConnectorsPage } from "./ConnectorsPage";
+import { ExtensionsPage } from "./ExtensionsPage";
 import { McpPage } from "./McpPage";
 import { MemoryPage } from "./MemoryPage";
 import { ModelsPage } from "./ModelsPage";
@@ -86,6 +88,7 @@ export const GROUPS = [
     key: "app",
     label: "应用",
     tabs: [
+      { id: "extensions", label: "扩展", icon: Puzzle },
       { id: "appearance", label: "外观", icon: Palette },
       { id: "about", label: "关于", icon: Info },
     ],
@@ -223,6 +226,7 @@ export function SettingsPage() {
           {tab === "sessions" && <SessionsPage />}
           {tab === "memory" && <MemoryPage />}
           {tab === "appearance" && <AppearancePage />}
+          {tab === "extensions" && <ExtensionsPage />}
           {tab === "about" && <AboutPage />}
         </div>
       </div>

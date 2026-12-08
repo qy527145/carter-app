@@ -13,7 +13,7 @@ import { SidePanel } from "./components/SidePanel";
 import { StatusBar } from "./components/StatusBar";
 import { ContextMenuProvider } from "./components/ui/ContextMenu";
 import { ToastContainer } from "./components/ui/Toast";
-import { appInfo, createSession, listSessions } from "./lib/api";
+import { appInfo, createSession, customCss, listSessions } from "./lib/api";
 import { useAppEvents } from "./lib/events";
 import { refreshAssistant } from "./lib/sessionOps";
 import { applyTheme } from "./lib/theme";
@@ -85,6 +85,25 @@ export default function App() {
     if (!theme) return;
     return applyTheme(theme);
   }, [theme]);
+
+  // 用户自定义样式：存在就注入，改坏了删掉文件重启即可。
+  useEffect(() => {
+    let tag: HTMLStyleElement | null = null;
+    customCss()
+      .then((css) => {
+        if (!css?.trim()) return;
+        tag = document.createElement("style");
+        tag.id = "carter-custom-css";
+        tag.textContent = css;
+        document.head.appendChild(tag);
+      })
+      .catch(() => {
+        /* 读不到就是没有，不值得打扰用户 */
+      });
+    return () => {
+      tag?.remove();
+    };
+  }, []);
 
   const view = useStore((s) => s.view);
 

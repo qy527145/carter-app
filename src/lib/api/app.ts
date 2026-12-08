@@ -17,6 +17,8 @@ export type ThemePref = "system" | "light" | "dark";
 export type ConversationMode = "detailed" | "compact";
 
 /** `~/.carter-app/settings.json`。**carter CLI 不读它。** */
+export type QuickAction = { title: string; prompt: string };
+
 export type AppSettings = {
   theme: ThemePref;
   /** 界面语言：`zh`（默认）| `en`。只影响本应用文案，不动会话内容。 */
@@ -62,6 +64,11 @@ export type AppSettings = {
   /** 转写接口的密钥；本地服务常常不需要，留空即可。 */
   stt_api_key: string;
   /**
+   * 命令面板里的自定义快捷动作：选中就把 `prompt` 填进输入框（不直接发送）。
+   * 这是不执行脚本的那条扩展路径 —— 用户能读懂、能改。
+   */
+  quick_actions: QuickAction[];
+  /**
    * 场景模型覆盖：场景 id → `渠道/模型`。改动请走 `setSceneModel`（理由同 `skill_roots`）。
    * 只有本应用独有的场景存在这里，普通对话 / 工单的绑定各有去处，见设置 → 场景模型。
    */
@@ -104,6 +111,15 @@ export function appInfo(): Promise<AppInfo> {
 
 export function setAppSettings(settings: AppSettings): Promise<void> {
   return invoke<void>("set_app_settings", { settings });
+}
+
+/**
+ * 用户自定义样式表（`~/.carter-app/custom.css`）。没有文件时是 `null`。
+ *
+ * 界面的最小扩展点：只覆盖样式、不执行脚本，改坏了删掉文件即可。
+ */
+export function customCss(): Promise<string | null> {
+  return invoke<string | null>("custom_css");
 }
 
 /**

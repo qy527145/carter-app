@@ -27,6 +27,7 @@ import {
   Sparkles,
   Users,
   Wrench,
+  Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../lib/i18n";
@@ -94,6 +95,8 @@ export function CommandPalette() {
   }, [open]);
 
   const tr = useT();
+  // 用户自定义的动作（设置 → 扩展）。选中只把提示词填进输入框，不直接发送。
+  const quick = useStore((s) => s.settings?.quick_actions);
 
   const actions = useMemo<Action[]>(() => {
     const nav: Action[] = [
@@ -156,8 +159,22 @@ export function CommandPalette() {
       icon: MessagesSquare,
       run: () => openSession(s.id),
     }));
-    return [...nav, ...settings, ...recent];
-  }, [sessions, setView, tr]);
+    const custom: Action[] = (quick ?? [])
+      .map((q, i) => ({ q, i }))
+      .filter(({ q }) => q.title.trim() && q.prompt.trim())
+      .map(({ q, i }) => ({
+        key: `quick-${i}`,
+        label: q.title,
+        hint: "快捷动作",
+        group: "动作",
+        icon: Zap,
+        run: () => {
+          useStore.getState().setComposerDraft(q.prompt);
+          setView("chat");
+        },
+      }));
+    return [...nav, ...custom, ...settings, ...recent];
+  }, [sessions, setView, tr, quick]);
 
   const items = useMemo(() => {
     const needle = q.trim().toLowerCase();
