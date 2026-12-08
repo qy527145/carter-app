@@ -342,6 +342,9 @@ mod tests {
             stt_base_url: "http://127.0.0.1:8080/v1".into(),
             stt_model: "whisper-1".into(),
             stt_api_key: "sk-test".into(),
+            decision_base_url: "http://127.0.0.1:8090/v1".into(),
+            decision_model: "decision-model-preview".into(),
+            decision_api_key: "sk-jev".into(),
             quick_actions: vec![QuickAction {
                 title: "审一遍改动".into(),
                 prompt: "看我这一轮的改动".into(),

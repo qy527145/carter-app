@@ -44,109 +44,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use carter::provider::{ChatRequest, EventStream, LlmProvider};
+use carter::provider::LlmProvider;
 use carter::registry::ModelInfo;
+
+use crate::structured::{SwitchOff, switch_steps};
 
 /// 最多试几次（含第一次）。
 const MAX_ATTEMPTS: u32 = 3;
 /// 第 n 次重试前等多久（毫秒）。
 const BACKOFF_MS: [u64; 2] = [800, 2_000];
-
-/// 一组关思考字段：`(请求体里的键, JSON 字面量或普通字符串)`。
-type SwitchFields = &'static [(&'static str, &'static str)];
-
-const THINKING_DISABLED: &str = r#"{"type":"disabled"}"#;
-
-const ANTHROPIC_STEPS: &[SwitchFields] = &[&[("thinking", THINKING_DISABLED)]];
-
-const RESPONSES_STEPS: &[SwitchFields] = &[&[("reasoning", r#"{"effort":"none"}"#)]];
-
-/// Chat Completions 各家的写法：`thinking`（DeepSeek、GLM、Kimi、豆包等）、
-/// `reasoning_effort`（OpenAI、DeepSeek、Gemini 兼容端点等）、`enable_thinking`（千问）。
-const CHAT_STEPS: &[SwitchFields] = &[
-    &[
-        ("thinking", THINKING_DISABLED),
-        ("reasoning_effort", "none"),
-        ("enable_thinking", "false"),
-    ],
-    &[("reasoning_effort", "none")],
-    &[("thinking", THINKING_DISABLED)],
-    &[("enable_thinking", "false")],
-];
-
-/// 这个渠道关思考的写法，按顺序试。
-///
-/// 协议由 carter 从 `kind` 解析（认别名、未知值归到 Chat Completions），这里不再维护
-/// 一份映射，所以任何 `kind` 都有写法。
-pub fn switch_steps(kind: &str) -> &'static [SwitchFields] {
-    let config = carter::config::ProviderConfig {
-        kind: kind.to_string(),
-        ..Default::default()
-    };
-    let protocol = config.protocol();
-    match protocol.as_str() {
-        llm_adapt_core::ProtocolId::ANTHROPIC => ANTHROPIC_STEPS,
-        llm_adapt_core::ProtocolId::OPENAI_RESPONSES => RESPONSES_STEPS,
-        _ => CHAT_STEPS,
-    }
-}
-
-/// 给 provider 套一层：请求里带上「别思考」字段；渠道不认这种写法就换下一种，
-/// 都不认才去掉字段把**同一个请求**原样发一次。
-///
-/// 只包标题这一次调用 —— 主对话是要思考的，那个走原来的 provider。
-pub struct SwitchOff {
-    inner: Arc<dyn LlmProvider>,
-    steps: Vec<Vec<(&'static str, serde_json::Value)>>,
-}
-
-impl SwitchOff {
-    pub fn new(inner: Arc<dyn LlmProvider>, steps: &[SwitchFields]) -> Self {
-        let steps = steps
-            .iter()
-            .map(|fields| {
-                fields
-                    .iter()
-                    .map(|(k, v)| {
-                        // 值可能是 JSON 字面量（`{"type":"disabled"}`），也可能是普通字符串。
-                        let value = serde_json::from_str(v)
-                            .unwrap_or_else(|_| serde_json::Value::String(v.to_string()));
-                        (*k, value)
-                    })
-                    .collect()
-            })
-            .collect();
-        Self { inner, steps }
-    }
-}
-
-#[async_trait::async_trait]
-impl LlmProvider for SwitchOff {
-    async fn stream(&self, req: ChatRequest) -> carter::Result<EventStream> {
-        // 用 `extra` 而不是 IR 的 `thinking` 字段：IR 里那个是「用多少思考」，
-        // 表达不了「一点都不要」，而且 chat completions 的编码器根本不读它。
-        // `extra` 是原样并进请求体的通道 —— 这正是它存在的理由。
-        // 带 schema 的请求被拒：先让 carter 去掉 schema（见模块文档「与结构化输出的先后」）。
-        let structured = req.wire.response_format != llm_adapt_core::ResponseFormat::Text;
-        for fields in &self.steps {
-            let mut with = req.clone();
-            for (key, value) in fields {
-                with.wire.extra.insert((*key).into(), value.clone());
-            }
-            match self.inner.stream(with).await {
-                // 只有「请求本身不被接受」才值得换写法。空输出 / 超时 / 限流之类
-                // 换了也没用，原样交回给上层的重试逻辑。
-                Err(carter::CarterError::Llm(ref le)) if is_rejected(le) && !structured => {}
-                other => return other,
-            }
-        }
-        tracing::warn!(
-            model = %req.wire.model,
-            "渠道拒绝了所有关思考的写法，标题请求不带这些字段重发"
-        );
-        self.inner.stream(req).await
-    }
-}
 
 /// 一次标题生成的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,16 +116,6 @@ pub async fn generate(
     }
 }
 
-/// 上游的拒绝是「请求体/参数不被接受」，而不是限流或网络问题。
-fn is_rejected(err: &llm_adapt_core::LLMError) -> bool {
-    use llm_adapt_core::LLMError;
-    match err {
-        LLMError::Validation { .. } => true,
-        LLMError::Provider { ctx, .. } => matches!(ctx.http_status, Some(400 | 422)),
-        _ => false,
-    }
-}
-
 /// 兜底标题：从首句话里截一段给人看的文字。
 ///
 /// 规则刻意简单、可预期：跳过空白与 markdown 标记（`#`、`>`、列表符、代码围栏），
@@ -256,7 +152,8 @@ pub const DEFAULT_TITLE: &str = "新会话";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use carter::provider::{Block, Role, StreamChunk, WireMessage};
+    use crate::structured::{ANTHROPIC_STEPS, CHAT_STEPS, RESPONSES_STEPS};
+    use carter::provider::{Block, ChatRequest, EventStream, Role, StreamChunk, WireMessage};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
 

@@ -18,9 +18,7 @@ const app = (patch: Partial<AppSettings> = {}): AppSettings =>
 const assistant = (patch: Partial<AssistantSettings> = {}): AssistantSettings =>
   ({ eval_model: null, ...patch }) as AssistantSettings;
 
-const models = [
-  { reference: "ds/haiku", label: "Haiku", api_name: "haiku" },
-] as ModelRow[];
+const models = [{ reference: "ds/haiku", label: "Haiku", api_name: "haiku" }] as ModelRow[];
 
 describe("decisionEndpoint", () => {
   test("a bare host gets /v1/decisions", () => {

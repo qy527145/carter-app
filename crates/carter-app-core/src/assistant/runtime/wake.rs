@@ -251,18 +251,26 @@ async fn ask(
     source: &Source,
     events: &[String],
 ) -> Result<eval::Raw, String> {
-    let prompt = eval::prompt(settings, state, &source.name, events);
     match settings.judge_engine {
         JudgeEngine::Llm => {
+            let prompt = eval::prompt(settings, state, &source.name, events);
             let config = shell.config.load_full();
             let (provider, model) = eval::resolve(&config, settings)?;
-            eval::judge_call(&*provider, &model, prompt).await
+            // 关思考与结构化输出都按线协议分叉，这里把渠道种类带上。
+            let kind = config.provider_for(&model.provider).kind;
+            eval::judge_call(provider, &model, &kind, prompt).await
         }
         JudgeEngine::Jev => {
             // 地址与密钥存在应用设置里：与语音转写同一种「用户自己配的外部接口」。
             let app = crate::app_settings::AppSettings::load();
             let cfg = crate::assistant::decision::Config::from_settings(&app)?;
-            crate::assistant::decision::call(&cfg, &prompt).await
+            let ctx = crate::assistant::decision::Context {
+                settings,
+                state,
+                source_name: &source.name,
+                events,
+            };
+            crate::assistant::decision::call(&cfg, &ctx).await
         }
     }
 }

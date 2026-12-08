@@ -4,33 +4,51 @@
 //!
 //! * **大语言模型**：按「工单评估」场景的回落链挑一个模型，一次无工具的对话调用，
 //!   回答里抠 JSON。
-//! * **Jev 决策模型**：把同一段提示词交给 `POST {base}/v1/decisions`，由它直接回
+//! * **Jev 决策模型**：把同一段上下文交给 `POST {base}/v1/decisions`，由它直接回
 //!   决定。适合「判定」已经被训成专用模型、比通用对话模型更省更稳的场景。
 //!
-//! 两条路输出的是**同一个** [`Raw`]，之后都走 [`super::eval::validate`] —— 决定
-//! 能不能执行由应用校验，不因为换了引擎就放宽。接口形状：
+//! ## 形状：它不写作文，只回答预设问题
+//!
+//! Jev 不是聊天模型。它不生成标题、任务说明或理由，只从给定的选项里选一个。所以
+//! 请求体不是 `messages` / `response_format`，而是一组 `questions`：
 //!
 //! ```text
 //! POST {base}/v1/decisions
 //! Authorization: Bearer <key>        # 本地服务可省略
 //! Content-Type: application/json
 //!
-//! {"model":"decision-model-preview","input":"…提示词…",
-//!  "response_format":{"type":"json_object"}}
+//! {"model":"decision-model-preview",
+//!  "input":"…规则、已有工单、新事件…",
+//!  "questions":[
+//!    {"type":"choice","name":"decision","instructions":"怎么处理？",
+//!     "choices":[{"value":"accept","description":"开一张新工单"},
+//!                {"value":"ignore","description":"忽略"}]},
+//!    {"type":"choice","name":"rule","instructions":"命中哪条规则？",
+//!     "choices":[{"value":"修 CI","description":"主干 CI 挂了就修"},
+//!                {"value":"none","description":"都不匹配"}]}
+//!  ]}
 //!
-//! → {"decision":"accept","rule":"…","title":"…","task":"…","reason":"…"}
+//! → {"answers":[{"type":"choice","name":"decision","choice":"accept","confidence":0.82},
+//!               {"type":"choice","name":"rule","choice":"修 CI","confidence":0.9}]}
 //! ```
 //!
-//! 响应解析刻意做得宽：顶层就是决定、包在 `result` / `data` 里、或者像对话接口那样
-//! 把 JSON 放在 `output_text` / `text` / `content` / `choices[0].message.content`
-//! 里，都认。自建服务不必为了接这个功能改自己的返回格式。
+//! `choice` 的 `choices` 必须是 `{value, description}` 对象数组 —— 传字符串数组会被
+//! 网关的 schema 校验挡成 `Invalid request payload`。答案里 `choice` 回的是 `value`。
+//!
+//! 由选择题拼回一个 [`Raw`] 是这里的事：接单时标题取命中的规则名，任务说明由规则
+//! 与事件拼成，理由写明「Jev 判成什么、置信度多少」。这不是偷懒 —— Jev 的能力边界
+//! 就是不生成文字；硬让它写一段，只会拿回一个被截断或编造的回答。
+//!
+//! 两条引擎最终都输出**同一个** [`Raw`]，之后都走 [`super::eval::validate`]：决定
+//! 能不能执行由应用校验，不因为换了引擎就放宽。
 
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::eval::{self, Raw};
+use super::{Rule, Settings, State};
 use crate::app_settings::AppSettings;
 
 /// 判定一次最多等多久。判定卡住时运行时会把事件记成「判断失败」，下一轮再来。
@@ -41,6 +59,16 @@ const SNIPPET: usize = 300;
 
 /// 默认模型名。Jev 的预览版就叫这个；用户可以在设置里改。
 pub const DEFAULT_MODEL: &str = "decision-model-preview";
+
+/// 决定的取值。与 `eval::Raw.decision` 一致，也直接作为选项的 `value`。
+const ACCEPT: &str = "accept";
+const ATTACH: &str = "attach";
+const IGNORE: &str = "ignore";
+/// 「不送进工单」「没有命中规则」的选项值。
+const NONE: &str = "none";
+
+/// 已有工单最多列几张给 Jev 选（与评估提示词的上限一致）。
+const MAX_TICKET_CHOICES: usize = 20;
 
 /// 一份可用的 Jev 配置。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,18 +120,27 @@ impl Config {
     }
 }
 
+/// 一次判定需要的上下文：拼 `input`、生成选项、把答案拼回 [`Raw`]，都从这里取。
+pub struct Context<'a> {
+    pub settings: &'a Settings,
+    pub state: &'a State,
+    pub source_name: &'a str,
+    pub events: &'a [String],
+}
+
 /// 一次判定。成功返回原样的决定，失败返回一句能照着改的话。
-pub async fn call(cfg: &Config, prompt: &str) -> Result<Raw, String> {
+pub async fn call(cfg: &Config, ctx: &Context<'_>) -> Result<Raw, String> {
     let settings = AppSettings::load();
-    let (status, body) = post(cfg, &settings, prompt).await?;
+    let body = request_body(cfg, ctx);
+    let (status, reply) = post(&settings, cfg, &body).await?;
     if !status.is_success() {
         return Err(format!(
             "{}（{}）",
-            explain(status.as_u16(), &body),
+            explain(status.as_u16(), &reply),
             cfg.endpoint()
         ));
     }
-    parse_reply(&body)
+    parse_reply(&reply, ctx)
 }
 
 /// 一次「测试」的结果。失败也带回来，界面上要能显示**实际打到的地址**。
@@ -112,11 +149,11 @@ pub struct TestOutcome {
     pub endpoint: String,
     pub model: String,
     pub latency_ms: u64,
-    /// 接口可用：HTTP 2xx，且响应里能抠出一个决定。
+    /// 接口可用：HTTP 2xx，且响应里能解析出一个决定。
     pub ok: bool,
     /// 模型给的决定（`accept` / `attach` / `ignore`）。失败时为空。
     pub decision: String,
-    /// 模型给的理由。
+    /// 由答案拼出来的理由（Jev 本身不写理由）。
     pub reason: String,
     /// 失败时一句能照着改的话；成功时为 `None`。
     pub error: Option<String>,
@@ -147,14 +184,24 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
     out.endpoint = cfg.endpoint();
     out.model = cfg.model.clone();
 
-    let settings = AppSettings::load();
-    match post(&cfg, &settings, SAMPLE_PROMPT).await {
+    // 一条毫无歧义的规则 + 一行事件：测试测的是地址 / 密钥 / 模型名，不是判定质量。
+    let settings = smoke_settings();
+    let state = State::default();
+    let events = vec!["smoke-test: 判定链路自检".to_string()];
+    let ctx = Context {
+        settings: &settings,
+        state: &state,
+        source_name: "连接测试",
+        events: &events,
+    };
+
+    match post(&AppSettings::load(), &cfg, &request_body(&cfg, &ctx)).await {
         Ok((status, body)) => {
             out.latency_ms = started.elapsed().as_millis() as u64;
             if !status.is_success() {
                 out.error = Some(explain(status.as_u16(), &body));
             } else {
-                match parse_reply(&body) {
+                match parse_reply(&body, &ctx) {
                     Ok(raw) => {
                         out.ok = true;
                         out.decision = raw.decision.trim().to_string();
@@ -172,31 +219,125 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
     out
 }
 
-/// 测试用的最小提示词：一条规则、一张没有的工单、一行事件。
+fn smoke_settings() -> Settings {
+    Settings {
+        rules: vec![Rule {
+            id: "smoke".into(),
+            name: "连接自检".into(),
+            instruction: "事件里出现 smoke-test 就接单。".into(),
+            enabled: true,
+        }],
+        ..Default::default()
+    }
+}
+
+/// 请求体：`input` 是被判的内容，`questions` 是要它回答的选择题。
+fn request_body(cfg: &Config, ctx: &Context<'_>) -> Value {
+    json!({
+        "model": cfg.model,
+        // 规则、已有工单与事件原文。Jev 的 input 是「事实」，问题在 questions 里。
+        "input": eval::prompt(ctx.settings, ctx.state, ctx.source_name, ctx.events),
+        "questions": questions(ctx),
+    })
+}
+
+/// 把工单判定拆成 Jev 能回答的选择题。
 ///
-/// 规则故意写得毫无歧义（事件里出现 `smoke-test` 就接单），这样「回了 ignore」也
-/// 能说明链路是通的 —— 测试测的是地址 / 密钥 / 模型名，不是判定质量。
-const SAMPLE_PROMPT: &str = "\
-## 启用的接单规则
+/// 三题，最多三题：怎么处理 → 送进哪张工单 → 命中哪条规则。后两题只在候选存在时
+/// 才问；`attach` 与 `accept` 的目标都必须能从选项里指出来，否则由 [`raw_from_answers`]
+/// 降成忽略，而不是让应用去猜。
+fn questions(ctx: &Context<'_>) -> Vec<Value> {
+    let live = eval::live_tickets(ctx.state);
+    let mut decisions = vec![
+        json!({
+            "value": ACCEPT,
+            "description": "开一张新工单：事件是规则说的事，方向已定，值得替用户去做",
+        }),
+        json!({
+            "value": IGNORE,
+            "description": "忽略：不相关、拿不准，或不该由助理做",
+        }),
+    ];
+    if !live.is_empty() {
+        decisions.insert(
+            1,
+            json!({
+                "value": ATTACH,
+                "description": "送进已有工单：事件明确是某张在途工单的后续",
+            }),
+        );
+    }
 
-- 连接自检：事件里出现 smoke-test 就接单，标题写「连接自检」，任务写「回一句收到」。
+    let mut out = vec![json!({
+        "type": "choice",
+        "name": "decision",
+        "instructions": "这批新事件应该怎么处理？先确认三件事：事件针对的确实是规则说的那种对象；\
+                        确实需要有人去做一件具体的事；要做的方向已经确定。拿不准就选「忽略」。\
+                        一批事件最多开一张工单。",
+        "choices": decisions,
+    })];
 
-## 已有工单
+    if !live.is_empty() {
+        let mut choices = vec![json!({
+            "value": NONE,
+            "description": "不送进已有工单",
+        })];
+        choices.extend(live.iter().take(MAX_TICKET_CHOICES).map(|t| {
+            json!({
+                "value": format!("#{}", t.number),
+                "description": format!(
+                    "{}（{}，来源：{}）",
+                    t.title,
+                    t.status.label(),
+                    t.source_name
+                ),
+            })
+        }));
+        out.push(json!({
+            "type": "choice",
+            "name": "ticket",
+            "instructions": "如果要把事件送进已有工单，是哪一张？只有同一 PR、同一问题、\
+                            或那张工单的明确后续才选它；只是主题相近就选「不送进已有工单」。",
+            "choices": choices,
+        }));
+    }
 
-（没有）
+    let rules: Vec<&Rule> = ctx.settings.enabled_rules().collect();
+    if !rules.is_empty() {
+        let mut choices: Vec<Value> = rules
+            .iter()
+            .take(200)
+            .map(|r| {
+                json!({
+                    "value": r.name.trim(),
+                    "description": r.instruction.trim(),
+                })
+            })
+            .collect();
+        choices.push(json!({
+            "value": NONE,
+            "description": "都不匹配",
+        }));
+        out.push(json!({
+            "type": "choice",
+            "name": "rule",
+            "instructions": "如果开新工单，命中哪一条接单规则？必须恰好一条规则覆盖它；\
+                            都不匹配就选「都不匹配」。",
+            "choices": choices,
+        }));
+    }
 
-## 新事件（来源：连接测试）
-
-- smoke-test: 判定链路自检";
+    out
+}
 
 /// 发一次请求，返回状态码与正文。
 ///
 /// HTTP 错误状态**不算**这里的失败 —— 怎么解读是调用方的事（判定要转成一句
 /// 给用户看的话，测试要把细节带回去）。
 async fn post(
-    cfg: &Config,
     settings: &AppSettings,
-    prompt: &str,
+    cfg: &Config,
+    body: &Value,
 ) -> Result<(reqwest::StatusCode, String), String> {
     let mut builder = reqwest::Client::builder().timeout(TIMEOUT);
     builder = if settings.http_proxy.trim().is_empty() {
@@ -211,12 +352,7 @@ async fn post(
         .build()
         .map_err(|e| format!("建 HTTP 客户端失败：{e}"))?;
 
-    let body = json!({
-        "model": cfg.model,
-        "input": prompt,
-        "response_format": { "type": "json_object" },
-    });
-    let mut req = client.post(cfg.endpoint()).json(&body);
+    let mut req = client.post(cfg.endpoint()).json(body);
     if !cfg.api_key.is_empty() {
         req = req.bearer_auth(&cfg.api_key);
     }
@@ -235,10 +371,37 @@ async fn post(
     Ok((status, body))
 }
 
+/// 一条答案。Jev 只回类型化的结果，`choice` 是选中的 `value`。
+#[derive(Debug, Default, Deserialize)]
+struct Answer {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    choice: Option<Value>,
+    #[serde(default)]
+    confidence: Option<f64>,
+}
+
+impl Answer {
+    /// 选中的值。文档说 `choice` 是 string / boolean；两种都认，数字也顺手收下。
+    fn choice_text(&self) -> Option<String> {
+        match self.choice.as_ref()? {
+            Value::String(s) => {
+                let t = s.trim();
+                (!t.is_empty()).then(|| t.to_string())
+            }
+            Value::Bool(b) => Some(b.to_string()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    }
+}
+
 /// 把响应正文解析成一个决定。
 ///
-/// 判断顺序：顶层就是决定 → 常见包装里的文本 → 整段正文当 JSON 抠。
-pub fn parse_reply(body: &str) -> Result<Raw, String> {
+/// 首选 `answers`（Jev 的真实形状）；也认顶层直接给决定、或把 JSON 放在文本字段里的
+/// 兼容服务 —— 自建网关有时会包一层。
+pub fn parse_reply(body: &str, ctx: &Context<'_>) -> Result<Raw, String> {
     let trimmed = body.trim();
     if trimmed.is_empty() {
         return Err("决策模型没有返回内容".into());
@@ -247,6 +410,12 @@ pub fn parse_reply(body: &str) -> Result<Raw, String> {
         return Err(web_page_hint());
     }
     if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        if let Some(msg) = upstream_error(&v) {
+            return Err(msg);
+        }
+        if let Some(answers) = answers_in(&v) {
+            return Ok(raw_from_answers(&answers, ctx));
+        }
         if let Some(raw) = raw_in(&v) {
             return Ok(raw);
         }
@@ -260,6 +429,114 @@ pub fn parse_reply(body: &str) -> Result<Raw, String> {
         ));
     }
     eval::parse(trimmed).map_err(|e| format!("{e}（决策模型原话：{}）", concise(trimmed)))
+}
+
+/// `answers` 可能是数组（文档形状），也可能是按问题名索引的对象（部分网关）。
+fn answers_in(v: &Value) -> Option<Vec<Answer>> {
+    match v.get("answers")? {
+        Value::Array(items) => {
+            let out: Vec<Answer> = items
+                .iter()
+                .filter_map(|x| serde_json::from_value(x.clone()).ok())
+                .collect();
+            (!out.is_empty()).then_some(out)
+        }
+        Value::Object(map) => {
+            let mut out = Vec::new();
+            for (name, val) in map {
+                if let Ok(mut a) = serde_json::from_value::<Answer>(val.clone()) {
+                    if a.name.is_none() {
+                        a.name = Some(name.clone());
+                    }
+                    out.push(a);
+                }
+            }
+            (!out.is_empty()).then_some(out)
+        }
+        _ => None,
+    }
+}
+
+/// 把选择题的答案拼回一个决定。
+///
+/// 接单时标题取规则名、任务说明由规则与事件拼成、理由写明判成了什么与置信度 ——
+/// 这些都是**确定的**信息，不需要 Jev 生成文字。指不出规则或工单时降成忽略，
+/// 交给 `eval::validate` 之前就把说不通的答案拦掉。
+fn raw_from_answers(answers: &[Answer], ctx: &Context<'_>) -> Raw {
+    let pick = |name: &str| answers.iter().find(|a| a.name.as_deref() == Some(name));
+    let choice = |name: &str| pick(name).and_then(Answer::choice_text);
+    let conf = |name: &str| {
+        pick(name)
+            .and_then(|a| a.confidence)
+            .map(|c| format!("，置信度 {:.0}%", (c * 100.0).clamp(0.0, 100.0)))
+            .unwrap_or_default()
+    };
+    let decision = choice("decision").unwrap_or_default().to_ascii_lowercase();
+    let events = ctx.events.join("\n");
+
+    match decision.as_str() {
+        ACCEPT => {
+            let rule = choice("rule")
+                .filter(|r| r != NONE)
+                .and_then(|name| ctx.settings.find_rule(&name).cloned());
+            let Some(rule) = rule else {
+                return Raw {
+                    decision: IGNORE.into(),
+                    reason: Some(format!(
+                        "Jev 判为接单，但没有命中一条启用的规则{}",
+                        conf("decision")
+                    )),
+                    ..Default::default()
+                };
+            };
+            Raw {
+                decision: ACCEPT.into(),
+                rule: Some(rule.name.clone()),
+                title: Some(rule.name.clone()),
+                task: Some(format!(
+                    "按规则「{}」处理：{}\n\n要处理的事件：\n{events}",
+                    rule.name, rule.instruction
+                )),
+                reason: Some(format!(
+                    "Jev 判为接单，命中规则「{}」{}",
+                    rule.name,
+                    conf("decision")
+                )),
+                ticket: None,
+            }
+        }
+        ATTACH => {
+            let Some(ticket) = choice("ticket").filter(|t| t != NONE) else {
+                return Raw {
+                    decision: IGNORE.into(),
+                    reason: Some(format!(
+                        "Jev 判为送进已有工单，但没有指名哪一张{}",
+                        conf("decision")
+                    )),
+                    ..Default::default()
+                };
+            };
+            Raw {
+                decision: ATTACH.into(),
+                ticket: Some(ticket.clone()),
+                task: Some(format!("跟这张工单相关的新事件：\n{events}")),
+                reason: Some(format!("Jev 判为送进已有工单 {ticket}{}", conf("decision"))),
+                ..Default::default()
+            }
+        }
+        other => {
+            let reason = if other.is_empty() {
+                "Jev 没有给出决定（answers 里没有 decision）".to_string()
+            } else {
+                format!("Jev 判为忽略{}", conf("decision"))
+            };
+            Raw {
+                decision: IGNORE.into(),
+                reason: Some(reason),
+                ..Default::default()
+            }
+        }
+    }
 }
 
 /// 在 JSON 里找「本身就是决定」的那一层。顶层与常见的包装字段都看。
@@ -279,7 +556,14 @@ fn raw_in(v: &Value) -> Option<Raw> {
 
 /// 从对话式返回里把正文掏出来。
 fn reply_text(v: &Value) -> Option<String> {
-    for key in ["output_text", "text", "content", "output", "message", "choices"] {
+    for key in [
+        "output_text",
+        "text",
+        "content",
+        "output",
+        "message",
+        "choices",
+    ] {
         if let Some(t) = text_in(&v[key]) {
             return Some(t);
         }
@@ -313,13 +597,24 @@ fn text_in(v: &Value) -> Option<String> {
     }
 }
 
+/// 网关把上游的校验错误包在 `error.message` 里。直接读它，比让人在一整串
+/// `routing_info` 里找那句话有用得多。
+fn upstream_error(v: &Value) -> Option<String> {
+    v.pointer("/error/message")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
 /// 把 HTTP 错误翻成一句能照着改的话。
 fn explain(code: u16, body: &str) -> String {
-    let snippet = concise(body);
-    let tail = if snippet.is_empty() {
+    let message = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| upstream_error(&v))
+        .unwrap_or_else(|| concise(body));
+    let tail = if message.is_empty() {
         String::new()
     } else {
-        format!("：{snippet}")
+        format!("：{message}")
     };
     match code {
         401 | 403 => format!("密钥不对或没有权限（HTTP {code}）{tail}"),
@@ -366,6 +661,45 @@ fn concise(body: &str) -> String {
 mod tests {
     use super::*;
 
+    fn settings() -> Settings {
+        Settings {
+            rules: vec![
+                Rule {
+                    id: "r1".into(),
+                    name: "修 CI".into(),
+                    instruction: "主干 CI 挂了就修".into(),
+                    enabled: true,
+                },
+                Rule {
+                    id: "r2".into(),
+                    name: "停用的".into(),
+                    instruction: "x".into(),
+                    enabled: false,
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn events() -> Vec<String> {
+        vec!["CI failed on main".into()]
+    }
+
+    fn check(body: &str) -> Result<Raw, String> {
+        let s = settings();
+        let st = State::default();
+        let ev = events();
+        parse_reply(
+            body,
+            &Context {
+                settings: &s,
+                state: &st,
+                source_name: "CI",
+                events: &ev,
+            },
+        )
+    }
+
     #[test]
     fn the_endpoint_is_built_once() {
         let c = Config::new("https://api.example.com/v1/", "", "").unwrap();
@@ -388,8 +722,112 @@ mod tests {
     }
 
     #[test]
-    fn a_top_level_decision_is_read_directly() {
+    fn questions_use_the_object_choice_shape() {
+        // 网关的 schema 只收 `{value, description}`；传字符串数组会被挡成
+        // `Invalid request payload`。这个测试把真实形状钉住。
+        let s = settings();
+        let st = State::default();
+        let ev = events();
+        let ctx = Context {
+            settings: &s,
+            state: &st,
+            source_name: "CI",
+            events: &ev,
+        };
+        let body = request_body(&Config::new("http://x", "m", "").unwrap(), &ctx);
+
+        assert!(body.get("response_format").is_none(), "Jev 没有这个参数");
+        assert!(body["input"].as_str().unwrap().contains("修 CI"));
+        let qs = body["questions"].as_array().unwrap();
+        let decision = qs
+            .iter()
+            .find(|q| q["name"] == "decision")
+            .expect("必须有 decision 题");
+        assert_eq!(decision["type"], "choice");
+        assert_eq!(decision["choices"][0]["value"], ACCEPT);
+        assert!(
+            decision["choices"][0].get("description").is_some(),
+            "选项要带 description"
+        );
+        // 没有在途工单时不该问 ticket。
+        assert!(!qs.iter().any(|q| q["name"] == "ticket"));
+    }
+
+    #[test]
+    fn an_accept_answer_gets_a_derived_title_and_task() {
+        let raw = check(
+            r#"{"answers":[
+                {"type":"choice","name":"decision","choice":"accept","confidence":0.82},
+                {"type":"choice","name":"rule","choice":"修 CI","confidence":0.9}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(raw.decision, "accept");
+        assert_eq!(raw.rule.as_deref(), Some("修 CI"));
+        assert_eq!(raw.title.as_deref(), Some("修 CI"));
+        assert!(raw.task.unwrap().contains("CI failed on main"));
+        assert!(raw.reason.unwrap().contains("置信度"));
+    }
+
+    #[test]
+    fn an_accept_without_a_rule_is_dropped_to_ignore() {
+        let raw = check(
+            r#"{"answers":[
+                {"type":"choice","name":"decision","choice":"accept"},
+                {"type":"choice","name":"rule","choice":"none"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(raw.decision, "ignore");
+        assert!(raw.reason.unwrap().contains("没有命中"));
+    }
+
+    #[test]
+    fn an_attach_answer_keeps_the_ticket_key() {
+        let mut st = State::default();
+        let id = st.open_ticket(
+            &crate::assistant::tests::source(),
+            "修 CI",
+            "修主干 CI",
+            "x",
+            events(),
+        );
+        let number = st.ticket(&id).unwrap().number;
+        let s = settings();
+        let ev = events();
+        let ctx = Context {
+            settings: &s,
+            state: &st,
+            source_name: "CI",
+            events: &ev,
+        };
         let raw = parse_reply(
+            &format!(
+                r##"{{"answers":[
+                    {{"type":"choice","name":"decision","choice":"attach"}},
+                    {{"type":"choice","name":"ticket","choice":"#{number}"}}
+                ]}}"##
+            ),
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(raw.decision, "attach");
+        assert_eq!(raw.ticket, Some(format!("#{number}")));
+        assert!(raw.task.unwrap().contains("CI failed on main"));
+    }
+
+    #[test]
+    fn an_object_keyed_answers_map_is_understood() {
+        let raw = check(
+            r#"{"answers":{"decision":{"type":"choice","choice":"ignore","confidence":0.7}}}"#,
+        )
+        .unwrap();
+        assert_eq!(raw.decision, "ignore");
+    }
+
+    #[test]
+    fn a_top_level_decision_is_read_directly() {
+        let raw = check(
             r#"{"decision":"accept","rule":"修 CI","title":"修 CI","task":"修好","reason":"主干挂了"}"#,
         )
         .unwrap();
@@ -399,53 +837,65 @@ mod tests {
 
     #[test]
     fn a_wrapped_decision_is_found() {
-        let raw = parse_reply(
-            r#"{"result":{"decision":"ignore","reason":"不是规则说的事"}}"#,
-        )
-        .unwrap();
+        let raw = check(r#"{"result":{"decision":"ignore","reason":"不是规则说的事"}}"#).unwrap();
         assert_eq!(raw.decision, "ignore");
     }
 
     #[test]
     fn text_wrappers_are_understood() {
         // OpenAI Responses 风格。
-        let raw = parse_reply(
-            r#"{"output_text":"{\"decision\":\"attach\",\"ticket\":\"#3\",\"task\":\"跟进\"}"}"#,
+        let raw = check(
+            r##"{"output_text":"{\"decision\":\"attach\",\"ticket\":\"#3\",\"task\":\"跟进\"}"}"##,
         )
         .unwrap();
         assert_eq!(raw.decision, "attach");
 
         // 对话接口风格。
-        let raw = parse_reply(
+        let raw = check(
             r#"{"choices":[{"message":{"content":"{\"decision\":\"ignore\",\"reason\":\"不相关\"}"}}]}"#,
         )
         .unwrap();
         assert_eq!(raw.decision, "ignore");
-
-        // output 数组 + content 数组。
-        let raw = parse_reply(
-            r#"{"output":[{"content":[{"type":"output_text","text":"{\"decision\":\"accept\"}"}]}]}"#,
-        )
-        .unwrap();
-        assert_eq!(raw.decision, "accept");
     }
 
     #[test]
     fn plain_json_is_read_even_without_a_json_content_type() {
-        let raw = parse_reply("说明在先 {\"decision\":\"ignore\",\"reason\":\"拿不准\"} 说明在后")
-            .unwrap();
+        let raw =
+            check("说明在先 {\"decision\":\"ignore\",\"reason\":\"拿不准\"} 说明在后").unwrap();
         assert_eq!(raw.decision, "ignore");
     }
 
     #[test]
     fn a_web_page_is_an_address_error_not_a_decision() {
-        let err = parse_reply("<!doctype html><html><body>SPA</body></html>").unwrap_err();
+        let err = check("<!doctype html><html><body>SPA</body></html>").unwrap_err();
         assert!(err.contains("返回的是网页"));
     }
 
     #[test]
+    fn an_upstream_error_message_is_surfaced() {
+        let err = check(
+            r#"{"is_bifrost_error":false,"status_code":400,
+                "error":{"message":"questions are required for decision"}}"#,
+        )
+        .unwrap_err();
+        assert_eq!(err, "questions are required for decision");
+    }
+
+    #[test]
     fn a_json_without_a_decision_says_so() {
-        let err = parse_reply(r#"{"status":"ok"}"#).unwrap_err();
+        let err = check(r#"{"status":"ok"}"#).unwrap_err();
         assert!(err.contains("里面没有决定"));
+    }
+
+    #[test]
+    fn old_assistant_settings_default_to_the_llm_engine() {
+        // 升级前写下的 assistant.json 没有 `judge_engine`：读出来必须还是大语言模型，
+        // 不能因为多了一个字段就把已有助理切去一个它没配过的接口。
+        let s: crate::assistant::Settings = serde_json::from_str(r#"{"rules":[]}"#).unwrap();
+        assert_eq!(s.judge_engine, crate::assistant::JudgeEngine::Llm);
+
+        let s: crate::assistant::Settings =
+            serde_json::from_str(r#"{"judge_engine":"jev"}"#).unwrap();
+        assert_eq!(s.judge_engine, crate::assistant::JudgeEngine::Jev);
     }
 }

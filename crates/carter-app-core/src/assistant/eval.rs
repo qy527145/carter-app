@@ -34,6 +34,9 @@ use carter::provider::{
     Block, ChatRequest, LlmProvider, RequestMeta, StreamChunk, WireMessage, WireRequest,
 };
 use carter::registry::ModelInfo;
+use llm_adapt_core::ResponseFormat;
+
+use crate::structured::{SwitchOff, is_rejected, switch_steps};
 
 use super::{Settings, State, Ticket, TicketStatus, Verdict};
 
@@ -113,6 +116,20 @@ impl Outcome {
     }
 }
 
+/// 还能被送进事件的工单（没到终态的），最近的在前。
+///
+/// 判定提示词与 Jev 的选项列表都从这里取：两处看到的候选必须是同一批，
+/// 否则模型会选一个提示词里没列、应用也不认的编号。
+pub fn live_tickets(state: &State) -> Vec<&Ticket> {
+    let mut live: Vec<&Ticket> = state
+        .tickets
+        .iter()
+        .filter(|t| !t.status.terminal())
+        .collect();
+    live.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+    live
+}
+
 /// 拼评估的用户消息：规则、已有工单、事件。
 pub fn prompt(settings: &Settings, state: &State, source_name: &str, events: &[String]) -> String {
     let mut s = String::new();
@@ -125,12 +142,7 @@ pub fn prompt(settings: &Settings, state: &State, source_name: &str, events: &[S
     // 只列还能被唤醒的：已完成 / 无需处理是终态，列出来模型就会把新事件送进去 ——
     // 而那张工单不会再跑任何东西，事件等于没发生。叫停的不一样：同一来源的相关
     // 事件应当把它唤醒（见 `TicketStatus::terminal`）。
-    let mut live: Vec<&Ticket> = state
-        .tickets
-        .iter()
-        .filter(|t| !t.status.terminal())
-        .collect();
-    live.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+    let live = live_tickets(state);
     if live.is_empty() {
         s.push_str("（没有）\n");
     }
@@ -271,34 +283,63 @@ pub fn resolve(
 
 /// 评估的一次完整调用：问模型、把回答里的 JSON 抠出来。
 ///
+/// ## 结构化输出
+///
+/// 先要 JSON Schema —— 支持的渠道由编码器翻成 `response_format` / `text.format` /
+/// `output_config.format`，模型直接在协议层被约束成那个形状，省掉「从闲聊里抠 JSON」。
+/// 渠道不认就降一档：`JsonSchema → Json → Text`。DeepSeek 这类只认 `json_object`
+/// 的落在第二档；完全不支持结构化输出的落在第三档，靠 [`parse`] 兜底。
+///
+/// 降级那一次**不算**「问过一轮」：否则三级降级会把 [`MAX_ATTEMPTS`] 全花在格式上，
+/// 一次额度都没来得及放大。
+///
+/// ## 关思考
+///
+/// 判定和起标题一样不需要推理。套 [`SwitchOff`]：按线协议塞「别思考」字段，渠道
+/// 不认就换写法。Opus 5.5 / Sonnet 5.5 这类不允许关思考的模型，写法全被拒后不带
+/// 字段重发 —— 结构化输出照常生效。
+///
+/// ## 额度
+///
 /// 「评估失败」里最常见的是空回答：推理模型把 [`MAX_TOKENS`] 全花在思考上，正文一点
 /// 不剩。同样的额度再问一次只会再空一次，所以每一轮把额度翻倍，顶到模型自己的
 /// `max_output_tokens` 为止。回答被截断（JSON 不完整）、模型胡写（没有 JSON）也按这个
 /// 方式再问 —— 截断本来就是额度不够的样子。限流、网络、超时这类瞬态错误退避后重试；
 /// 鉴权、请求非法之类重试不会变好，直接交回去。
 pub async fn judge_call(
-    provider: &dyn LlmProvider,
+    provider: Arc<dyn LlmProvider>,
     model: &ModelInfo,
+    kind: &str,
     user: String,
 ) -> Result<Raw, String> {
+    let provider: Arc<dyn LlmProvider> = Arc::new(SwitchOff::new(provider, switch_steps(kind)));
+    let mut format = decision_format();
     let mut budget = MAX_TOKENS.min(model.max_output_tokens.max(1));
     let mut last = String::new();
-    for attempt in 0..MAX_ATTEMPTS {
+    let mut attempt = 0;
+    while attempt < MAX_ATTEMPTS {
         if attempt > 0 {
             let wait = BACKOFF_MS[(attempt - 1) as usize % BACKOFF_MS.len()];
             tokio::time::sleep(Duration::from_millis(wait)).await;
         }
-        let text = match stream_text(provider, model, &user, budget).await {
+        let text = match stream_text(&*provider, model, &user, budget, format.clone()).await {
             Ok(t) if !t.trim().is_empty() => t,
             Ok(_) => {
                 last = EMPTY_ANSWER.into();
                 if !widen(&mut budget, model) {
                     break;
                 }
+                attempt += 1;
+                continue;
+            }
+            // 渠道不认这种结构化格式：降一档重来，不占一次尝试。
+            Err(e) if format != ResponseFormat::Text && is_format_rejected(&e) => {
+                format = downgrade(format);
                 continue;
             }
             Err(e) if e.is_transient() => {
                 last = e.to_string();
+                attempt += 1;
                 continue;
             }
             Err(e) => return Err(e.to_string()),
@@ -310,10 +351,64 @@ pub async fn judge_call(
                 if !widen(&mut budget, model) {
                     break;
                 }
+                attempt += 1;
             }
         }
     }
     Err(last)
+}
+
+/// 判定的 JSON Schema。字段与 [`Raw`] 一一对应；`decision` 用 enum 把三种决定框死。
+fn decision_format() -> ResponseFormat {
+    ResponseFormat::JsonSchema {
+        name: "ticket_decision".into(),
+        strict: true,
+        schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "decision": {
+                    "type": "string",
+                    "enum": ["accept", "attach", "ignore"],
+                    "description": "accept=开新工单，attach=送进已有工单，ignore=不处理"
+                },
+                "rule": {
+                    "type": ["string", "null"],
+                    "description": "命中的规则名，accept 必填"
+                },
+                "ticket": {
+                    "type": ["string", "null"],
+                    "description": "已有工单编号，如 #3，attach 必填"
+                },
+                "title": {
+                    "type": ["string", "null"],
+                    "description": "工单短标题，10 个字以内，accept 必填"
+                },
+                "task": {
+                    "type": ["string", "null"],
+                    "description": "交给执行者的任务说明，accept 与 attach 必填"
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "一句话说清：谁、在哪、说了什么、为什么该办"
+                }
+            },
+            "required": ["decision", "rule", "ticket", "title", "task", "reason"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// 结构化输出降一档：Schema → JSON mode → 纯文本。
+fn downgrade(format: ResponseFormat) -> ResponseFormat {
+    match format {
+        ResponseFormat::JsonSchema { .. } => ResponseFormat::Json,
+        _ => ResponseFormat::Text,
+    }
+}
+
+/// 这次失败是不是「渠道不认结构化输出」。只在还有降级余地时调用。
+fn is_format_rejected(err: &carter::CarterError) -> bool {
+    matches!(err, carter::CarterError::Llm(le) if is_rejected(le))
 }
 
 /// 把下一轮的额度翻倍，返回是否真的变大了（顶到模型上限时就是 `false`）。
@@ -336,9 +431,16 @@ pub async fn ask_with(
     user: String,
     max_tokens: u32,
 ) -> Result<String, String> {
-    let text = stream_text_with(provider, model, system, &user, max_tokens)
-        .await
-        .map_err(|e| e.to_string())?;
+    let text = stream_text_with(
+        provider,
+        model,
+        system,
+        &user,
+        max_tokens,
+        ResponseFormat::Text,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     if text.trim().is_empty() {
         return Err(EMPTY_ANSWER.into());
     }
@@ -350,8 +452,9 @@ async fn stream_text(
     model: &ModelInfo,
     user: &str,
     max_tokens: u32,
+    format: ResponseFormat,
 ) -> carter::Result<String> {
-    stream_text_with(provider, model, SYSTEM, user, max_tokens).await
+    stream_text_with(provider, model, SYSTEM, user, max_tokens, format).await
 }
 
 /// 裸调一次，错误保留类型 —— 评估要据此分辨「值得重试」与「重试也没用」。
@@ -361,11 +464,13 @@ async fn stream_text_with(
     system: &str,
     user: &str,
     max_tokens: u32,
+    format: ResponseFormat,
 ) -> carter::Result<String> {
     let mut wire = WireRequest::new(model.api_name.clone());
     wire.system = vec![Block::text(system)];
     wire.messages = vec![WireMessage::user_text(user)];
     wire.max_tokens = Some(max_tokens.min(model.max_output_tokens.max(1)));
+    wire.response_format = format;
     wire.meta = RequestMeta {
         session_id: Some("assistant".into()),
         ..Default::default()
@@ -639,15 +744,22 @@ mod tests {
         })
     }
 
+    /// 渠道不接受请求体里的某个字段 —— 与真实严格渠道的 400 等价。
+    fn bad_request() -> carter::CarterError {
+        carter::CarterError::Llm(llm_adapt_core::LLMError::Validation {
+            message: "unsupported response_format".into(),
+        })
+    }
+
     /// 空回答就是「思考把额度吃光了」：翻倍再来一次，而不是直接判评估失败。
     #[tokio::test]
     async fn an_empty_answer_is_retried_with_a_wider_budget() {
-        let p = Thinker {
+        let p = Arc::new(Thinker {
             enough: 8192,
             short: "",
             budgets: Mutex::new(Vec::new()),
-        };
-        let raw = judge_call(&p, &model(32_768), "事件".into())
+        });
+        let raw = judge_call(p.clone(), &model(32_768), "openai_chat", "事件".into())
             .await
             .expect("放大额度之后应该拿到回答");
         assert_eq!(raw.decision, "ignore");
@@ -657,12 +769,12 @@ mod tests {
     /// 被额度截断的 JSON 是同一个毛病的另一种样子，同样值得放大重问。
     #[tokio::test]
     async fn a_truncated_answer_is_retried_too() {
-        let p = Thinker {
+        let p = Arc::new(Thinker {
             enough: 8192,
             short: r#"{"decision":"ign"#,
             budgets: Mutex::new(Vec::new()),
-        };
-        let raw = judge_call(&p, &model(32_768), "事件".into())
+        });
+        let raw = judge_call(p.clone(), &model(32_768), "openai_chat", "事件".into())
             .await
             .expect("放大额度之后应该拿到完整 JSON");
         assert_eq!(raw.decision, "ignore");
@@ -672,12 +784,12 @@ mod tests {
     /// 顶到模型自己的上限就停：同样的额度再问只会再空一次。
     #[tokio::test]
     async fn widening_stops_at_the_model_ceiling() {
-        let p = Thinker {
+        let p = Arc::new(Thinker {
             enough: 8192,
             short: "",
             budgets: Mutex::new(Vec::new()),
-        };
-        let err = judge_call(&p, &model(4096), "事件".into())
+        });
+        let err = judge_call(p.clone(), &model(4096), "openai_chat", "事件".into())
             .await
             .expect_err("额度已经到顶，只能失败");
         assert_eq!(err, EMPTY_ANSWER);
@@ -687,11 +799,11 @@ mod tests {
     /// 限流是瞬态错误：退避后重试，不该让一批事件白白丢掉。
     #[tokio::test]
     async fn transient_errors_are_retried() {
-        let p = FailOnce {
+        let p = Arc::new(FailOnce {
             error: rate_limited,
             calls: AtomicU32::new(0),
-        };
-        let raw = judge_call(&p, &model(32_768), "事件".into())
+        });
+        let raw = judge_call(p.clone(), &model(32_768), "openai_chat", "事件".into())
             .await
             .expect("限流重试之后应该成功");
         assert_eq!(raw.decision, "ignore");
@@ -701,15 +813,117 @@ mod tests {
     /// 鉴权错重试也不会变好：只问一次，把错误原样交回去。
     #[tokio::test]
     async fn hopeless_errors_are_not_retried() {
-        let p = FailOnce {
+        let p = Arc::new(FailOnce {
             error: bad_key,
             calls: AtomicU32::new(0),
-        };
-        let err = judge_call(&p, &model(32_768), "事件".into())
+        });
+        let err = judge_call(p.clone(), &model(32_768), "openai_chat", "事件".into())
             .await
             .expect_err("鉴权错不该重试");
         assert!(err.contains("bad key"), "{err}");
         assert_eq!(p.calls.load(Ordering::SeqCst), 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // 结构化输出：Schema → JSON mode → 纯文本
+    // -----------------------------------------------------------------------
+
+    /// 只接受某些响应格式的渠道：不认就 400（和真实的严格渠道一样）。
+    struct FormatAware {
+        accepts: fn(&ResponseFormat) -> bool,
+        seen: Mutex<Vec<ChatRequest>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LlmProvider for FormatAware {
+        async fn stream(&self, req: ChatRequest) -> carter::Result<EventStream> {
+            self.seen.lock().unwrap().push(req.clone());
+            if !(self.accepts)(&req.wire.response_format) {
+                return Err(bad_request());
+            }
+            Ok(text_stream(ANSWER))
+        }
+    }
+
+    fn format_aware(accepts: fn(&ResponseFormat) -> bool) -> Arc<FormatAware> {
+        Arc::new(FormatAware {
+            accepts,
+            seen: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// 支持 schema 的渠道：第一次就问 Schema，而且判定请求也关思考。
+    #[tokio::test]
+    async fn a_schema_capable_channel_is_asked_in_schema_mode() {
+        let p = format_aware(|f| matches!(f, ResponseFormat::JsonSchema { .. }));
+        let raw = judge_call(p.clone(), &model(32_768), "openai_chat", "事件".into())
+            .await
+            .expect("支持 schema 的渠道应该一次成功");
+        assert_eq!(raw.decision, "ignore");
+
+        let seen = p.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(matches!(
+            seen[0].wire.response_format,
+            ResponseFormat::JsonSchema { .. }
+        ));
+        assert!(
+            seen[0].wire.extra.contains_key("thinking"),
+            "判定和标题一样不需要思考"
+        );
+    }
+
+    /// DeepSeek 这类只认 `json_object` 的渠道：schema 被拒就降成 JSON mode，
+    /// 不把这次降级算成一次失败重试。
+    #[tokio::test]
+    async fn an_unsupported_schema_falls_back_to_json_mode() {
+        let p = format_aware(|f| !matches!(f, ResponseFormat::JsonSchema { .. }));
+        let raw = judge_call(p.clone(), &model(32_768), "openai_chat", "事件".into())
+            .await
+            .expect("JSON mode 应该能成功");
+        assert_eq!(raw.decision, "ignore");
+
+        let seen = p.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(matches!(
+            seen[0].wire.response_format,
+            ResponseFormat::JsonSchema { .. }
+        ));
+        assert_eq!(seen[1].wire.response_format, ResponseFormat::Json);
+    }
+
+    /// 完全不支持结构化输出的渠道：退到纯文本，靠 `parse` 从回答里抠 JSON。
+    #[tokio::test]
+    async fn a_channel_without_structured_output_falls_back_to_text() {
+        let p = format_aware(|f| *f == ResponseFormat::Text);
+        let raw = judge_call(p.clone(), &model(32_768), "openai_chat", "事件".into())
+            .await
+            .expect("纯文本也该能成功");
+        assert_eq!(raw.decision, "ignore");
+
+        let seen = p.seen.lock().unwrap();
+        let formats: Vec<&ResponseFormat> = seen.iter().map(|r| &r.wire.response_format).collect();
+        assert_eq!(
+            formats,
+            vec![
+                &ResponseFormat::JsonSchema {
+                    name: "ticket_decision".into(),
+                    schema: decision_format_schema(),
+                    strict: true,
+                },
+                &ResponseFormat::Json,
+                &ResponseFormat::Text,
+            ],
+            "降级顺序必须是 Schema → JSON → 文本"
+        );
+    }
+
+    /// 上面比较用：把 schema 单独拿出来，避免在测试里抄一遍字段。
+    fn decision_format_schema() -> serde_json::Value {
+        match decision_format() {
+            ResponseFormat::JsonSchema { schema, .. } => schema,
+            other => panic!("decision_format 必须是 JsonSchema：{other:?}"),
+        }
     }
 }
 
@@ -725,6 +939,7 @@ mod live {
     async fn live_eval_accepts_a_matching_event_and_ignores_noise() {
         let config = carter::config::Config::load().expect("读不到 ~/.carter/config.toml");
         let (provider, model) = resolve(&config, &Settings::default()).expect("解析不出模型");
+        let kind = config.provider_for(&model.provider).kind;
         let settings = Settings {
             rules: vec![Rule {
                 id: "r1".into(),
@@ -743,7 +958,9 @@ mod live {
             "主干 CI",
             &["CI 失败 #812 fix: 调整解析器 (main)".into()],
         );
-        let raw = judge_call(&*provider, &model, hit).await.expect("调用失败");
+        let raw = judge_call(provider.clone(), &model, &kind, hit)
+            .await
+            .expect("调用失败");
         println!("命中：{raw:?}");
         let out = validate(&raw, &settings, &state);
         assert!(matches!(out, Outcome::Accept { .. }), "{out:?}");
@@ -754,7 +971,7 @@ mod live {
             "主干 CI",
             &["CI 成功 #813 docs: 改错字 (main)".into()],
         );
-        let raw = judge_call(&*provider, &model, noise)
+        let raw = judge_call(provider, &model, &kind, noise)
             .await
             .expect("调用失败");
         println!("噪音：{raw:?}");

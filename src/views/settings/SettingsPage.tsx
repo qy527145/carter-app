@@ -15,6 +15,7 @@ import {
   Clock,
   Cpu,
   FileDiff,
+  Gavel,
   Info,
   MessagesSquare,
   Mic,
@@ -37,10 +38,12 @@ import { CapturesPage } from "./CapturesPage";
 import { ChangesPage } from "./ChangesPage";
 import { ChannelsPage } from "./ChannelsPage";
 import { ConnectorsPage } from "./ConnectorsPage";
+import { DecisionPage } from "./DecisionPage";
 import { ExtensionsPage } from "./ExtensionsPage";
 import { McpPage } from "./McpPage";
 import { MemoryPage } from "./MemoryPage";
 import { ModelsPage } from "./ModelsPage";
+import { SettingsNavContext } from "./nav";
 import { ScenesPage } from "./ScenesPage";
 import { SchedulesPage } from "./SchedulesPage";
 import { SessionsPage } from "./SessionsPage";
@@ -70,6 +73,7 @@ export const GROUPS = [
       { id: "tools", label: "工具", icon: Wrench },
       { id: "skills", label: "技能", icon: Sparkles },
       { id: "schedules", label: "定时任务", icon: Clock },
+      { id: "decision", label: "工单判定", icon: Gavel },
       { id: "voice", label: "语音", icon: Mic },
     ],
   },
@@ -206,29 +210,32 @@ export function SettingsPage() {
       <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
         {/* key 让换页时重挂这一层，`.carter-enter` 才会重放 —— 页面是「换了一块」，
             不是原地变内容。只淡入 + 4px，快到不挡手。 */}
-        <div
-          key={tab}
-          role="tabpanel"
-          className="carter-enter carter-settings mx-auto max-w-2xl px-8 py-8"
-        >
-          {tab === "channels" && <ChannelsPage />}
-          {tab === "connectors" && <ConnectorsPage />}
-          {tab === "models" && <ModelsPage />}
-          {tab === "scenes" && <ScenesPage />}
-          {tab === "tools" && <ToolsPage />}
-          {tab === "schedules" && <SchedulesPage />}
-          {tab === "changes" && <ChangesPage />}
-          {tab === "captures" && <CapturesPage />}
-          {tab === "usage" && <UsagePage />}
-          {tab === "voice" && <VoicePage />}
-          {tab === "skills" && <SkillsPage />}
-          {tab === "mcp" && <McpPage />}
-          {tab === "sessions" && <SessionsPage />}
-          {tab === "memory" && <MemoryPage />}
-          {tab === "appearance" && <AppearancePage />}
-          {tab === "extensions" && <ExtensionsPage />}
-          {tab === "about" && <AboutPage />}
-        </div>
+        <SettingsNavContext.Provider value={(id) => setTab(id as TabId)}>
+          <div
+            key={tab}
+            role="tabpanel"
+            className="carter-enter carter-settings mx-auto max-w-2xl px-8 py-8"
+          >
+            {tab === "channels" && <ChannelsPage />}
+            {tab === "connectors" && <ConnectorsPage />}
+            {tab === "models" && <ModelsPage />}
+            {tab === "scenes" && <ScenesPage />}
+            {tab === "tools" && <ToolsPage />}
+            {tab === "schedules" && <SchedulesPage />}
+            {tab === "decision" && <DecisionPage />}
+            {tab === "changes" && <ChangesPage />}
+            {tab === "captures" && <CapturesPage />}
+            {tab === "usage" && <UsagePage />}
+            {tab === "voice" && <VoicePage />}
+            {tab === "skills" && <SkillsPage />}
+            {tab === "mcp" && <McpPage />}
+            {tab === "sessions" && <SessionsPage />}
+            {tab === "memory" && <MemoryPage />}
+            {tab === "appearance" && <AppearancePage />}
+            {tab === "extensions" && <ExtensionsPage />}
+            {tab === "about" && <AboutPage />}
+          </div>
+        </SettingsNavContext.Provider>
       </div>
     </div>
   );

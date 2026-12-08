@@ -32,6 +32,7 @@ import { fullTime, relTime } from "../../lib/format";
 import { useModelCatalog } from "../../lib/modelLabel";
 import { useSecretaryName } from "../../lib/secretaryName";
 import { openSecretaryChatWithDraft } from "../../lib/sessionOps";
+import { openSettings } from "../../lib/settingsTab";
 import { SOURCE_TEMPLATES, type SourceTemplate } from "../../lib/sourceTemplates";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
@@ -605,7 +606,7 @@ function SettingsEditor({
           onChange={(e) => setD((p) => ({ ...p, scope: e.target.value }))}
         />
       </Field>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 gap-3">
         <Field label="同时运行">
           <Input
             type="number"
@@ -615,13 +616,6 @@ function SettingsEditor({
             onChange={(e) => setD((p) => ({ ...p, max_running: Number(e.target.value) }))}
           />
         </Field>
-        <Field label="评估模型">
-          <Select
-            value={d.eval_model ?? ""}
-            onChange={(v) => setD((p) => ({ ...p, eval_model: v || null }))}
-            options={modelOptions("副模型")}
-          />
-        </Field>
         <Field label="执行模型">
           <Select
             value={d.work_model ?? ""}
@@ -629,6 +623,20 @@ function SettingsEditor({
             options={modelOptions("主模型")}
           />
         </Field>
+      </div>
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md bg-ink/[0.03] px-3 py-2">
+        <span className="text-xs text-dim">工单判定</span>
+        <span className="text-xs text-ink">
+          {d.judge_engine === "jev" ? "Jev 决策模型" : "大语言模型"}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-dim/80">
+          {d.judge_engine === "jev"
+            ? "判定走 /v1/decisions，地址与模型在设置里配"
+            : `模型：${d.eval_model || "默认（副模型）"}`}
+        </span>
+        <Button size="sm" onClick={() => openSettings("decision")}>
+          到设置里改
+        </Button>
       </div>
       <Banner kind="info">
         评估只读事件、不跑工具，宁可漏接也不错接；拿不准时它会忽略，等后续事件说清楚。

@@ -25,7 +25,9 @@ use serde_json::{Value, json};
 
 use carter::tools::{Tool, ToolResult};
 
-use crate::assistant::{AssistantStore, Mode, Rule, Source, new_id, source::run_command};
+use crate::assistant::{
+    AssistantStore, JudgeEngine, Mode, Rule, Source, new_id, source::run_command,
+};
 use crate::protocol::now_ms;
 
 #[derive(Debug, Clone, Copy)]
@@ -142,6 +144,7 @@ impl Tool for AssistantConfigTool {
                  - max_running：同时最多跑几张工单（1~8）。改大之后排队的那几张会立刻开工；\n\
                  - scope：工作约定，每张工单的执行对话都会读到的一段话（做到什么程度停、怎么交付）；\n\
                  - eval_model / work_model：评估用与执行用的模型：`@main`（主模型）、`@fast`（副模型）或具体的 `渠道/显示名`；空 = 场景默认（评估默认副模型，执行默认主模型）。\n\
+                 - judge_engine：判定引擎。llm = 大语言模型（用 eval_model 的回落链，默认）；jev = Jev 决策模型（地址与模型名在设置里配）。用户没有明确说要换成 Jev 时不要动。\n\
                  - supervisor_mode：值守方式。off = 关了；observe = 只写建议、不执行；assist = 授权内自决。\n\
                    用户明确说「以后这类事你自己定」「不用每件都问我」时才切 assist，并在回复里说清它现在能自己决定什么。\n\
                  只改用户明确要求的那个字段，没提的不要动。"
@@ -202,7 +205,12 @@ impl Tool for AssistantConfigTool {
                         "enum": ["off", "observe", "assist"],
                         "description": "值守方式：off 关闭；observe 只写建议；assist 授权内自决"
                     },
-                    "eval_model": { "type": "string", "description": "评估用的模型：`@main` / `@fast` / `渠道/显示名`；传空字符串 = 默认（副模型）" },
+                    "eval_model": { "type": "string", "description": "评估用的模型：`@main` / `@fast` / `渠道/显示名`；传空字符串 = 默认（副模型）。只在 judge_engine = llm 时生效" },
+                    "judge_engine": {
+                        "type": "string",
+                        "enum": ["llm", "jev"],
+                        "description": "判定引擎：llm 大语言模型（默认）；jev Jev 决策模型"
+                    },
                     "work_model": { "type": "string", "description": "执行工单用的模型：`@main` / `@fast` / `渠道/显示名`；传空字符串 = 默认（主模型）" }
                 }
             }),
@@ -346,6 +354,18 @@ impl Tool for AssistantConfigTool {
                 };
                 let eval_model = model_arg("eval_model");
                 let work_model = model_arg("work_model");
+                let judge_engine = match args.get("judge_engine").and_then(Value::as_str) {
+                    None => None,
+                    Some(s) => match s.trim() {
+                        "llm" => Some(JudgeEngine::Llm),
+                        "jev" => Some(JudgeEngine::Jev),
+                        other => {
+                            return ToolResult::err(format!(
+                                "assistant_settings: judge_engine 只能是 llm / jev，收到 `{other}`"
+                            ));
+                        }
+                    },
+                };
                 let supervisor_mode = match args.get("supervisor_mode").and_then(Value::as_str) {
                     None => None,
                     Some(s) => match s.trim() {
@@ -363,10 +383,11 @@ impl Tool for AssistantConfigTool {
                     && scope.is_none()
                     && eval_model.is_none()
                     && work_model.is_none()
+                    && judge_engine.is_none()
                     && supervisor_mode.is_none()
                 {
                     return ToolResult::err(
-                        "assistant_settings: 至少给一个要改的字段（max_running / scope / eval_model / work_model / supervisor_mode）",
+                        "assistant_settings: 至少给一个要改的字段（max_running / scope / eval_model / work_model / judge_engine / supervisor_mode）",
                     );
                 }
                 if let Some(n) = max
@@ -386,6 +407,9 @@ impl Tool for AssistantConfigTool {
                     }
                     if let Some(v) = work_model {
                         s.settings.work_model = v;
+                    }
+                    if let Some(v) = judge_engine {
+                        s.settings.judge_engine = v;
                     }
                     if let Some(v) = supervisor_mode {
                         s.settings.supervisor.mode = v;
@@ -603,5 +627,19 @@ mod tests {
         );
         // 空字符串 = 清掉、用默认，而不是「没给」。
         assert_eq!(st.read(|s| s.settings.eval_model.clone()), None);
+
+        // 判定引擎也能在对话里切；不认识的值要拒，且不能改掉原来的。
+        let r = tool.execute(json!({"judge_engine": "jev"})).await;
+        assert!(r.ok, "{}", r.content);
+        assert_eq!(
+            st.read(|s| s.settings.judge_engine),
+            crate::assistant::JudgeEngine::Jev
+        );
+        assert!(!tool.execute(json!({"judge_engine": "yolo"})).await.ok);
+        assert_eq!(
+            st.read(|s| s.settings.judge_engine),
+            crate::assistant::JudgeEngine::Jev,
+            "拒掉的不许写进去"
+        );
     }
 }

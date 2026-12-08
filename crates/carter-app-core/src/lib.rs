@@ -58,6 +58,7 @@ pub mod shell;
 pub mod side;
 pub mod skills;
 pub mod steer;
+pub mod structured;
 pub mod stt;
 pub mod team;
 pub mod templates;
