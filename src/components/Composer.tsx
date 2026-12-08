@@ -46,7 +46,8 @@ import { displayName, modelTitle, useModelCatalog } from "../lib/modelLabel";
 import { contextSummary, formatContext, parseContexts } from "../lib/promptContext";
 import * as ops from "../lib/sessionOps";
 import { toastError } from "../lib/toast";
-import { blobToDataUrl, type Recorder, startRecording } from "../lib/voice";
+import { bytesToBase64 } from "../lib/voice/audio";
+import { type Recorder, startRecording } from "../lib/voice/recorder";
 import { type QueuedPrompt, useStore } from "../store";
 import { ContextChips } from "./ContextChip";
 import { ContextPanel } from "./ContextPanel";
@@ -134,6 +135,8 @@ export function Composer() {
   const [transcribing, setTranscribing] = useState(false);
   // Recorder 不是可渲染的值，放 ref 里；`recording` 只负责按钮的样子。
   const recorderRef = useRef<Recorder | null>(null);
+  // 回调里判断「还在不在录」要读当前值，不能读渲染时闭包里的 state。
+  const recordingRef = useRef(false);
   // 选定的斜杠命令（不带 `/`）。它是一枚整体的标签，不在 `text` 里：
   // 否则退格一下就成了残缺的命令名，还会把菜单重新弹出来。
   const [command, setCommand] = useState<string | null>(null);
@@ -516,46 +519,75 @@ export function Composer() {
     }
   };
 
-  // 麦克风：点一下开始录，再点一下结束并转写。转写结果追加到当前草稿末尾 ——
-  // 用户常常是「先打半句、再补一句语音」。
-  const toggleVoice = async () => {
-    if (transcribing) return;
-    if (!recording) {
-      try {
-        recorderRef.current = await startRecording();
-        setRecording(true);
-      } catch (e) {
-        toastError(e);
-      }
-      return;
-    }
-    setRecording(false);
+  /** 一句转写结果接到草稿末尾：用户常常是「先打半句、再补一句语音」。 */
+  const appendHeard = (heard: string) => {
+    const clean = heard.trim();
+    if (!clean) return;
+    setText((prev) => {
+      const base = prev.trimEnd();
+      return base ? `${base} ${clean}` : clean;
+    });
+  };
+
+  /** 收麦：把最后没切出的那截也转完。段落转写是串行的，`stop()` 会等它们跑完。 */
+  const stopVoice = async () => {
     const rec = recorderRef.current;
     recorderRef.current = null;
+    recordingRef.current = false;
+    setRecording(false);
     if (!rec) return;
     setTranscribing(true);
     try {
-      const out = await rec.stop();
-      if (!out) return;
-      const data = await blobToDataUrl(out.blob);
-      const heard = await transcribeAudio(data, out.mime);
-      if (!heard.trim()) {
-        toastError("没有听清，再说一次试试");
-        return;
-      }
-      setText((prev) => {
-        const base = prev.trimEnd();
-        return base ? `${base} ${heard.trim()}` : heard.trim();
-      });
-    } catch (e) {
-      toastError(e);
+      await rec.stop();
     } finally {
       setTranscribing(false);
     }
   };
 
+  // 麦克风：点一下开始录，再点一下结束。录音期间**按停顿边说边转写** ——
+  // 每说完一句就发一次请求，文字直接接到草稿末尾，不用等用户停手
+  // （切句规则见 lib/voice/segmenter.ts）。整段录完再转写的话，用户要等自己
+  // 停手才看见第一个字，而真实说话里到处都是停顿。
+  const toggleVoice = async () => {
+    if (recordingRef.current) {
+      await stopVoice();
+      return;
+    }
+    if (transcribing) return;
+    // 一段失败之后不再继续发：那多半是地址 / 密钥 / 网络的问题，
+    // 继续录只会把同一句错反复弹出来。
+    let failed = false;
+    try {
+      const rec = await startRecording({
+        onSegment: async (wav) => {
+          if (failed) return;
+          try {
+            appendHeard(await transcribeAudio(bytesToBase64(wav), "audio/wav"));
+          } catch (e) {
+            failed = true;
+            toastError(e);
+            void stopVoice();
+          }
+        },
+        // 设备被拔掉：当作一次正常收尾，把已经听到的部分留住。
+        onEnded: () => void stopVoice(),
+      });
+      recorderRef.current = rec;
+      recordingRef.current = true;
+      setRecording(true);
+    } catch (e) {
+      toastError(e);
+    }
+  };
+
   // 卸载（切走会话、关窗口）时放掉麦克风 —— 否则系统会一直亮着录音指示。
-  useEffect(() => () => recorderRef.current?.cancel(), []);
+  useEffect(
+    () => () => {
+      recordingRef.current = false;
+      recorderRef.current?.cancel();
+    },
+    [],
+  );
 
   // 区域截图：系统工具负责选区，拿回来的图与粘贴图片走同一条入库路。
   const shoot = async () => {
@@ -670,11 +702,13 @@ export function Composer() {
             >
               <Camera size={14} />
             </button>
-            {/* 语音输入：只在配了转写接口时出现。录音中变红，转写中转圈。 */}
+            {/* 语音输入：只在配了转写接口时出现。录音中变红，收尾转写时转圈。
+                录音期间段落的转写是串行跑的，此时按钮**仍然可点**（点它就是停录）——
+                禁用会让用户以为卡住，而他恰恰想在这一刻结束。 */}
             {sttReady && (
               <button
                 onClick={() => void toggleVoice()}
-                disabled={transcribing}
+                disabled={!recording && transcribing}
                 title={
                   recording
                     ? t("composer.voiceStop")
@@ -688,7 +722,7 @@ export function Composer() {
                     : "text-dim hover:bg-ink/5 hover:text-ink"
                 } disabled:opacity-40`}
               >
-                {transcribing ? (
+                {!recording && transcribing ? (
                   <LoaderCircle size={14} className="animate-spin" />
                 ) : (
                   <Mic size={14} />
