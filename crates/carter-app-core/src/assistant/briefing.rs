@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::feed::{FeedItem, FeedKind};
 use super::{State, TicketStatus};
+use crate::protocol::now_ms;
 
 /// 简报写进对话时的标记。界面靠它画成简报卡片，模型靠它认出「这是秘书自己记的」。
 pub const BRIEFING_MARK: &str = "【简报】";
@@ -197,7 +198,51 @@ pub fn compose(state: &State, items: &[FeedItem]) -> Option<String> {
     } else {
         s.push_str("\n现在没有工单在跑。");
     }
+    if let Some(stats) = stats_line(state, now_ms()) {
+        s.push('\n');
+        s.push_str(&stats);
+        s.push('\n');
+    }
     Some(s)
+}
+
+/// 最近 7 天的账：派了几张、完成几张、花了多少。
+///
+/// 简报本身只讲「这段时间发生了什么」，用户看不到总量 —— 而「卡特这一周到底替
+/// 我干了多少事」是隔一阵最想知道的一句话。放在简报末尾，不单独开一页。
+///
+/// 口径：按工单**创建时间**落在一周内算；花费取这些工单执行会话的累计成本。
+/// 被清理掉的老工单不计 —— 那已经超出一周了。
+pub(super) fn stats_line(state: &State, now: u64) -> Option<String> {
+    const WEEK_MS: u64 = 7 * 86_400_000;
+    let since = now.saturating_sub(WEEK_MS);
+    let recent: Vec<&crate::assistant::Ticket> =
+        state.tickets.iter().filter(|t| t.created_at >= since).collect();
+    if recent.is_empty() {
+        return None;
+    }
+    let finished = recent
+        .iter()
+        .filter(|t| matches!(t.status, TicketStatus::Done | TicketStatus::Dropped))
+        .count();
+    let blocked = recent
+        .iter()
+        .filter(|t| matches!(t.status, TicketStatus::Blocked | TicketStatus::Failed))
+        .count();
+    let cost: f64 = recent
+        .iter()
+        .filter_map(|t| t.session_id.as_deref())
+        .map(|sid| crate::usage::load(sid).cost)
+        .sum();
+    let mut line = format!("本周（7 天）：派单 {} 张，完成 {finished} 张", recent.len());
+    if blocked > 0 {
+        line.push_str(&format!("，受阻或失败 {blocked} 张"));
+    }
+    if cost > 0.0 {
+        line.push_str(&format!("，花费 ${cost:.2}"));
+    }
+    line.push('。');
+    Some(line)
 }
 
 fn first_line(s: &str) -> String {
@@ -215,6 +260,22 @@ fn first_line(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::assistant::feed::FeedActor;
+
+    #[test]
+    fn the_briefing_ends_with_a_weekly_tally() {
+        let mut s = State::default();
+        s.ensure_defaults();
+        let a = s.open_ticket(&crate::assistant::tests::source(), "r", "a", "a", vec![]);
+        s.ticket_mut(&a).unwrap().created_at = 1_000;
+        s.ticket_mut(&a).unwrap().status = TicketStatus::Done;
+        let line = stats_line(&s, 2_000).expect("一周内有工单");
+        assert!(line.contains("派单 1 张"), "{line}");
+        assert!(line.contains("完成 1 张"), "{line}");
+
+        // 一周之前创建的工单不计入本周。
+        s.ticket_mut(&a).unwrap().created_at = 0;
+        assert!(stats_line(&s, 7 * 86_400_000 + 1).is_none());
+    }
 
     #[test]
     fn nothing_to_say_means_no_briefing() {
