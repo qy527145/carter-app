@@ -184,10 +184,11 @@ function TestResult({ outcome }: { outcome: SttTestOutcome }) {
         <div className="mt-1">
           {outcome.text ? (
             <>
-              样本转写回来：<span className="text-ink">{outcome.text}</span>
+              样本说的是「<span className="text-ink">{outcome.sample_text}</span>
+              」，转写回来「<span className="text-ink">{outcome.text}</span>」
             </>
           ) : (
-            "服务正常应答。样本是一段提示音，识别为空是正常的 —— 真正的校对点一下输入框上的麦克风。"
+            "服务正常应答，但没认出样本里的话。地址和密钥是通的，识别效果点输入框上的麦克风再看。"
           )}
         </div>
       ) : (

@@ -113,17 +113,20 @@ pub struct TestOutcome {
     pub latency_ms: u64,
     /// 接口可用（HTTP 2xx 且响应像转写结果）。
     pub ok: bool,
-    /// 转写回来的文字。提示音样本通常识别为空，所以空字符串不代表失败。
+    /// 样本里说的那句话。界面拿它对照 `text`，用户一眼就能判断是「真的认出来」
+    /// 还是「随便回了个东西」。
+    pub sample_text: String,
+    /// 服务转写回来的文字。
     pub text: String,
     /// 失败时一句能照着改的话；成功时为 `None`。
     pub error: Option<String>,
 }
 
-/// 测一段配置是否可用：用内置的提示音走一遍完整请求。
+/// 测一段配置是否可用：用内置的一句真人语音走一遍完整请求。
 ///
-/// 不发真录音。测试按钮要验证的是「地址 / 密钥 / 模型名能不能走通」，
-/// 这件事不该依赖麦克风权限 —— 用户正卡在配置上，先让他把麦克风也修好
-/// 才能测转写，顺序是反的。识别质量由输入框上那个麦克风自己回答。
+/// 不依赖麦克风：测试按钮要验证的是「地址 / 密钥 / 模型名能不能走通」，用户
+/// 正卡在配置上时不该先被权限问题挡一道。识别质量由输入框上那个麦克风自己
+/// 回答 —— 但样本是真人语音，认出 `sample_text` 就已经说明这条路是通的。
 pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
     let started = Instant::now();
     let mut out = TestOutcome {
@@ -131,6 +134,7 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
         model: String::new(),
         latency_ms: 0,
         ok: false,
+        sample_text: SAMPLE_TEXT.to_string(),
         text: String::new(),
         error: None,
     };
@@ -302,36 +306,23 @@ fn concise(body: &str) -> String {
     }
 }
 
-/// 测试用的样本：0.6 秒 440 Hz 提示音，16 kHz 单声道 PCM16。
+/// 测试样本说的那句话。与 [`SAMPLE_WAV`] 是同一段录音，改一个就要换另一个。
+pub const SAMPLE_TEXT: &str = "你好，这是一段语音转写测试。";
+
+/// 测试样本：一句真人语音，16 kHz 单声道 PCM16 WAV（约 3 秒，100 KB）。
 ///
-/// 从 0 起振、结尾淡出，避免爆音被某些编码器当成异常输入。
+/// **必须是真人语音，不能是提示音或静音。** 这不是洁癖：网关（Bifrost）对
+/// 没有人声的音频会把它交给一个坏掉的主源，回 `404 resource not found`，
+/// 看上去像「地址配错了」——第一版测试按钮就是这么误报的。用真语音，
+/// 成功时的 200 与写回的文字才是对配置的真实回答。
+///
+/// 用仓库里的静态文件而不是运行时合成：合成本身就要先有一个能用的语音服务，
+/// 而这段样本存在的意义正是「还没有能用的服务时」把配置测通。
+pub const SAMPLE_WAV: &[u8] = include_bytes!("../assets/stt-sample.wav");
+
+/// 每次请求要一份可变的拷贝（`multipart` 会接管所有权）。
 pub fn sample_wav() -> Vec<u8> {
-    const RATE: u32 = 16_000;
-    const SECS: f32 = 0.6;
-    let n = (RATE as f32 * SECS) as u32;
-    let mut pcm = Vec::with_capacity(n as usize * 2);
-    for i in 0..n {
-        let t = i as f32 / RATE as f32;
-        let fade = (i as f32 / 400.0).min(1.0) * ((n - i) as f32 / 800.0).min(1.0);
-        let v = (2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.25 * fade;
-        pcm.extend_from_slice(&((v * i16::MAX as f32) as i16).to_le_bytes());
-    }
-    let data_len = pcm.len() as u32;
-    let mut out = Vec::with_capacity(44 + pcm.len());
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes()); // fmt 块大小
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // 单声道
-    out.extend_from_slice(&RATE.to_le_bytes());
-    out.extend_from_slice(&(RATE * 2).to_le_bytes()); // 每秒字节数
-    out.extend_from_slice(&2u16.to_le_bytes()); // 块对齐
-    out.extend_from_slice(&16u16.to_le_bytes()); // 位深
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
-    out.extend_from_slice(&pcm);
-    out
+    SAMPLE_WAV.to_vec()
 }
 
 #[cfg(test)]
@@ -452,9 +443,18 @@ mod tests {
         let wav = sample_wav();
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
-        assert_eq!(wav.len(), 44 + 16_000 * 2 * 6 / 10);
-        // 头里声明的长度与真实长度对得上，服务端才不会当成截断文件。
+        // 16 kHz 单声道 PCM16：头里声明的长度与真实长度必须对得上，
+        // 服务端才不会当成截断文件。
         let riff_len = u32::from_le_bytes([wav[4], wav[5], wav[6], wav[7]]) as usize;
         assert_eq!(riff_len, wav.len() - 8);
+        assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 1, "单声道");
+        assert_eq!(
+            u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]),
+            16_000,
+            "16 kHz"
+        );
+        // 测试按钮会失败在「样本没人声」上，所以样本必须够长、够像一句话。
+        assert!(wav.len() > 32_000, "至少要一秒的人声");
+        assert!(!SAMPLE_TEXT.trim().is_empty());
     }
 }

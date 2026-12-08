@@ -64,6 +64,8 @@ export type SttTestOutcome = {
   model: string;
   latency_ms: number;
   ok: boolean;
+  /** 样本里说的那句话，界面拿它对照 `text`。 */
+  sample_text: string;
   text: string;
   error: string | null;
 };
