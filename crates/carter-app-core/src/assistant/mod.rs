@@ -807,6 +807,22 @@ fn event_gist(line: &str) -> Option<String> {
 // 状态
 // ---------------------------------------------------------------------------
 
+/// 一张同类工单跑成之后留下的「怎么做」。按规则名一条，下次同一条规则接单时
+/// 作为参考写进任务书 —— 不是模板，任务本身每次都要按新事件重写。
+///
+/// 存在理由：助理每次接单都从零规划，同样的「修主干 CI」反复摸索同一套步骤，
+/// 既费 token 也容易跑偏。留下上次的做法比让它凭记忆复现可靠。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Playbook {
+    /// 依据的规则名（同名的规则共用一条）。
+    pub rule: String,
+    /// 上次那张单的标题。
+    pub title: String,
+    /// 上次的任务说明（截断后）。
+    pub task: String,
+    pub saved_at: u64,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -833,6 +849,45 @@ pub struct State {
     pub last_briefing_at: u64,
     /// 上次因为「今日预算用完」在面板上出声的时间。见 [`Settings::daily_cost_usd`]。
     pub cost_warned_at: u64,
+    /// 同类工单跑成之后留下的做法（按规则名一条，最多 [`MAX_PLAYBOOKS`] 条）。
+    pub playbooks: Vec<Playbook>,
+}
+
+/// 留几份「上次怎么做」。再多也不会被读到 —— 同一规则只取最新一条。
+pub const MAX_PLAYBOOKS: usize = 20;
+
+impl State {
+    /// 找一条规则对应的、上次跑成的做法。
+    pub fn playbook_for(&self, rule: &str) -> Option<&Playbook> {
+        if rule.is_empty() {
+            return None;
+        }
+        self.playbooks.iter().find(|p| p.rule == rule)
+    }
+
+    /// 工单被用户标成完成时记下它的任务说明，供同类工单参考。
+    ///
+    /// 只认用户明确结束的（调用方在 `TicketAction::Done` 里调）—— 「跑完未汇报」
+    /// 或失败的工单没有可复用的东西。同名规则覆盖旧的那条。
+    pub fn remember_playbook(&mut self, t: &Ticket) {
+        if t.rule.is_empty() || t.task.trim().is_empty() {
+            return;
+        }
+        let entry = Playbook {
+            rule: t.rule.clone(),
+            title: t.title.clone(),
+            task: clip_text(t.task.trim(), 2000),
+            saved_at: now_ms(),
+        };
+        match self.playbooks.iter_mut().find(|p| p.rule == t.rule) {
+            Some(p) => *p = entry,
+            None => self.playbooks.push(entry),
+        }
+        if self.playbooks.len() > MAX_PLAYBOOKS {
+            let extra = self.playbooks.len() - MAX_PLAYBOOKS;
+            self.playbooks.drain(..extra);
+        }
+    }
 }
 
 impl State {
