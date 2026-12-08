@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type AppSettings, type SessionRow, setAppSettings, type ThemePref } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { baseName } from "../lib/format";
+import { useT } from "../lib/i18n";
 import { modelSearchText, useModelCatalog } from "../lib/modelLabel";
 import {
   ASSISTANT_CHAT_ID,
@@ -49,15 +50,16 @@ import { Input } from "./ui/Input";
 import { Collapse, ConfirmDialog } from "./ui/Panel";
 
 const THEMES: { id: ThemePref; label: string; icon: typeof Sun }[] = [
-  { id: "system", label: "跟随系统", icon: Monitor },
-  { id: "light", label: "浅色", icon: Sun },
-  { id: "dark", label: "深色", icon: Moon },
+  { id: "system", label: "theme.system", icon: Monitor },
+  { id: "light", label: "theme.light", icon: Sun },
+  { id: "dark", label: "theme.dark", icon: Moon },
 ];
 
 const MIN_W = 200;
 const MAX_W = 420;
 
 function ThemeToggle() {
+  const t = useT();
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
   if (!settings) return null;
@@ -77,7 +79,7 @@ function ThemeToggle() {
   return (
     <div
       role="radiogroup"
-      aria-label="主题"
+      aria-label={t("theme.label")}
       className="relative flex rounded-md bg-ink/[0.04] p-0.5"
     >
       {/* 选中块是一块滑过去的底，而不是三个按钮各自变色 —— 切换时眼睛跟着它走。 */}
@@ -86,19 +88,19 @@ function ThemeToggle() {
         style={{ transform: `translateX(${idx * 100}%)` }}
         className="absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-[5px] bg-elevated shadow-soft transition-transform duration-200 ease-[var(--ease-out)]"
       />
-      {THEMES.map((t) => (
+      {THEMES.map((theme) => (
         <button
-          key={t.id}
+          key={theme.id}
           role="radio"
-          aria-checked={settings.theme === t.id}
-          title={t.label}
-          aria-label={t.label}
-          onClick={() => pick(t.id)}
+          aria-checked={settings.theme === theme.id}
+          title={t(theme.label)}
+          aria-label={t(theme.label)}
+          onClick={() => pick(theme.id)}
           className={`carter-press relative flex flex-1 items-center justify-center rounded-[5px] py-1 ${
-            settings.theme === t.id ? "text-ink" : "text-dim hover:text-ink"
+            settings.theme === theme.id ? "text-ink" : "text-dim hover:text-ink"
           }`}
         >
-          <t.icon size={13} />
+          <theme.icon size={13} />
         </button>
       ))}
     </div>
@@ -352,6 +354,7 @@ function ProjectGroups({
  * 「秘书在做什么」不再单开一个菜单项 —— 它是助理页里的另一栏，顶栏药丸一切就过去。
  */
 function AssistantEntry() {
+  const t = useT();
   const view = useStore((s) => s.view);
   const sessionId = useStore((s) => s.sessionId);
   const a = useStore((s) => s.assistant);
@@ -365,18 +368,18 @@ function AssistantEntry() {
       className={`${NAV_ITEM} ${active ? navState(true) : "text-ink hover:bg-ink/[0.045]"}`}
     >
       <Radar size={14} className="text-tone-blue" />
-      助理
-      {a?.settings.paused && <span className="text-[10px] text-dim">已暂停</span>}
+      {t("sidebar.assistant")}
+      {a?.settings.paused && <span className="text-[10px] text-dim">{t("sidebar.paused")}</span>}
       <span className="ml-auto flex items-center gap-1.5">
         {running > 0 && asks === 0 && (
           <span
-            title={`${running} 件事在做`}
+            title={t("sidebar.running", { n: running })}
             className="size-1.5 animate-pulse rounded-full bg-tone-blue"
           />
         )}
         {asks > 0 && (
           <span
-            title={`${asks} 件事等你拍板`}
+            title={t("sidebar.asks", { n: asks })}
             className="min-w-4 rounded-full bg-tone-orange px-1 text-center text-[10px] font-medium leading-4 text-white"
           >
             {asks}
@@ -392,6 +395,7 @@ function AssistantEntry() {
  * 这里是每天要看的地方（我该做什么、现在卡在哪），不是偶尔改一次配置的地方。
  */
 function TeamEntry() {
+  const t = useT();
   const setView = useStore((s) => s.setView);
   const view = useStore((s) => s.view);
   // 显示正在看哪个项目：入口本身就回答「点进去会看到谁的团队」。
@@ -399,7 +403,7 @@ function TeamEntry() {
   return (
     <button onClick={() => setView("team")} className={`${NAV_ITEM} ${navState(view === "team")}`}>
       <Target size={14} className={view === "team" ? "text-tone-violet" : ""} />
-      目标与任务
+      {t("sidebar.goals")}
       {teamCwd && (
         <span className="ml-auto min-w-0 truncate text-[10px] font-normal text-dim" title={teamCwd}>
           {baseName(teamCwd)}
@@ -419,6 +423,7 @@ const IS_MAC = navigator.platform.toLowerCase().includes("mac");
 const MOD = IS_MAC ? "⌘" : "Ctrl+";
 
 export function Sidebar() {
+  const t = useT();
   const sessions = useStore((s) => s.sessions);
   const sessionId = useStore((s) => s.sessionId);
   const cwd = useStore((s) => s.cwd);
@@ -555,8 +560,8 @@ export function Sidebar() {
               {appInfo && <div className="text-[10px] text-dim">v{appInfo.version}</div>}
             </div>
             <IconButton
-              title={`收起侧栏（${MOD}B）`}
-              aria-label="收起侧栏"
+              title={`${t("sidebar.collapse")} (${MOD}B)`}
+              aria-label={t("sidebar.collapse")}
               onClick={() => setCollapsed(true)}
             >
               <PanelLeftClose size={14} />
@@ -567,11 +572,11 @@ export function Sidebar() {
             <Button
               variant="primary"
               onClick={newSession}
-              title={`新对话（${MOD}N）`}
+              title={`${t("sidebar.newChat")} (${MOD}N)`}
               className="group/new w-full"
             >
               <Plus size={14} />
-              新对话
+              {t("sidebar.newChat")}
               <kbd className="ml-auto font-sans text-[10px] font-normal opacity-0 transition-opacity group-hover/new:opacity-50">
                 {MOD}N
               </kbd>
@@ -609,7 +614,7 @@ export function Sidebar() {
                     else first.focus();
                   }
                 }}
-                placeholder="搜索会话"
+                placeholder={t("sidebar.search")}
                 className="py-1.5 pl-7 pr-12 text-xs"
               />
               {query ? (
@@ -618,7 +623,7 @@ export function Sidebar() {
                     setQuery("");
                     searchRef.current?.focus();
                   }}
-                  aria-label="清空搜索"
+                  aria-label={t("sidebar.clearSearch")}
                   className="carter-press absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-dim hover:text-ink"
                 >
                   <X size={12} />
@@ -634,18 +639,18 @@ export function Sidebar() {
           <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             {listed.length === 0 && (
               <div className="px-2 py-8 text-center text-xs leading-relaxed text-dim">
-                还没有历史会话
-                <div className="mt-1 text-dim/70">发出第一句话后，会话会出现在这里</div>
+                {t("sidebar.emptyTitle")}
+                <div className="mt-1 text-dim/70">{t("sidebar.emptyHint")}</div>
               </div>
             )}
             {shown.length === 0 && listed.length > 0 && (
               <div className="px-2 py-8 text-center text-xs text-dim">
-                没有匹配「{query.trim()}」的会话
+                {t("sidebar.noMatch", { q: query.trim() })}
                 <button
                   onClick={() => setView("settings")}
                   className="mt-1.5 block w-full text-dim/80 underline-offset-2 hover:text-ink hover:underline"
                 >
-                  去「设置 · 会话」搜全文
+                  {t("sidebar.fullText")}
                 </button>
               </div>
             )}
@@ -676,22 +681,30 @@ export function Sidebar() {
         <nav className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-edge bg-sidebar py-3">
           <IconButton
             onClick={() => setCollapsed(false)}
-            title={`展开侧栏（${MOD}B）`}
-            aria-label="展开侧栏"
+            title={`${t("sidebar.expand")} (${MOD}B)`}
+            aria-label={t("sidebar.expand")}
           >
             <PanelLeftOpen size={15} />
           </IconButton>
           <div className="my-1 h-px w-5 bg-edge" />
-          <IconButton onClick={newSession} title={`新对话（${MOD}N）`} aria-label="新对话">
+          <IconButton
+            onClick={newSession}
+            title={`${t("sidebar.newChat")} (${MOD}N)`}
+            aria-label={t("sidebar.newChat")}
+          >
             <Plus size={15} />
           </IconButton>
-          <IconButton onClick={() => void openSecretaryChat()} title="助理" aria-label="助理">
+          <IconButton
+            onClick={() => void openSecretaryChat()}
+            title={t("sidebar.assistant")}
+            aria-label={t("sidebar.assistant")}
+          >
             <Radar size={15} />
           </IconButton>
           <IconButton
             onClick={() => setView("team")}
-            title="目标与任务"
-            aria-label="目标与任务"
+            title={t("sidebar.goals")}
+            aria-label={t("sidebar.goals")}
             className={view === "team" ? "bg-ink/[0.08] text-ink" : ""}
           >
             <Target size={15} />
@@ -701,15 +714,15 @@ export function Sidebar() {
               setCollapsed(false);
               requestAnimationFrame(() => searchRef.current?.focus());
             }}
-            title={`搜索会话（${MOD}K）`}
-            aria-label="搜索会话"
+            title={`${t("sidebar.search")} (${MOD}K)`}
+            aria-label={t("sidebar.search")}
           >
             <Search size={15} />
           </IconButton>
           <IconButton
             onClick={() => setView("settings")}
-            title={`设置（${MOD},）`}
-            aria-label="设置"
+            title={`${t("sidebar.settings")} (${MOD},)`}
+            aria-label={t("sidebar.settings")}
             className={`mt-auto ${view === "settings" ? "bg-ink/[0.08] text-ink" : ""}`}
           >
             <SettingsIcon size={15} />
