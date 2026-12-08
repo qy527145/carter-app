@@ -35,6 +35,7 @@ import { Input, Label } from "../../components/ui/Input";
 import { Badge } from "../../components/ui/Panel";
 import { Select } from "../../components/ui/Select";
 import type { CatalogEntry, MetaInfo, ModelDetail, ModelDraft } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { REASONING_EFFORTS, reasoningIsCustom, reasoningText } from "../../lib/protocols";
 import { needsAutoMeta, useAutoMetaBind } from "./autoMeta";
 import { applyPick, blockNameFor, type Catalog, CatalogError } from "./CatalogPicker";
@@ -132,6 +133,7 @@ export function ModelList({
   onFetchUpstream: () => void;
   onPickCatalog: () => void;
 }) {
+  const t = useT();
   // 一次问一整批 meta，避免每行一次 IPC 让弹窗打开时闪一串「加载中」。
   const metaMap = useMetaInfo(models.map((m) => m.meta.trim()).filter(Boolean));
   /** 正在给哪一行搜元数据（`null` = 搜索框关着）。 */
@@ -159,32 +161,26 @@ export function ModelList({
   return (
     <div className="mb-3 mt-5 border-t border-edge pt-4">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <Label>模型</Label>
+        <Label>{t("modelRows.label")}</Label>
         <span className="text-[11px] text-dim">
-          {catalogProvider ? (
-            <>
-              元数据按 <span className="mono">{catalogProvider}</span> 匹配
-            </>
-          ) : (
-            <>
-              模型引用写作 <span className="mono">渠道名/显示名</span>
-            </>
-          )}
+          {catalogProvider
+            ? t("modelRows.metaByProvider", { provider: catalogProvider })
+            : t("modelRows.refFormat")}
         </span>
         <div className="ml-auto flex items-center gap-1.5">
           <Button size="sm" onClick={onFetchUpstream}>
             <CloudDownload size={12} />
-            从上游拉取
+            {t("modelRows.fetchUpstream")}
           </Button>
           {catalogProvider && (
             <Button size="sm" onClick={onPickCatalog}>
               <ListChecks size={12} />
-              从目录选
+              {t("modelRows.pickCatalog")}
             </Button>
           )}
           <Button size="sm" onClick={() => setModels((ms) => [...ms, blankModel()])}>
             <Plus size={12} />
-            添加
+            {t("modelRows.add")}
           </Button>
         </div>
       </div>
@@ -195,17 +191,17 @@ export function ModelList({
         <div className="mb-2 flex items-start gap-2 rounded-lg border border-[var(--warn-border)] bg-[var(--warn-bg)] px-3 py-2 text-xs leading-relaxed">
           <TriangleAlert size={13} className="icon-optical shrink-0 text-tone-orange" />
           <span>
-            有 {unbound.length} 个模型没绑元数据（
-            <span className="mono">{unbound.map((m) => m.name).join("、")}</span>
-            ）。carter 要靠 meta 解析模型，保存前得给它们各绑一个 —— 名字对不上目录时，
-            用行尾的「绑元数据」搜一个。
+            {t("modelRows.unbound", {
+              n: unbound.length,
+              names: unbound.map((m) => m.name).join(", "),
+            })}
           </span>
         </div>
       )}
 
       {models.length === 0 ? (
         <div className="rounded-lg border border-dashed border-edge px-3 py-6 text-center text-xs text-dim">
-          还没有模型。用「从上游拉取」问渠道自己要，或者从目录里选。
+          {t("modelRows.empty")}
         </div>
       ) : (
         <div className="space-y-2">
@@ -225,7 +221,7 @@ export function ModelList({
 
       {binding !== null && models[binding] && (
         <MetaSearchDialog
-          title="给这一行绑元数据"
+          title={t("modelRows.bindTitle")}
           initial={models[binding].name || models[binding].api_name}
           onClose={() => setBinding(null)}
           onPick={(hit) => {
@@ -258,11 +254,12 @@ function ModelRow({
   onRemove: () => void;
   onBind: () => void;
 }) {
+  const t = useT();
   const name = m.name.trim();
   const apiName = m.api_name.trim() || name;
   // 标题优先用目录里的展示名（「Claude Haiku 4.5」比 `claude-haiku-4-5` 好读；
   // 名字对不上目录时才退回实际模型名）。
-  const title = info?.label ?? (apiName || "新模型");
+  const title = info?.label ?? (apiName || t("modelRows.newModel"));
   const bound = m.meta.trim() !== "";
   const broken = bound && info === null;
   // 一行都还没填的空壳不该报警 —— 那个「未绑元数据」说的是「填了名字却没绑」。
@@ -278,7 +275,7 @@ function ModelRow({
         <button
           type="button"
           onClick={() => onPatch({ open: !m.open })}
-          aria-label={m.open ? "收起这一行" : "展开编辑这一行"}
+          aria-label={m.open ? t("modelRows.collapse") : t("modelRows.expand")}
           className="icon-optical shrink-0 rounded p-0.5 text-dim transition-colors hover:text-ink"
         >
           {m.open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
@@ -289,15 +286,21 @@ function ModelRow({
             <span className={`truncate text-xs font-medium ${name ? "text-ink" : "text-dim"}`}>
               {title}
             </span>
-            {missing && <Badge tone="orange">未绑元数据</Badge>}
-            {broken && <Badge tone="orange">meta 查不到</Badge>}
-            {info?.deprecated && <Badge tone="orange">已弃用</Badge>}
-            {m.reasoningCustom && <Badge>自定义推理</Badge>}
+            {missing && <Badge tone="orange">{t("modelRows.unboundBadge")}</Badge>}
+            {broken && <Badge tone="orange">{t("modelRows.brokenBadge")}</Badge>}
+            {info?.deprecated && (
+              <Badge tone="orange">
+                {t("catalog.deprecated", { name: "" })
+                  .replace(/[（）()]/g, "")
+                  .trim()}
+              </Badge>
+            )}
+            {m.reasoningCustom && <Badge>{t("modelRows.customReasoning")}</Badge>}
           </div>
 
           {/* 引用名 → 实际模型名 → meta。三者都是名字，放在同一行里对照着看。 */}
           <div className="mono mt-0.5 truncate text-[11px] text-dim" title={m.meta || undefined}>
-            <span className="text-ink">{name || "（未命名）"}</span>
+            <span className="text-ink">{name || t("modelRows.unnamed")}</span>
             {apiName && apiName !== name && <span> → {apiName}</span>}
             {bound && <span className="ml-1.5">· {m.meta.trim()}</span>}
           </div>
@@ -315,12 +318,12 @@ function ModelRow({
             type="button"
             onClick={onBind}
             className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-dim transition-colors hover:text-ink"
-            title="在 models.dev 目录里搜一个元数据绑上来"
+            title={t("modelRows.bindSearchTip")}
           >
             <Search size={10} />
-            {bound ? "改绑定" : "绑元数据"}
+            {bound ? t("modelRows.rebind") : t("modelRows.bind")}
           </button>
-          <IconButton title="删除这个模型" onClick={onRemove}>
+          <IconButton title={t("modelRows.removeTip")} onClick={onRemove}>
             <X size={12} />
           </IconButton>
         </div>
@@ -330,53 +333,53 @@ function ModelRow({
         <div className="space-y-2.5 border-t border-edge px-2.5 py-2.5">
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="text-[11px] text-dim">显示名（引用名）</span>
+              <span className="text-[11px] text-dim">{t("modelRows.displayName")}</span>
               <Input
                 mono
                 value={m.name}
                 onChange={(e) => onPatch({ name: e.target.value })}
-                placeholder="如 haiku"
+                placeholder={t("modelRows.displayPlaceholder")}
                 className="mt-0.5 py-1 text-xs"
               />
               <span className="mono mt-0.5 block truncate text-[10px] text-dim">
-                {name ? `模型引用：渠道名/${name}` : "只能用字母、数字、-、_"}
+                {name ? t("modelRows.reference", { name }) : t("modelRows.nameHint")}
               </span>
             </label>
             <label className="block">
-              <span className="text-[11px] text-dim">实际模型名</span>
+              <span className="text-[11px] text-dim">{t("modelRows.apiName")}</span>
               <Input
                 mono
                 value={m.api_name}
                 onChange={(e) => onPatch({ api_name: e.target.value })}
-                placeholder={name || "留空 = 显示名"}
+                placeholder={name || t("modelRows.apiPlaceholder")}
                 className="mt-0.5 py-1 text-xs"
               />
-              <span className="mt-0.5 block text-[10px] text-dim">真正发给上游的名字</span>
+              <span className="mt-0.5 block text-[10px] text-dim">{t("modelRows.apiHint")}</span>
             </label>
           </div>
 
           <label className="block">
             <span className="flex items-baseline justify-between gap-2">
-              <span className="text-[11px] text-dim">元数据 meta</span>
-              <span className="text-[10px] text-dim">models.dev 的查找 id</span>
+              <span className="text-[11px] text-dim">{t("modelRows.meta")}</span>
+              <span className="text-[10px] text-dim">{t("modelRows.metaHint")}</span>
             </span>
             <Input
               mono
               value={m.meta}
               onChange={(e) => onPatch({ meta: e.target.value })}
-              placeholder="服务商/模型id，如 anthropic/claude-sonnet-4-5"
+              placeholder={t("modelRows.metaPlaceholder")}
               className="mt-0.5 py-1 text-xs"
             />
           </label>
 
           <div className="flex items-center gap-2">
-            <span className="shrink-0 text-[11px] text-dim">默认推理</span>
+            <span className="shrink-0 text-[11px] text-dim">{t("modelRows.reasoning")}</span>
             {m.reasoningCustom ? (
               <span
                 className="rounded-md border border-dashed border-edge px-2 py-0.5 text-[11px] text-dim"
-                title="这个取值界面改不了，去配置文件里改"
+                title={t("modelRows.reasoningCustomTip")}
               >
-                配置里是自定义取值
+                {t("modelRows.reasoningCustom")}
               </span>
             ) : (
               <Select
@@ -386,7 +389,7 @@ function ModelRow({
                 options={REASONING_EFFORTS.map((r) => ({ value: r.value, label: r.label }))}
               />
             )}
-            <span className="text-[10px] text-dim">留空 = 不写这个键</span>
+            <span className="text-[10px] text-dim">{t("modelRows.reasoningPlaceholder")}</span>
           </div>
         </div>
       )}
