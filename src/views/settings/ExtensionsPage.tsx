@@ -10,6 +10,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Card, Section } from "../../components/ui/Panel";
 import { type QuickAction, setAppSettings } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
 import { PageIntro, PageTitle } from "./AsyncBody";
@@ -33,6 +34,7 @@ function formatActions(actions: QuickAction[]): string {
 }
 
 export function ExtensionsPage() {
+  const t = useT();
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
   const appHome = useStore((s) => s.appInfo?.app_home ?? "~/.carter-app");
@@ -49,7 +51,9 @@ export function ExtensionsPage() {
     setSaving(true);
     try {
       await setAppSettings(next);
-      toastOk(parsed.length ? `已保存 ${parsed.length} 个快捷动作` : "已清空快捷动作");
+      toastOk(
+        parsed.length ? t("extensions.saved", { n: parsed.length }) : t("extensions.cleared"),
+      );
     } catch (e) {
       toastError(e);
     } finally {
@@ -61,45 +65,36 @@ export function ExtensionsPage() {
     <>
       <PageTitle id="extensions" fallback="扩展" className="mb-4" />
 
-      <PageIntro>
-        两条不执行脚本的扩展路径：给命令面板加动作、给界面加样式。都不碰模型与工具，
-        改错了自己就能撤回。
-      </PageIntro>
+      <PageIntro>{t("extensions.intro")}</PageIntro>
 
-      <Section title="快捷动作">
+      <Section title={t("extensions.actions")}>
         <Card>
-          <p className="mb-2 text-[11px] leading-relaxed text-dim">
-            一行一条，写成 <span className="mono">标题 | 提示词</span>。在命令面板（
-            <span className="mono">⌘P</span> / <span className="mono">Ctrl+P</span>
-            ）里选中后，提示词会填进输入框 —— 先看一眼、改一改再发，不会替你按下发送。
-          </p>
+          <p className="mb-2 text-[11px] leading-relaxed text-dim">{t("extensions.actionsHint")}</p>
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             spellCheck={false}
             rows={5}
-            placeholder={
-              "审一遍改动 | 看我这一轮的改动，指出风险\n写周报 | 把本周完成的事情整理成周报"
-            }
+            placeholder={t("extensions.actionsPlaceholder")}
             className="mono block w-full resize-y rounded-lg bg-elevated px-3 py-2 text-xs text-ink outline-none placeholder:text-dim/50"
           />
           <div className="mt-2 flex items-center gap-2">
             <Button variant="primary" size="sm" disabled={saving} onClick={() => void save()}>
-              保存
+              {t("common.save")}
             </Button>
             <span className="text-[11px] text-dim">
-              {parsed.length ? `当前会生效 ${parsed.length} 条` : "留空即关闭"}
+              {parsed.length
+                ? t("extensions.actionsActive", { n: parsed.length })
+                : t("extensions.actionsOff")}
             </span>
           </div>
         </Card>
       </Section>
 
-      <Section title="自定义样式">
+      <Section title={t("extensions.style")}>
         <Card>
           <p className="text-[11px] leading-relaxed text-dim">
-            在 <span className="mono">{appHome}/custom.css</span> 里写
-            CSS，启动时会注入界面。只覆盖样式、不执行脚本；删掉文件就恢复原样。
-            适合调字号、间距，或者把某一处颜色换成自己的。
+            {t("extensions.styleHint", { path: appHome })}
           </p>
         </Card>
       </Section>

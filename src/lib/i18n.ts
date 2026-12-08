@@ -194,6 +194,28 @@ const DICT: Record<string, readonly [string, string]> = {
     "没有渠道时无法新建会话 —— 会话要挑一个模型，而模型挂在渠道下。",
     "Without a provider you cannot start a chat — every chat picks a model, and models belong to providers.",
   ],
+  "extensions.saved": ["已保存 {n} 个快捷动作", "Saved {n} quick actions"],
+  "extensions.cleared": ["已清空快捷动作", "Quick actions cleared"],
+  "extensions.intro": [
+    "两条不执行脚本的扩展路径：给命令面板加动作、给界面加样式。都不碰模型与工具，改错了自己就能撤回。",
+    "Two extension paths that execute no scripts: actions in the command palette, and custom styling. Neither touches models or tools, and any mistake is easy to undo.",
+  ],
+  "extensions.actions": ["快捷动作", "Quick actions"],
+  "extensions.actionsHint": [
+    "一行一条，写成 标题 | 提示词。在命令面板（⌘P / Ctrl+P）里选中后，提示词会填进输入框 —— 先看一眼、改一改再发，不会替你按下发送。",
+    "One per line as Title | prompt. Picking one in the command palette (⌘P / Ctrl+P) fills the composer — review, edit, then send yourself; it never presses send.",
+  ],
+  "extensions.actionsPlaceholder": [
+    "审一遍改动 | 看我这一轮的改动，指出风险\n写周报 | 把本周完成的事情整理成周报",
+    "Review changes | Look at this turn's changes and flag risks\nWeekly report | Turn this week's work into a status update",
+  ],
+  "extensions.actionsActive": ["当前会生效 {n} 条", "{n} active"],
+  "extensions.actionsOff": ["留空即关闭", "Leave empty to disable"],
+  "extensions.style": ["自定义样式", "Custom styling"],
+  "extensions.styleHint": [
+    "在 {path}/custom.css 里写 CSS，启动时会注入界面。只覆盖样式、不执行脚本；删掉文件就恢复原样。适合调字号、间距，或者把某一处颜色换成自己的。",
+    "Put CSS in {path}/custom.css and it is injected at launch. Styling only, no scripts; delete the file to revert. Good for font sizes, spacing, or recoloring one spot.",
+  ],
   "palette.backToChat": ["回到对话", "Back to chat"],
   "palette.assistant": ["助理", "Assistant"],
   "palette.team": ["团队", "Team"],
