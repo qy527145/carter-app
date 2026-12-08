@@ -51,6 +51,7 @@ pub mod prompts;
 pub mod protocol;
 pub mod scene_models;
 pub mod schedules;
+pub mod screenshot;
 pub mod session;
 pub mod sessions;
 pub mod shell;

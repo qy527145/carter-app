@@ -53,6 +53,15 @@ export function transcribeAudio(audio: string, mime?: string | null): Promise<st
 }
 
 /**
+ * 区域截图：调系统自带的截图工具，返回 `data:image/png;base64,…`。
+ *
+ * 用户取消选区时会 reject（文案是「截图已取消」），调用方当成一次普通取消即可。
+ */
+export function captureRegion(): Promise<string> {
+  return invoke<string>("capture_region");
+}
+
+/**
  * 文件预览：点击变更条里的一行时打开。
  *
  * `path` 可以是相对会话 cwd 的路径，也可以是绝对路径（工具可能写到 cwd 之外）。

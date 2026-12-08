@@ -14,6 +14,7 @@
 
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
+  Camera,
   CircleHelp,
   Cpu,
   Download,
@@ -41,6 +42,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import {
   type CommandRow,
+  captureRegion,
   listCommands,
   listFiles,
   type ModelRow,
@@ -781,6 +783,22 @@ export function Composer() {
   // 卸载（切走会话、关窗口）时放掉麦克风 —— 否则系统会一直亮着录音指示。
   useEffect(() => () => recorderRef.current?.cancel(), []);
 
+  // 区域截图：系统工具负责选区，拿回来的图与粘贴图片走同一条入库路。
+  const shoot = async () => {
+    setPasting(true);
+    try {
+      const data = await captureRegion();
+      const token = await saveImage(data, "png");
+      setAttachments((a) => (a.includes(token) ? a : [...a, token]));
+    } catch (e) {
+      const msg = typeof e === "string" ? e : String(e);
+      // 用户自己取消选区不是错误，不该弹提示。
+      if (!msg.includes("取消")) toastError(e);
+    } finally {
+      setPasting(false);
+    }
+  };
+
   const canSend =
     (text.trim() !== "" || command !== null || contexts.length > 0 || attachments.length > 0) &&
     !disabled;
@@ -870,6 +888,14 @@ export function Composer() {
             {pasting && <LoaderCircle size={13} className="animate-spin text-dim" />}
             <span className="flex-1" />
             <ContextRing />
+            <button
+              onClick={() => void shoot()}
+              disabled={pasting}
+              title="区域截图（截完直接作为图片附上）"
+              className="rounded-full p-2 text-dim transition-colors hover:bg-ink/5 hover:text-ink disabled:opacity-40"
+            >
+              <Camera size={14} />
+            </button>
             {/* 语音输入：只在配了转写接口时出现。录音中变红，转写中转圈。 */}
             {sttReady && (
               <button

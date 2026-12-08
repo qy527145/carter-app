@@ -144,3 +144,14 @@ pub(crate) async fn revert_file(
     .await
     .map_err(|e| format!("撤回失败：{e}"))?
 }
+
+/// 区域截图：调系统自带的截图工具，返回一张 `data:image/png;base64,…`。
+///
+/// 选区交互交给系统工具（见 core 的 `screenshot.rs`）：行为与用户平时截图一致，
+/// 也不用自己画一层全屏遮罩。用户取消时返回一句人话，界面直接提示即可。
+#[tauri::command]
+pub(crate) async fn capture_region() -> Result<String, String> {
+    tokio::task::spawn_blocking(carter_app_core::screenshot::capture_region_data_url)
+        .await
+        .map_err(|e| format!("截图失败：{e}"))?
+}
