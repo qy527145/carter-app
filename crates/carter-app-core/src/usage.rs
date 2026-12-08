@@ -291,7 +291,9 @@ pub fn summary(days: u32, now: u64) -> UsageSummary {
         std::collections::HashMap::new();
     let mut sessions = std::collections::HashSet::new();
     for e in entries {
-        let Some(date) = local_day(e.at) else { continue };
+        let Some(date) = local_day(e.at) else {
+            continue;
+        };
         if date < start || date > today {
             continue;
         }
@@ -332,8 +334,11 @@ pub fn summary(days: u32, now: u64) -> UsageSummary {
     }
     out.models = by_model.into_values().collect();
     // 花得多的在前；持平时按名字排，结果才稳定。
-    out.models
-        .sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.model.cmp(&b.model)));
+    out.models.sort_by(|a, b| {
+        b.cost
+            .total_cmp(&a.cost)
+            .then_with(|| a.model.cmp(&b.model))
+    });
     out.turns = out.models.iter().map(|m| m.turns).sum();
     out.sessions = sessions.len() as u32;
     out
@@ -489,7 +494,9 @@ mod tests {
         // 人工把它撑到上限以上，再追加一笔触发清理。
         let mut body = std::fs::read_to_string(&path).unwrap();
         while body.len() < LOG_MAX_BYTES as usize {
-            body.push_str(&serde_json::to_string(&entry(now - 200 * 86_400_000, "old", "a", 1.0)).unwrap());
+            body.push_str(
+                &serde_json::to_string(&entry(now - 200 * 86_400_000, "old", "a", 1.0)).unwrap(),
+            );
             body.push('\n');
         }
         std::fs::write(&path, body).unwrap();
@@ -497,7 +504,8 @@ mod tests {
 
         let kept = read_entries(&path);
         assert!(
-            kept.iter().all(|e| e.at >= now - LOG_KEEP_DAYS * 86_400_000),
+            kept.iter()
+                .all(|e| e.at >= now - LOG_KEEP_DAYS * 86_400_000),
             "过期的账要被清掉"
         );
         assert!(kept.iter().any(|e| e.cost == 3.0), "刚追加的那笔要留下");

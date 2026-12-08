@@ -382,12 +382,7 @@ impl CaptureStore {
 
     /// [`Self::prune`] 的实现，`now` 显式传入 —— 测试用它把「当前时间」往后挪，
     /// 不必去改文件的修改时间（那要额外依赖，而且各平台写法不一）。
-    fn prune_at(
-        &self,
-        keep_days: u64,
-        max_bytes: u64,
-        now: std::time::SystemTime,
-    ) -> CaptureUsage {
+    fn prune_at(&self, keep_days: u64, max_bytes: u64, now: std::time::SystemTime) -> CaptureUsage {
         let Ok(dir) = std::fs::read_dir(&self.root) else {
             return CaptureUsage::default();
         };

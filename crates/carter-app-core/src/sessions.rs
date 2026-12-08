@@ -523,7 +523,10 @@ pub fn export(id: &str, format: ExportFormat) -> Result<(String, String), String
             }
             Ok((format!("{stem}.md"), out))
         }
-        ExportFormat::Html => Ok((format!("{stem}.html"), html_document(&meta, &thread, &title))),
+        ExportFormat::Html => Ok((
+            format!("{stem}.html"),
+            html_document(&meta, &thread, &title),
+        )),
     }
 }
 
@@ -532,7 +535,11 @@ pub fn export(id: &str, format: ExportFormat) -> Result<(String, String), String
 /// 目标是「发给同事、双击就能读」：样式内联、不引任何外部资源、不执行脚本。
 /// 正文里的 Markdown 只做最小渲染（标题、列表、代码块、行内代码、粗体、链接），
 /// 不做完整 CommonMark —— 这是一份分享用的快照，不是阅读器。
-fn html_document(meta: &carter::session::SessionMeta, thread: &carter::agent::Thread, title: &str) -> String {
+fn html_document(
+    meta: &carter::session::SessionMeta,
+    thread: &carter::agent::Thread,
+    title: &str,
+) -> String {
     let mut body = String::new();
     for msg in &thread.messages {
         let (who, class) = match msg.role {
@@ -790,7 +797,7 @@ fn message_json(msg: &WireMessage) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{auto_title_allowed, md_to_html, SearchFilter};
+    use super::{SearchFilter, auto_title_allowed, md_to_html};
 
     /// 筛选条件的三条口径：角色只过对应的一侧、目录要一致、时间看最后写入。
     #[test]

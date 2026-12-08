@@ -185,7 +185,10 @@ impl carter::provider::LlmProvider for ContextTap {
                 // 工具往返的最后一根消息是 user（里面是 tool_result），
                 // text 追加在它后面；不新起一条 user 消息。
                 Some(m) if m.role == carter::provider::Role::User => m.content.push(block),
-                _ => req.wire.messages.push(carter::provider::WireMessage::user_text(NUDGE_TEXT)),
+                _ => req
+                    .wire
+                    .messages
+                    .push(carter::provider::WireMessage::user_text(NUDGE_TEXT)),
             }
             emit(
                 &self.shell,

@@ -61,7 +61,11 @@ pub enum ScheduleKind {
     /// 每天的本机时间 `hour:minute`。
     Daily { hour: u32, minute: u32 },
     /// 每周某一天（0 = 周一 … 6 = 周日）的 `hour:minute`。
-    Weekly { weekday: u32, hour: u32, minute: u32 },
+    Weekly {
+        weekday: u32,
+        hour: u32,
+        minute: u32,
+    },
     /// 工作日（周一到周五）的 `hour:minute`。
     Weekdays { hour: u32, minute: u32 },
 }
@@ -349,7 +353,9 @@ fn next_matching(after_ms: u64, hour: u32, minute: u32, ok: &dyn Fn(u32) -> bool
         {
             let candidate = match Local.from_local_datetime(&dt) {
                 LocalResult::Single(t) => Some(t.timestamp_millis()),
-                LocalResult::Ambiguous(a, b) => Some(a.timestamp_millis().max(b.timestamp_millis())),
+                LocalResult::Ambiguous(a, b) => {
+                    Some(a.timestamp_millis().max(b.timestamp_millis()))
+                }
                 LocalResult::None => None,
             };
             if let Some(ms) = candidate
@@ -841,11 +847,20 @@ mod tests {
         let when = Local.timestamp_millis_opt(at as i64).single().unwrap();
         assert_eq!(when.weekday().num_days_from_monday(), 4);
         assert!(at > after);
-        assert_eq!(when.format("%Y-%m-%d %H:%M").to_string(), "2026-12-11 09:00");
+        assert_eq!(
+            when.format("%Y-%m-%d %H:%M").to_string(),
+            "2026-12-11 09:00"
+        );
         // 当天的钟点还没到时，就是今天。
         let same_day = next_weekly(after, 1, 18, 30);
-        let when = Local.timestamp_millis_opt(same_day as i64).single().unwrap();
-        assert_eq!(when.format("%Y-%m-%d %H:%M").to_string(), "2026-12-08 18:30");
+        let when = Local
+            .timestamp_millis_opt(same_day as i64)
+            .single()
+            .unwrap();
+        assert_eq!(
+            when.format("%Y-%m-%d %H:%M").to_string(),
+            "2026-12-08 18:30"
+        );
         assert_eq!(weekday_name(4), "周五");
     }
 
@@ -860,7 +875,10 @@ mod tests {
             .timestamp_millis() as u64;
         let at = next_weekdays(after, 9, 0);
         let when = Local.timestamp_millis_opt(at as i64).single().unwrap();
-        assert_eq!(when.format("%Y-%m-%d %H:%M").to_string(), "2026-12-14 09:00");
+        assert_eq!(
+            when.format("%Y-%m-%d %H:%M").to_string(),
+            "2026-12-14 09:00"
+        );
         assert!(when.weekday().num_days_from_monday() <= 4);
     }
 

@@ -216,8 +216,11 @@ pub fn compose(state: &State, items: &[FeedItem]) -> Option<String> {
 pub(super) fn stats_line(state: &State, now: u64) -> Option<String> {
     const WEEK_MS: u64 = 7 * 86_400_000;
     let since = now.saturating_sub(WEEK_MS);
-    let recent: Vec<&crate::assistant::Ticket> =
-        state.tickets.iter().filter(|t| t.created_at >= since).collect();
+    let recent: Vec<&crate::assistant::Ticket> = state
+        .tickets
+        .iter()
+        .filter(|t| t.created_at >= since)
+        .collect();
     if recent.is_empty() {
         return None;
     }

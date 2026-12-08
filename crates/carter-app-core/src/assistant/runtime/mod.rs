@@ -1201,7 +1201,9 @@ fn cost_today(shell: &AppShell, now: u64) -> f64 {
 /// 本机时区当天 0 点（epoch 毫秒）。时区算不出来时就当没有这一天。
 fn local_midnight(now: u64) -> Option<u64> {
     use chrono::{Local, TimeZone};
-    let local = Local.timestamp_millis_opt(i64::try_from(now).ok()?).single()?;
+    let local = Local
+        .timestamp_millis_opt(i64::try_from(now).ok()?)
+        .single()?;
     let midnight = local.date_naive().and_hms_opt(0, 0, 0)?;
     let at = midnight.and_local_timezone(Local).single()?;
     u64::try_from(at.timestamp_millis()).ok()
@@ -2740,7 +2742,6 @@ pub fn ticket_for_session(shell: &AppShell, handle: &Arc<SessionHandle>) -> Opti
     };
     Some((id, shell.assistant.is_unattended(&handle.id, handle)))
 }
-
 
 #[cfg(test)]
 mod tests;

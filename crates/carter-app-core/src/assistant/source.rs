@@ -282,7 +282,8 @@ mod tests {
 
     /// 第一次只建基线：已有的东西不算新事件。
     #[test]
-    fn the_first_poll_only_records_a_baseline() {        let mut st = SourceState::default();
+    fn the_first_poll_only_records_a_baseline() {
+        let mut st = SourceState::default();
         assert!(diff(&mut st, "a\nb\nc\n").is_empty());
         assert!(st.baselined);
         assert_eq!(st.seen.len(), 3);

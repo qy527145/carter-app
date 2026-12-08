@@ -756,8 +756,8 @@ pub fn revert_file(
     }
 
     // 原始字节，不走 `git()` —— 它会把尾部的换行 trim 掉，写回去就少一个字节。
-    let bytes = git_bytes(cwd, &["show", &at_baseline])
-        .ok_or_else(|| format!("从基线里读不出 {path}"))?;
+    let bytes =
+        git_bytes(cwd, &["show", &at_baseline]).ok_or_else(|| format!("从基线里读不出 {path}"))?;
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("建目录失败：{e}"))?;
     }

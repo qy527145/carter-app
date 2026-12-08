@@ -313,11 +313,7 @@ pub async fn download(
 /// 清单地址为空说明这个 Release 还没有 `SHA256SUMS`（早期发布的），这时不能
 /// 因此把更新卡死——记一条警告放行。清单取不到、里面没有这个文件名、或哈希
 /// 对不上，都是**硬失败**：宁可不装，也不装一个来路不明的安装包。
-async fn verify(
-    info: &ReleaseInfo,
-    bytes: &[u8],
-    settings: &AppSettings,
-) -> Result<(), String> {
+async fn verify(info: &ReleaseInfo, bytes: &[u8], settings: &AppSettings) -> Result<(), String> {
     if info.checksums_url.is_empty() {
         tracing::warn!(
             asset = %info.asset_name,
