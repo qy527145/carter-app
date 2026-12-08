@@ -151,6 +151,16 @@ pub fn run() {
             // 常驻助理：轮询观察源、评估、开工。同样和窗口无关。
             tauri::async_runtime::spawn(carter_app_core::assistant::runtime::run(shell.clone()));
 
+            // 抓包是只追加的，启动时按「保留 14 天 / 总量 2 GiB」清一次。
+            // 放到阻塞线程里：几千个文件删起来不该占着异步运行时。
+            let capture = shell.capture.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                capture.prune(
+                    carter_app_core::capture::CaptureStore::KEEP_DAYS,
+                    carter_app_core::capture::CaptureStore::MAX_BYTES,
+                );
+            });
+
             // 旧版本建出来的团队观察源要在开跑之前换掉：它们的命令是裸
             // `git pull --ff-only`（只拉不推），节奏也还是旧的。
             carter_app_core::team::init::migrate_sources(&shell);

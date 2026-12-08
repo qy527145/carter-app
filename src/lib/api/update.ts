@@ -29,6 +29,11 @@ export type ReleaseInfo = {
   /** 下载地址（后端按仓库名拼出来的，前端只回显，不能改）。 */
   asset_url: string;
   asset_size: number;
+  /**
+   * `SHA256SUMS` 的下载地址。后端下载完会按它校验安装包，对不上就不装。
+   * 早期发布的 Release 里没有这份资产，此时是空串（跳过校验）。
+   */
+  checksums_url: string;
 };
 
 export type UpdateCheck = {

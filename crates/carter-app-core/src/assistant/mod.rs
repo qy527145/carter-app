@@ -1474,6 +1474,14 @@ fn write_file(path: &Path, state: &State) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| format!("建目录失败：{e}"))?;
     }
     let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
+    // 覆盖之前先留一份上一版：状态文件是助理的全部家当，写坏一次就回到「什么都没配」。
+    // 只留一代 `.bak`，不轮转 —— 它要挡的是「这一次写坏了」，不是翻历史。
+    if path.is_file() {
+        let backup = path.with_extension("json.bak");
+        if let Err(e) = std::fs::copy(path, &backup) {
+            tracing::warn!(backup = %backup.display(), error = %e, "助理状态备份失败，继续写盘");
+        }
+    }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| format!("写 {} 失败：{e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("更新 {} 失败：{e}", path.display()))

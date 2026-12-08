@@ -9,13 +9,18 @@
 //!   而我们要的正是「用户看到的同一份文件」，不想在 Release 里再养一套影子产物；
 //! * 更新器只管下载与替换，macOS 上它认的是 `.app.tar.gz`，对 `.dmg` 无能为力。
 //!
-//! 所以这里自己下载安装包，再按平台交给系统的方式装上。代价是**没有签名校验**
-//! —— 补的是「Release 里只放安装包」这个要求本身。风险面用三条限制压住：
+//! 所以这里自己下载安装包，再按平台交给系统的方式装上。优先级从高到低：
 //!
 //! 1. 只认本仓库 Releases 里的资产，地址是按仓库名拼出来的，不读任何远程给的
 //!    「下哪个文件」的清单；
 //! 2. HTTPS 走加速站时前缀也是写死的那几个（见 `net::GITHUB_ACCELS`）；
-//! 3. 装之前把文件名、大小都报给用户看过（界面上的确认），不静默安装。
+//! 3. **下载完先按 Release 里的 `SHA256SUMS` 校验一遍**，对不上就不落盘、不安装
+//!    （见 [`verify`]）；老版本发布的 Release 里没有这份清单时跳过并记一条警告；
+//! 4. 装之前把文件名、大小都报给用户看过（界面上的确认），不静默安装。
+//!
+//! 第 3 条不替代签名：清单和安装包都在同一份 Release 里，能改 Release 的人也能
+//! 同时改两者。它挡住的是「传输途中被替换 / 被加速站缓存了错误内容」这一类，
+//! 而不是「仓库本身被攻破」——后者要靠 Release 的签名与分支保护。
 //!
 //! ## 各平台怎么装
 //!
@@ -47,6 +52,10 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// 下载安装包的超时。一百多 MB 在慢网下要好几分钟。
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// 安装包校验清单的文件名。发布流水线把它和三个安装包一起放进 Release，
+/// 内容就是 `sha256sum` 的标准输出（`<hex>  <文件名>`）。
+const CHECKSUMS_NAME: &str = "SHA256SUMS";
+
 /// 一次查到的版本信息（给界面看）。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ReleaseInfo {
@@ -62,6 +71,10 @@ pub struct ReleaseInfo {
     pub asset_name: String,
     pub asset_url: String,
     pub asset_size: u64,
+    /// `SHA256SUMS` 的下载地址。早期发布的 Release 里没有这份资产，此时为空串，
+    /// 下载时跳过校验（并记一条警告）。
+    #[serde(default)]
+    pub checksums_url: String,
 }
 
 /// Release 正文里「更新说明」与「安装包文件表」的分界，发布流水线写进去的。
@@ -209,8 +222,15 @@ pub async fn check(current: &str, settings: &AppSettings) -> Result<ReleaseInfo,
             asset_name: String::new(),
             asset_url: String::new(),
             asset_size: 0,
+            checksums_url: String::new(),
         });
     }
+    let checksums_url = release
+        .assets
+        .iter()
+        .find(|a| a.name == CHECKSUMS_NAME)
+        .map(|a| a.browser_download_url.clone())
+        .unwrap_or_default();
     let asset = release
         .assets
         .into_iter()
@@ -230,6 +250,7 @@ pub async fn check(current: &str, settings: &AppSettings) -> Result<ReleaseInfo,
         asset_name: asset.name,
         asset_url: asset.browser_download_url,
         asset_size: asset.size,
+        checksums_url,
     })
 }
 
@@ -278,12 +299,91 @@ pub async fn download(
         progress,
     )
     .await?;
+    verify(info, &fetched.bytes, settings).await?;
     // 先写临时文件再改名：下到一半取消 / 断网时，磁盘上不会留下一个「看起来
     // 下好了」的半截安装包，下次点更新也不会以为已经下完。
     let tmp = dest.with_extension("part");
     std::fs::write(&tmp, &fetched.bytes).map_err(|e| format!("写安装包失败：{e}"))?;
     std::fs::rename(&tmp, &dest).map_err(|e| format!("落盘安装包失败：{e}"))?;
     Ok(dest)
+}
+
+/// 下载完之后、落盘之前的那道校验。
+///
+/// 清单地址为空说明这个 Release 还没有 `SHA256SUMS`（早期发布的），这时不能
+/// 因此把更新卡死——记一条警告放行。清单取不到、里面没有这个文件名、或哈希
+/// 对不上，都是**硬失败**：宁可不装，也不装一个来路不明的安装包。
+async fn verify(
+    info: &ReleaseInfo,
+    bytes: &[u8],
+    settings: &AppSettings,
+) -> Result<(), String> {
+    if info.checksums_url.is_empty() {
+        tracing::warn!(
+            asset = %info.asset_name,
+            "这个 Release 没有 SHA256SUMS，跳过安装包校验"
+        );
+        return Ok(());
+    }
+    let fetched = net::get_first(
+        &settings.net_prefs(),
+        &[&info.checksums_url],
+        QUERY_TIMEOUT,
+        None,
+        None,
+    )
+    .await
+    .map_err(|e| format!("取安装包校验清单失败：{e}"))?;
+    let text = String::from_utf8_lossy(&fetched.bytes);
+    let want = parse_checksums(&text, &info.asset_name)
+        .ok_or_else(|| format!("校验清单里没有 {}，已停止安装", info.asset_name))?;
+    let got = sha256_hex(bytes);
+    if !got.eq_ignore_ascii_case(&want) {
+        return Err(format!(
+            "安装包校验失败（{}）：期望 {want}，实际 {got}。已停止安装，请重试或去 Release 页面手动下载",
+            info.asset_name
+        ));
+    }
+    tracing::info!(asset = %info.asset_name, "安装包 SHA256 校验通过");
+    Ok(())
+}
+
+/// 从 `sha256sum` 的标准输出里取某个文件的哈希。
+///
+/// 两种常见写法都认：`<hex>  <name>`（sha256sum）与 `<hex> *<name>`（二进制模式）。
+/// 文件名可能带路径前缀，只比较最后一段。
+pub(crate) fn parse_checksums(text: &str, asset: &str) -> Option<String> {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let (Some(hash), Some(name)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        if !hash.chars().all(|c| c.is_ascii_hexdigit()) || hash.len() != 64 {
+            continue;
+        }
+        let name = name.trim_start_matches('*');
+        let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        if base == asset {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+/// 一个字节串的 SHA256，小写十六进制。
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// 装完之后的状态。
@@ -692,5 +792,42 @@ mod tests {
         ));
         assert!(!matches_here("Carter_0.1.0_x64.dmg", Os::Linux, "x86_64"));
         assert!(!matches_here("sha256.sum", Os::Windows, "x86_64"));
+    }
+
+    #[test]
+    fn sha256_matches_the_known_vector() {
+        // `sha256("abc")` 的标准答案，任何实现都得对上。
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn checksums_are_looked_up_by_file_name() {
+        let text = "\
+# 由发布流水线生成
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  Carter_0.4.5_aarch64.dmg
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *carter-app_0.4.5_amd64.deb
+";
+        assert_eq!(
+            parse_checksums(text, "Carter_0.4.5_aarch64.dmg").as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        // 二进制模式的 `*` 前缀也要认。
+        assert_eq!(
+            parse_checksums(text, "carter-app_0.4.5_amd64.deb").as_deref(),
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+        );
+        // 大小写不敏感。
+        assert!(parse_checksums(text, "Carter_0.4.5_AARCH64.DMG").is_none());
+        // 清单里没有这个文件就是 None，调用方据此拒绝安装。
+        assert!(parse_checksums(text, "Carter_0.4.6_aarch64.dmg").is_none());
+        // 注释行、空行、短哈希都不该被当成有效条目。
+        assert!(parse_checksums("deadbeef  x.dmg\n\n", "x.dmg").is_none());
     }
 }

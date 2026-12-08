@@ -193,6 +193,17 @@ jobs:
               exit 1
             fi
           done
+      - name: 生成安装包校验清单
+        # 应用下载完安装包会按这份清单校验 SHA256（见 core 的 `update::verify`）。
+        # 清单和安装包在同一个 Release 里，挡住的是「传输途中被替换 / 加速站缓存了
+        # 错误内容」，不是「仓库被攻破」—— 后者要靠 Release 签名与分支保护。
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist-installers
+          # 只校验三个安装包，不把清单自己算进去。
+          sha256sum *.exe *.dmg *.deb > SHA256SUMS
+          cat SHA256SUMS
       - name: 建 Release 并上传安装包
         env:
           # 优先用 PAT：仓库若把默认 GITHUB_TOKEN 限制成只读，workflow token 建

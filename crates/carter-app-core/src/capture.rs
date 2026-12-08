@@ -364,6 +364,99 @@ impl CaptureStore {
         }
     }
 
+    /// 自动清理的默认策略：保留最近 14 天，总量封顶 2 GiB。
+    ///
+    /// 抓包是只追加的，没有上限时它会把用户的盘慢慢吃满 —— 而它只是排障材料，
+    /// 不是用户产出的内容，不该值得无限保留。两个上限都从「最近用过」这一端
+    /// 保留：先按时间删过期的，再按总量从最旧的删起。
+    pub const KEEP_DAYS: u64 = 14;
+    pub const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+    /// 按「保留天数 + 总量上限」清一次过期抓包，返回清掉了多少。
+    ///
+    /// `keep_days = 0` 表示不按时间删（只按总量）。正在进行的交换不受影响，
+    /// 与 [`Self::clear`] 一致。
+    pub fn prune(&self, keep_days: u64, max_bytes: u64) -> CaptureUsage {
+        self.prune_at(keep_days, max_bytes, std::time::SystemTime::now())
+    }
+
+    /// [`Self::prune`] 的实现，`now` 显式传入 —— 测试用它把「当前时间」往后挪，
+    /// 不必去改文件的修改时间（那要额外依赖，而且各平台写法不一）。
+    fn prune_at(
+        &self,
+        keep_days: u64,
+        max_bytes: u64,
+        now: std::time::SystemTime,
+    ) -> CaptureUsage {
+        let Ok(dir) = std::fs::read_dir(&self.root) else {
+            return CaptureUsage::default();
+        };
+        let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = dir
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "jsonl"))
+            .filter_map(|e| {
+                let meta = e.metadata().ok()?;
+                if !meta.is_file() {
+                    return None;
+                }
+                let at = meta.modified().ok()?;
+                Some((e.path(), meta.len(), at))
+            })
+            .collect();
+
+        let cutoff = (keep_days > 0)
+            .then(|| now.checked_sub(std::time::Duration::from_secs(keep_days * 86_400)))
+            .flatten();
+
+        let mut freed = CaptureUsage::default();
+        let mut removed: Vec<String> = Vec::new();
+        let mut kept: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+        for (path, bytes, at) in entries.drain(..) {
+            // 时间删的优先级最高：过期的不再参与总量计算。
+            if cutoff.is_some_and(|c| at < c) {
+                if std::fs::remove_file(&path).is_ok() {
+                    freed.files += 1;
+                    freed.bytes += bytes;
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        removed.push(stem.to_string());
+                    }
+                }
+            } else {
+                kept.push((path, bytes, at));
+            }
+        }
+
+        // 总量还超：从最旧的开始删，直到回到上限以内。
+        kept.sort_by_key(|(_, _, at)| *at);
+        let mut total: u64 = kept.iter().map(|(_, b, _)| *b).sum();
+        for (path, bytes, _) in kept {
+            if total <= max_bytes {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total -= bytes;
+                freed.files += 1;
+                freed.bytes += bytes;
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    removed.push(stem.to_string());
+                }
+            }
+        }
+
+        if !removed.is_empty() {
+            let mut cache = self.briefs.lock().unwrap();
+            for id in &removed {
+                cache.remove(id);
+            }
+            tracing::info!(
+                files = freed.files,
+                bytes = freed.bytes,
+                "助理：清理了过期抓包"
+            );
+        }
+        freed
+    }
+
     /// 清空全部抓包，返回清掉了多少。
     ///
     /// 只删已落盘的；**进行中的交换不动** —— 它们还在内存里，收尾时照常写进
@@ -973,5 +1066,39 @@ mod tests {
         assert_eq!(written.len(), 1);
         assert!(!written[0].file_name().to_string_lossy().contains(".."));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prune_drops_old_files_and_enforces_the_total_cap() {
+        let (store, dir) = tmp_store();
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: usize| {
+            let path = dir.join(format!("{name}.jsonl"));
+            std::fs::write(&path, vec![b'x'; bytes]).unwrap();
+            path
+        };
+        let old = write("old", 10);
+        write("newer", 10);
+
+        // 把「当前时间」往后挪 30 天：两份文件都成了 30 天前的。
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(30 * 86_400);
+
+        // 按时间：超过 14 天的全被删。
+        let freed = store.prune_at(14, u64::MAX, later);
+        assert_eq!(freed.files, 2);
+        assert_eq!(freed.bytes, 20);
+        assert!(!old.exists());
+        assert!(!dir.join("newer.jsonl").exists());
+
+        // 时间不超限、总量超限：只按总量删。
+        write("a", 10);
+        write("b", 10);
+        let freed = store.prune_at(14, 10, std::time::SystemTime::now());
+        assert_eq!(freed.files, 1);
+        assert_eq!(store.usage().bytes, 10);
+
+        // 目录不存在时也不该炸。
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(store.prune_at(14, 0, later), CaptureUsage::default());
     }
 }
