@@ -80,7 +80,7 @@ pub use preview::FilePreview;
 pub use protocol::{AppEvent, Command, GoalView, SessionEvent, TodoView, ToolUsageView, UsageView};
 pub use schedules::{Schedule, ScheduleKind, ScheduleStore};
 pub use session::{SessionOptions, StartedSession, start_session};
-pub use sessions::{SearchHit, SessionRow};
+pub use sessions::{SearchFilter, SearchHit, SessionRow};
 pub use shell::{AppShell, SessionHandle};
 pub use side::{StartedSide, start_side_session};
 pub use skills::SkillRow;

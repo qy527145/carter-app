@@ -83,6 +83,11 @@ function SearchResults({
               <Marked text={h.title || "未命名会话"} query={query} />
             </span>
             <Badge tone="blue">{h.matches} 处命中</Badge>
+            {(h.role === "user" || h.role === "assistant") && (
+              <Badge tone={h.role === "user" ? "violet" : "green"}>
+                {h.role === "user" ? "我说的" : "模型说的"}
+              </Badge>
+            )}
             <span className="ml-auto shrink-0 text-[11px] text-dim" title={fullTime(h.updated_at)}>
               {relTime(h.updated_at)}
             </span>
@@ -117,6 +122,13 @@ export function SessionsPage() {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [searching, setSearching] = useState(false);
+  // 筛选：只看某一侧说的话 / 只看当前目录 / 只看最近一段时间。
+  // 会话攒到几百条之后，「我记得我提过一个需求」和「模型解释过什么」混在一起找，
+  // 光靠关键词很难缩小范围。
+  const [role, setRole] = useState<"" | "user" | "assistant">("");
+  const [onlyHere, setOnlyHere] = useState(false);
+  const [within, setWithin] = useState<0 | 7 | 30>(0);
+  const cwd = useStore((s) => s.cwd);
 
   // 搜索按 250ms 防抖 —— 每敲一个字就扫一遍全部会话文件，长会话多了会卡。
   useEffect(() => {
@@ -128,7 +140,11 @@ export function SessionsPage() {
     let cancelled = false;
     setSearching(true);
     const timer = setTimeout(() => {
-      searchSessions(q)
+      searchSessions(q, {
+        role: role || null,
+        cwd: onlyHere ? cwd : null,
+        since: within ? Date.now() - within * 86_400_000 : null,
+      })
         .then((r) => {
           if (!cancelled) setHits(r);
         })
@@ -146,7 +162,7 @@ export function SessionsPage() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, role, onlyHere, within, cwd]);
 
   const sessions = state.data ?? [];
   const bytes = sessions.reduce((a, s) => a + s.bytes, 0);
@@ -205,6 +221,39 @@ export function SessionsPage() {
           )
         )}
       </div>
+
+      {/* 筛选只在有查询词时才有意义 —— 空搜索时整行不出现，省得占地方。 */}
+      {query.trim() && (
+        <div className="mb-3 flex flex-wrap items-center gap-1 text-[11px] text-dim">
+          {(
+            [
+              ["", "全部"],
+              ["user", "我说过"],
+              ["assistant", "模型说过"],
+            ] as const
+          ).map(([id, label]) => (
+            <Chip key={id || "all"} active={role === id} onClick={() => setRole(id)}>
+              {label}
+            </Chip>
+          ))}
+          <span className="mx-1 h-3 w-px bg-edge" />
+          <Chip active={onlyHere} onClick={() => setOnlyHere((v) => !v)}>
+            只看当前目录
+          </Chip>
+          <span className="mx-1 h-3 w-px bg-edge" />
+          {(
+            [
+              [0, "不限时间"],
+              [7, "7 天"],
+              [30, "30 天"],
+            ] as const
+          ).map(([n, label]) => (
+            <Chip key={n} active={within === n} onClick={() => setWithin(n)}>
+              {label}
+            </Chip>
+          ))}
+        </div>
+      )}
 
       {hits !== null ? (
         searching && hits.length === 0 ? (
@@ -268,5 +317,27 @@ export function SessionsPage() {
         </AsyncBody>
       )}
     </>
+  );
+}
+
+/** 筛选行里的小胶囊。选中态与设置页导航用同一套「比周围亮」的表达。 */
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`rounded-full px-2 py-0.5 text-[11px] transition-colors ${
+        active ? "bg-ink/10 text-ink" : "text-dim hover:bg-ink/5 hover:text-ink"
+      }`}
+    >
+      {children}
+    </button>
   );
 }

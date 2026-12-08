@@ -228,8 +228,49 @@ pub struct SearchHit {
     pub updated_at: u64,
     /// 命中的那一小段上下文。
     pub snippet: String,
+    /// 第一个命中落在哪一类文本上：`user` / `assistant` / `title`。
+    /// 界面上标一句「在我的话里」还是「在回答里」，比只给个片段更能说明该不该点。
+    pub role: String,
     /// 这条会话里一共命中多少次。让「哪条会话更相关」有个依据。
     pub matches: usize,
+}
+
+/// 搜索的筛选条件。全部为空 = 在全部会话的全部文本里找。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(default)]
+pub struct SearchFilter {
+    /// `user` / `assistant`：只看其中一侧说的话。其它值等于不过滤。
+    pub role: Option<String>,
+    /// 只看这个工作目录下的会话。
+    pub cwd: Option<String>,
+    /// 只看这个时刻之后更新过的会话（epoch 毫秒）。
+    pub since: Option<u64>,
+}
+
+impl SearchFilter {
+    /// 这条会话要不要看。
+    fn keeps_entry(&self, cwd: &str, updated_at: u64) -> bool {
+        if let Some(want) = &self.cwd
+            && !want.is_empty()
+            && cwd != want
+        {
+            return false;
+        }
+        if let Some(since) = self.since
+            && updated_at < since
+        {
+            return false;
+        }
+        true
+    }
+
+    /// 这一段文本要不要参与匹配。`role` 为空（标题、摘要）的段只在不过滤时算。
+    fn keeps_text(&self, role: &str) -> bool {
+        match &self.role {
+            None => true,
+            Some(want) => want.is_empty() || want == role,
+        }
+    }
 }
 
 /// 把一条消息里的可读文本拼出来。
@@ -248,7 +289,10 @@ fn message_text(msg: &WireMessage) -> String {
 }
 
 /// 会话文件里能参与匹配的那些文本（按记录顺序）。
-fn searchable(entry: &SessionEntry) -> Vec<String> {
+///
+/// 每条带上它属于谁 —— 「只看我说过的话」是按段过滤的，不能先拼成一坨再找。
+/// 标题与压缩后的摘要归到 `title` / `summary` 这一类，角色过滤时不算。
+fn searchable(entry: &SessionEntry) -> Vec<(String, String)> {
     let Ok(raw) = std::fs::read_to_string(&entry.path) else {
         return Vec::new();
     };
@@ -258,17 +302,26 @@ fn searchable(entry: &SessionEntry) -> Vec<String> {
             continue; // 坏行不该让整条搜索失败
         };
         match rec.kind {
-            RecordKind::Message(m) => out.push(message_text(&m)),
+            RecordKind::Message(m) => out.push((role_name(&m), message_text(&m))),
             RecordKind::Compacted { messages, .. } => {
                 for m in &messages {
-                    out.push(message_text(m));
+                    out.push((role_name(m), message_text(m)));
                 }
             }
-            RecordKind::Title { title } => out.push(title),
+            RecordKind::Title { title } => out.push(("title".to_string(), title)),
             _ => {}
         }
     }
     out
+}
+
+fn role_name(msg: &WireMessage) -> String {
+    match msg.role {
+        carter::provider::Role::User => "user",
+        carter::provider::Role::Assistant => "assistant",
+        carter::provider::Role::System => "system",
+    }
+    .to_string()
 }
 
 /// 拿命中位置附近的一小段做摘要。
@@ -301,7 +354,7 @@ fn snippet_around(text: &str, needle_lower: &str) -> Option<String> {
 ///
 /// 缓存不设淘汰上限，但**单条会话超过 [`INDEX_MAX_CHARS`] 字符时不缓存** ——
 /// 几十 MB 的巨型会话不该为了搜索常驻内存，它每次重读也只是一次文件读。
-pub fn search(query: &str) -> Vec<SearchHit> {
+pub fn search(query: &str, filter: &SearchFilter) -> Vec<SearchHit> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
@@ -312,11 +365,14 @@ pub fn search(query: &str) -> Vec<SearchHit> {
     let mut hits: Vec<SearchHit> = Vec::new();
     for entry in carter::session::list(Path::new("."), true) {
         let updated_at = updated_at_of(&entry);
+        if !filter.keeps_entry(&entry.meta.cwd, updated_at) {
+            continue;
+        }
         let texts = match cache.get(&entry.meta.id) {
             Some(hit) if hit.updated_at == updated_at => hit.texts.clone(),
             _ => {
                 let fresh = searchable(&entry);
-                if fresh.iter().map(|t| t.chars().count()).sum::<usize>() <= INDEX_MAX_CHARS {
+                if fresh.iter().map(|(_, t)| t.chars().count()).sum::<usize>() <= INDEX_MAX_CHARS {
                     next.insert(
                         entry.meta.id.clone(),
                         Indexed {
@@ -330,11 +386,16 @@ pub fn search(query: &str) -> Vec<SearchHit> {
         };
         let mut matches = 0;
         let mut snippet: Option<String> = None;
-        for t in texts.iter() {
+        let mut role = String::new();
+        for (r, t) in texts.iter() {
+            if !filter.keeps_text(r) {
+                continue;
+            }
             if t.to_lowercase().contains(&q) {
                 matches += 1;
                 if snippet.is_none() {
                     snippet = snippet_around(t, &q);
+                    role = r.clone();
                 }
             }
         }
@@ -347,6 +408,7 @@ pub fn search(query: &str) -> Vec<SearchHit> {
                 created_at: entry.meta.created_at,
                 updated_at,
                 snippet: snippet.unwrap_or_default(),
+                role,
                 matches,
             });
         }
@@ -365,10 +427,10 @@ pub fn search(query: &str) -> Vec<SearchHit> {
 /// 单条会话参与缓存的上限（字符数）。超过它每次查询重读，不占常驻内存。
 const INDEX_MAX_CHARS: usize = 2_000_000;
 
-/// 缓存里的一条：文件最后写入时间 + 解析好的文本。
+/// 缓存里的一条：文件最后写入时间 + 解析好的文本（角色，正文）。
 struct Indexed {
     updated_at: u64,
-    texts: Arc<Vec<String>>,
+    texts: Arc<Vec<(String, String)>>,
 }
 
 fn index() -> &'static std::sync::Mutex<HashMap<String, Indexed>> {
@@ -728,7 +790,28 @@ fn message_json(msg: &WireMessage) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{auto_title_allowed, md_to_html};
+    use super::{auto_title_allowed, md_to_html, SearchFilter};
+
+    /// 筛选条件的三条口径：角色只过对应的一侧、目录要一致、时间看最后写入。
+    #[test]
+    fn search_filters_narrow_by_role_directory_and_time() {
+        let f = SearchFilter {
+            role: Some("user".into()),
+            cwd: Some("/work/a".into()),
+            since: Some(1_000),
+        };
+        assert!(f.keeps_entry("/work/a", 2_000));
+        assert!(!f.keeps_entry("/work/b", 2_000), "别的目录不算");
+        assert!(!f.keeps_entry("/work/a", 999), "太久没动的不算");
+        assert!(f.keeps_text("user"));
+        assert!(!f.keeps_text("assistant"));
+        assert!(!f.keeps_text("title"), "角色过滤时标题不算命中");
+
+        // 全空 = 什么都看。
+        let all = SearchFilter::default();
+        assert!(all.keeps_entry("/anywhere", 0));
+        assert!(all.keeps_text("title"));
+    }
 
     /// 自动标题不覆盖已有的名字。
     ///

@@ -350,9 +350,13 @@ pub(crate) async fn delete_project(
 }
 
 /// 全文搜索所有会话。`async` 理由同 `list_sessions`：要读遍全部会话文件。
+/// `filter` 为空 = 全部范围内找。
 #[tauri::command]
-pub(crate) async fn search_sessions(query: String) -> Vec<carter_app_core::SearchHit> {
-    sessions::search(&query)
+pub(crate) async fn search_sessions(
+    query: String,
+    filter: Option<carter_app_core::SearchFilter>,
+) -> Vec<carter_app_core::SearchHit> {
+    sessions::search(&query, &filter.unwrap_or_default())
 }
 
 /// 导出会话到下载目录，返回写出的文件路径。

@@ -212,7 +212,19 @@ export type SearchHit = {
   /** 最后写入时间。与列表同一口径 —— 显示的「多久以前」按它算。 */
   updated_at: number;
   snippet: string;
+  /** 第一个命中落在哪一侧：`user` / `assistant` / `title` / `system`。 */
+  role: string;
   matches: number;
+};
+
+/** 搜索的筛选条件。全空 = 在全部会话的全部文本里找。 */
+export type SearchFilter = {
+  /** 只看其中一侧说的话：`user` / `assistant`。 */
+  role?: string | null;
+  /** 只看这个工作目录下的会话。 */
+  cwd?: string | null;
+  /** 只看这个时刻之后更新过的会话（epoch 毫秒）。 */
+  since?: number | null;
 };
 
 /**
@@ -334,8 +346,8 @@ export function deleteProject(cwd: string): Promise<number> {
   return invoke<number>("delete_project", { cwd });
 }
 
-export function searchSessions(query: string): Promise<SearchHit[]> {
-  return invoke<SearchHit[]>("search_sessions", { query });
+export function searchSessions(query: string, filter?: SearchFilter): Promise<SearchHit[]> {
+  return invoke<SearchHit[]>("search_sessions", { query, filter: filter ?? null });
 }
 
 /**
