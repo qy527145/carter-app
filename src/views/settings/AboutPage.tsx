@@ -10,6 +10,7 @@ import { ReleaseNotes } from "../../components/ReleaseNotes";
 import { Button } from "../../components/ui/Button";
 import { Card, Section } from "../../components/ui/Panel";
 import { checkUpdate, type ReleaseInfo, type UpdateCheck } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { cancelUpdate, percent, startUpdate, updating, useUpdateState } from "../../lib/updater";
 import { useStore } from "../../store";
 import { PageTitle } from "./AsyncBody";
@@ -36,6 +37,7 @@ function mb(bytes: number): string {
  * 清单，那是他能核对的全部。
  */
 function UpdateCard() {
+  const t = useT();
   const appInfo = useStore((s) => s.appInfo);
   // 启动后自动检查查到的新版（如果有）直接作为初始结果，免得进这一页再查一次。
   const autoFound = useStore((s) => s.updateAvailable);
@@ -62,7 +64,7 @@ function UpdateCard() {
   };
 
   return (
-    <Section title="版本">
+    <Section title={t("about.version")}>
       <Card>
         <div className="flex flex-wrap items-center gap-2">
           <span className="mono text-xs text-ink">{current ? `v${current}` : "…"}</span>
@@ -78,15 +80,20 @@ function UpdateCard() {
               })
             }
           >
-            {busy ? "检查中…" : "检查更新"}
+            {busy ? t("about.checking") : t("about.check")}
           </Button>
           {result && !result.has_update && (
-            <span className="text-[11px] text-dim">已经是最新版本</span>
+            <span className="text-[11px] text-dim">{t("about.upToDate")}</span>
           )}
           {release && (
             <span className="text-[11px] text-tone-orange">
-              有新版 {release.version}
-              {release.asset_name ? `（${release.asset_name}，${mb(release.asset_size)}）` : ""}
+              {release.asset_name
+                ? t("about.availableAsset", {
+                    v: release.version,
+                    asset: release.asset_name,
+                    size: mb(release.asset_size),
+                  })
+                : t("about.available", { v: release.version })}
             </span>
           )}
         </div>
@@ -109,18 +116,18 @@ function UpdateCard() {
                       ? `${mb(update.done)} / ${mb(update.total)}`
                       : `已下载 ${mb(update.done)}`
                     : update.kind === "installing"
-                      ? "正在安装"
-                      : "即将重启"}
+                      ? t("about.installing")
+                      : t("about.restarting")}
                 </span>
                 {update.kind === "downloading" && (
                   <Button size="sm" variant="ghost" onClick={() => void cancelUpdate()}>
-                    取消
+                    {t("common.cancel")}
                   </Button>
                 )}
               </>
             ) : (
               <Button size="sm" onClick={() => void startUpdate()}>
-                更新到 {release.version}
+                {t("about.updateTo", { v: release.version })}
               </Button>
             )}
             <Button
@@ -128,7 +135,7 @@ function UpdateCard() {
               variant="ghost"
               onClick={() => void openUrl(release.html_url).catch(() => {})}
             >
-              发布页
+              {t("about.releasePage")}
             </Button>
           </div>
         )}
@@ -136,21 +143,21 @@ function UpdateCard() {
         {/* 更新内容直接摆出来：进到这一页的人就是来看「新版有什么」的。 */}
         {release?.asset_name && release.notes.trim() && (
           <div className="mt-3 rounded-md bg-ink/5 px-3 py-2.5">
-            <div className="mb-1.5 text-[11px] text-dim">{release.version} 更新内容</div>
+            <div className="mb-1.5 text-[11px] text-dim">
+              {t("about.notes", { v: release.version })}
+            </div>
             <ReleaseNotes notes={release.notes} />
           </div>
         )}
 
-        <div className="mt-2 text-[11px] leading-relaxed text-dim">
-          点「更新到」就会下载安装包、静默装好，然后 Carter 自己重启到新版本。 Release
-          里直接放各平台的安装包：Windows 的 NSIS、macOS（Apple Silicon）的 DMG、 Linux 的 deb。
-        </div>
+        <div className="mt-2 text-[11px] leading-relaxed text-dim">{t("about.updateHint")}</div>
       </Card>
     </Section>
   );
 }
 
 export function AboutPage() {
+  const t = useT();
   const appInfo = useStore((s) => s.appInfo);
 
   // 路径由后端给：拼 `~/.carter` 要看平台，前端硬编码任一种分隔符都会在
@@ -167,71 +174,66 @@ export function AboutPage() {
 
       <UpdateCard />
 
-      <Section title="路径">
+      <Section title={t("about.paths")}>
         <Card>
-          <PathRow label="配置文件" value={appInfo?.config_path ?? "…"} />
-          <PathRow label="共享数据" value={carterHome} />
-          <PathRow label="应用私有" value={appHome} />
-          <PathRow label="默认工作目录" value={appInfo?.default_cwd ?? "…"} />
+          <PathRow label={t("about.configFile")} value={appInfo?.config_path ?? "…"} />
+          <PathRow label={t("about.shared")} value={carterHome} />
+          <PathRow label={t("about.private")} value={appHome} />
+          <PathRow label={t("about.defaultCwd")} value={appInfo?.default_cwd ?? "…"} />
           <div className="mt-2 border-t border-edge pt-2 text-[11px] leading-relaxed text-dim">
-            共享数据（config / sessions / skills / models.json）与 carter 命令行是同一份。
-            应用私有目录只放本应用独有的东西：原始报文抓包、界面设置。
+            {t("about.pathsHint")}
           </div>
         </Card>
       </Section>
 
-      <Section title="当前状态">
+      <Section title={t("about.status")}>
         <Card>
           <div className="space-y-1.5 text-xs">
             <div className="flex items-center gap-2">
-              <span className="text-dim">配置文件</span>
+              <span className="text-dim">{t("about.configFile")}</span>
               <span className={appInfo?.config_exists ? "text-ink" : "text-tone-orange"}>
-                {appInfo?.config_exists ? "已存在" : "还没建出来 —— 去「渠道」页加一个渠道"}
+                {appInfo?.config_exists ? t("about.exists") : t("about.configMissing")}
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-dim">models.dev 缓存</span>
+              <span className="text-dim">{t("about.cache")}</span>
               <span className={appInfo?.models_cache_exists ? "text-ink" : "text-tone-orange"}>
-                {appInfo?.models_cache_exists ? "已存在" : "还没有 —— 去「模型」页点「刷新元数据」"}
+                {appInfo?.models_cache_exists ? t("about.exists") : t("about.cacheMissing")}
               </span>
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="text-dim">目录来源</span>
+              <span className="text-dim">{t("about.sources")}</span>
               {/* `source === "builtin"`：上次刷新没联网成功，用的是包里带的快照。 */}
               <span className="min-w-0 flex-1 break-all text-[11px] text-ink">
                 {!appInfo?.models_meta
-                  ? `内置快照（${appInfo?.models_snapshot_date ?? "…"}）`
+                  ? t("about.builtinSnapshot", { date: appInfo?.models_snapshot_date ?? "…" })
                   : appInfo.models_meta.source === "builtin"
-                    ? `内置快照（${appInfo.models_snapshot_date}）· ${new Date(appInfo.models_meta.fetched_at).toLocaleString()} 尝试联网刷新未成功`
-                    : `${appInfo.models_meta.source} · ${new Date(appInfo.models_meta.fetched_at).toLocaleString()} · ${appInfo.models_meta.count} 条`}
+                    ? t("about.builtinRetry", {
+                        date: appInfo.models_snapshot_date,
+                        time: new Date(appInfo.models_meta.fetched_at).toLocaleString(),
+                      })
+                    : t("about.snapshotInfo", {
+                        source: appInfo.models_meta.source,
+                        time: new Date(appInfo.models_meta.fetched_at).toLocaleString(),
+                        n: appInfo.models_meta.count,
+                      })}
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-dim">默认模型</span>
-              <span className="mono text-ink">{appInfo?.default_model || "（未设置）"}</span>
+              <span className="text-dim">{t("about.defaultModel")}</span>
+              <span className="mono text-ink">{appInfo?.default_model || t("about.unset")}</span>
             </div>
           </div>
         </Card>
       </Section>
 
-      <Section title="这一版还没做的事">
+      <Section title={t("about.todo")}>
         <Card>
           <ul className="space-y-1.5 text-[11px] leading-relaxed text-dim">
-            <li>
-              <span className="text-ink">hooks / env / system.md</span> —— 只在配置文件里能改。
-            </li>
-            <li>
-              <span className="text-ink">工具审批与沙箱</span> —— 首版不做，
-              但拦截点已经在底座预留。
-            </li>
-            <li>
-              <span className="text-ink">API Key 进系统凭据库</span> —— 目前和命令行一样存在
-              config.toml 里（或写成 <span className="mono">{"${环境变量}"}</span> 由环境提供）。
-            </li>
-            <li>
-              <span className="text-ink">单个 MCP 工具的开关</span> —— MCP 工具名要连上 server
-              才知道，所以只能在 server 一级启停。
-            </li>
+            <li>{t("about.todoHooks")}</li>
+            <li>{t("about.todoSandbox")}</li>
+            <li>{t("about.todoKey")}</li>
+            <li>{t("about.todoMcp")}</li>
           </ul>
         </Card>
       </Section>
@@ -246,11 +248,11 @@ export function AboutPage() {
           className="inline-flex items-center gap-1.5 rounded-md bg-ink/5 px-3 py-1.5 text-sm text-dim transition-colors hover:bg-ink/10 hover:text-ink"
         >
           <ExternalLink size={13} />
-          carter 仓库
+          {t("about.repo")}
         </button>
         <span className="ml-2 inline-flex items-center gap-1.5 text-[11px] text-dim">
           <FolderOpen size={11} />
-          底层是一个 Rust agent harness，本应用只做界面与编排。
+          {t("about.tagline")}
         </span>
       </Section>
     </>
