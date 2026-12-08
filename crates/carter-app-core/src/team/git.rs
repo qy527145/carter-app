@@ -512,9 +512,13 @@ fn sync_branch(root: &Path, remote: &str) -> Result<String, String> {
     let ahead = count(root, &format!("{upstream}..HEAD"))?;
 
     if behind > 0 && ahead > 0 {
-        return Err(format!(
-            "本地与远端分叉（本地 {ahead} 条、远端 {behind} 条），需要人工合并"
-        ));
+        if dirty {
+            return Err(format!(
+                "本地与远端分叉（本地 {ahead} 条、远端 {behind} 条），工作区又脏，保留现场"
+            ));
+        }
+        // 分叉只涉及团队目录时自动合一次；碰到代码文件就停手。理由见 `merge_team`。
+        return merge_team(root, &upstream);
     }
     if behind > 0 {
         // 有未提交的改动就不快进：可能吃掉用户没提交的那份。`.carter/` 自己刚写完
@@ -540,6 +544,115 @@ fn sync_branch(root: &Path, remote: &str) -> Result<String, String> {
         &["push", "--quiet", &remote, &format!("{branch}:{branch}")],
     )?;
     Ok(format!("已推送 {ahead} 条"))
+}
+
+/// 分叉时的一次自动合并：**只碰 `.carter/`**。
+///
+/// 团队数据一实体一文件，冲突只可能发生在「两个人改了同一张任务」这种情形。
+/// 这时取 `updated_at` 较新的那一份 —— 它就是后改的，与「最后写入者赢」一致，
+/// 也不会把两边各自改的**不同**任务弄丢（它们根本不冲突）。
+///
+/// 有没有 `.carter/` 之外的冲突都要先看一遍：代码文件的冲突绝不能被这里悄悄
+/// 解决掉（`--ours` / `--theirs` 一刀切会吞掉别人整整一个提交），那种情况直接
+/// `git merge --abort` 把现场留给用户。
+///
+/// 前提：工作区干净（调用方保证）。半合并的工作区 + 用户正在写的代码，是这里
+/// 唯一真正危险的东西。
+fn merge_team(root: &Path, upstream: &str) -> Result<String, String> {
+    let team = format!("{}/", super::store::DIR);
+    let incoming = git(
+        root,
+        &["diff", "--name-only", &format!("HEAD...{upstream}")],
+    )?;
+    if !incoming
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .all(|p| p.starts_with(&team))
+    {
+        return Err("远端带来的改动不止团队目录，保留现场，请人工合并".into());
+    }
+
+    // `--no-commit`：冲突时命令会失败，但现场留着，下面按冲突清单逐个收。
+    let merged = git(root, &["merge", "--no-commit", "--no-ff", upstream]);
+    let conflicts = git(root, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    let conflicts: Vec<&str> = conflicts
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    if conflicts.is_empty() {
+        if let Err(e) = merged {
+            let _ = git(root, &["merge", "--abort"]);
+            return Err(format!("合并失败，已回退：{e}"));
+        }
+        git(root, &["commit", "--no-edit", "-m", "merge: 同步团队数据"])?;
+        return Ok("已合并远端".into());
+    }
+
+    // 逐个数：有一个不在团队目录里，就整体放弃。
+    for path in &conflicts {
+        if !path.starts_with(&team) {
+            let _ = git(root, &["merge", "--abort"]);
+            return Err(format!("`{path}` 也冲突了，保留现场，请人工合并"));
+        }
+    }
+    for path in &conflicts {
+        match pick_side(root, path) {
+            Some(text) => {
+                let full = root.join(path);
+                if let Some(dir) = full.parent() {
+                    std::fs::create_dir_all(dir).ok();
+                }
+                std::fs::write(&full, text).map_err(|e| format!("写 {path} 失败：{e}"))?;
+            }
+            // 两边都没有内容（远端删了、本地也删了）：把文件移出索引。
+            None => {
+                let _ = std::fs::remove_file(root.join(path));
+            }
+        }
+        git(root, &["add", "--", path])?;
+    }
+    git(
+        root,
+        &[
+            "commit",
+            "--no-edit",
+            "-m",
+            "merge: 同步团队数据（同文件取较新的一份）",
+        ],
+    )?;
+    Ok(format!("自动合并了 {} 个冲突文件", conflicts.len()))
+}
+
+/// 冲突文件的哪一边留下来。
+///
+/// * 只在远端有 → 用远端的（本地这轮是新增）；
+/// * 只在本地的合并阶段有 → 用本地的（对端删了它，但本地还在改它，删掉最像丢数据）；
+/// * 两边都有 → 比较 JSON 的 `updated_at`，新的赢；读不出来时用远端的
+///   （远端是共享的那份，本地没写时间戳的旧文件不该反过来覆盖它）。
+fn pick_side(root: &Path, path: &str) -> Option<String> {
+    let ours = git(root, &["show", &format!(":2:{path}")]).ok();
+    let theirs = git(root, &["show", &format!(":3:{path}")]).ok();
+    match (ours, theirs) {
+        (None, theirs) => theirs,
+        (ours, None) => ours,
+        (Some(o), Some(t)) => {
+            let newer_theirs = match (updated_at(&o), updated_at(&t)) {
+                (Some(a), Some(b)) => b >= a,
+                _ => true,
+            };
+            Some(if newer_theirs { t } else { o })
+        }
+    }
+}
+
+/// 实体文件里的 `updated_at`（epoch 毫秒）。没有 / 不是 JSON 时 `None`。
+fn updated_at(text: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()?
+        .get("updated_at")?
+        .as_u64()
 }
 
 /// 初始化团队时用：确保目录是个 git 仓库，没有就 `git init`。
@@ -597,6 +710,76 @@ pub fn restore_from_head(root: &Path, paths: &[String]) -> Result<Vec<String>, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 实体文件的「谁更晚」按 `updated_at` 读；没有这个字段就是 `None`。
+    #[test]
+    fn entity_timestamps_come_from_the_json() {
+        assert_eq!(updated_at(r#"{"updated_at": 300}"#), Some(300));
+        assert_eq!(updated_at(r#"{"title": "x"}"#), None);
+        assert_eq!(updated_at("not json"), None);
+    }
+
+    /// 分叉只涉及团队目录时自动合并：同一个文件两边都改了，取 `updated_at` 新的那份。
+    #[test]
+    fn a_diverged_team_file_keeps_the_newer_edit() {
+        let base = std::env::temp_dir().join(format!("carter-team-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let origin = base.join("origin.git");
+        let a = base.join("a");
+        let b = base.join("b");
+        let run = |dir: &Path, args: &[&str]| {
+            Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        };
+        if !run(&base, &["init", "--bare", "-q", origin.to_str().unwrap()]) {
+            let _ = std::fs::remove_dir_all(&base);
+            return; // 没装 git，跳过
+        }
+        std::fs::create_dir_all(&a).unwrap();
+        assert!(run(&a, &["init", "-q", "-b", "main"]));
+        assert!(run(&a, &["config", "user.name", "a"]));
+        assert!(run(&a, &["config", "user.email", "a@example.com"]));
+        std::fs::create_dir_all(a.join(".carter/tasks")).unwrap();
+        let task = a.join(".carter/tasks/t1.json");
+        std::fs::write(&task, r#"{"id":"t1","title":"原始","updated_at":100}"#).unwrap();
+        assert!(run(&a, &["add", "."]) && run(&a, &["commit", "-qm", "init"]));
+        assert!(run(
+            &a,
+            &["remote", "add", "origin", origin.to_str().unwrap()]
+        ));
+        assert!(run(&a, &["push", "-q", "-u", "origin", "main"]));
+
+        assert!(run(&base, &["clone", "-q", origin.to_str().unwrap(), "b"]));
+        assert!(run(&b, &["config", "user.name", "b"]));
+        assert!(run(&b, &["config", "user.email", "b@example.com"]));
+
+        // 两边各改同一个文件，A 先推。
+        std::fs::write(&task, r#"{"id":"t1","title":"甲改","updated_at":200}"#).unwrap();
+        assert!(run(&a, &["commit", "-qam", "a"]));
+        assert!(run(&a, &["push", "-q"]));
+        std::fs::write(
+            b.join(".carter/tasks/t1.json"),
+            r#"{"id":"t1","title":"乙改（更晚）","updated_at":300}"#,
+        )
+        .unwrap();
+        assert!(run(&b, &["commit", "-qam", "b"]));
+
+        assert!(run(&b, &["fetch", "-q", "origin"]));
+        let merged = merge_team(&b, "origin/main").expect("应当自动合并");
+        assert!(merged.contains("自动合并"), "{merged}");
+        let text = std::fs::read_to_string(b.join(".carter/tasks/t1.json")).unwrap();
+        assert!(
+            text.contains("乙改（更晚）"),
+            "较新的那份应当留下来：{text}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_turn_of_team_edits_becomes_one_commit() {
