@@ -44,7 +44,7 @@ import { ToolsPage } from "./ToolsPage";
 
 // 分组：按「多久来一次」排 —— 接入（第一次配好就很少动）、能力（时常调）、
 // 数据（翻记录）、应用本身。组标题让十一项不再是一长串平铺。
-const GROUPS = [
+export const GROUPS = [
   {
     label: "接入",
     tabs: [
@@ -81,7 +81,7 @@ const GROUPS = [
   },
 ] as const;
 
-type TabId = (typeof GROUPS)[number]["tabs"][number]["id"];
+export type TabId = (typeof GROUPS)[number]["tabs"][number]["id"];
 const ALL: TabId[] = GROUPS.flatMap((g) => g.tabs.map((t) => t.id));
 const TAB_KEY = SETTINGS_TAB_KEY;
 

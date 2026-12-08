@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 
 import { ChatView } from "./components/ChatView";
+import { CommandPalette } from "./components/CommandPalette";
 import { Inspector } from "./components/Inspector";
 import { Sidebar } from "./components/Sidebar";
 import { SidePanel } from "./components/SidePanel";
@@ -111,6 +112,7 @@ export default function App() {
         </main>
         <SidePanel />
         <Inspector />
+        <CommandPalette />
         <ToastContainer />
       </div>
     </ContextMenuProvider>
