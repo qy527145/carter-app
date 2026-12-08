@@ -21,12 +21,14 @@ import {
   setBashTimeout,
   type ToolRow,
 } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 function ToolItem({ t, onToggle }: { t: ToolRow; onToggle: (v: boolean) => void }) {
+  const tr = useT();
   const [open, setOpen] = useState(false);
   return (
     <Card className="space-y-2">
@@ -37,11 +39,13 @@ function ToolItem({ t, onToggle }: { t: ToolRow; onToggle: (v: boolean) => void 
           {t.toggleable ? (
             <Switch checked={t.enabled} onChange={onToggle} label={t.name} />
           ) : (
-            <span className="text-[10px] text-dim">始终启用</span>
+            <span className="text-[10px] text-dim">{tr("tools.alwaysOn")}</span>
           )}
         </span>
       </div>
-      <div className="text-xs leading-relaxed text-dim">{t.description || "（无描述）"}</div>
+      <div className="text-xs leading-relaxed text-dim">
+        {t.description || tr("tools.noDescription")}
+      </div>
 
       {t.parameters != null && (
         <div className="border-t border-edge pt-2">
@@ -53,7 +57,7 @@ function ToolItem({ t, onToggle }: { t: ToolRow; onToggle: (v: boolean) => void 
               size={11}
               className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
             />
-            参数（JSON Schema）
+            {tr("tools.parameters")}
           </button>
           <Collapse open={open}>
             <pre className="mono mt-2 max-h-72 overflow-auto rounded-md bg-base p-2 text-[11px] leading-relaxed text-ink">
@@ -73,6 +77,7 @@ function ToolItem({ t, onToggle }: { t: ToolRow; onToggle: (v: boolean) => void 
  * —— 它要知道命令是还在后台跑，还是已经没了。
  */
 function BashTimeoutRow() {
+  const t = useT();
   const state = useAsync(getBashTimeout, []);
   const cur = state.data;
   // 秒数在输入框里先改草稿，失焦 / 回车才存：边打边存会在「1」「12」「120」上各写一次盘。
@@ -104,7 +109,7 @@ function BashTimeoutRow() {
   return (
     <div className="mb-4 rounded-xl border border-edge bg-card px-4 py-3">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm text-ink">命令超时</span>
+        <span className="text-sm text-ink">{t("tools.timeout")}</span>
         <span className="flex items-center gap-1.5">
           <Input
             type="number"
@@ -116,30 +121,27 @@ function BashTimeoutRow() {
             onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
             className="w-20 text-xs"
           />
-          <span className="text-xs text-dim">秒</span>
+          <span className="text-xs text-dim">{t("tools.seconds")}</span>
         </span>
-        <span className="text-xs text-dim">超时后</span>
+        <span className="text-xs text-dim">{t("tools.onTimeout")}</span>
         <Segmented<OnTimeout>
           value={cur.on_timeout}
           options={[
-            { id: "background", label: "转后台" },
-            { id: "kill", label: "终止" },
+            { id: "background", label: t("tools.background") },
+            { id: "kill", label: t("tools.kill") },
           ]}
           onChange={(on_timeout) => save({ ...cur, on_timeout })}
         />
       </div>
       <div className="mt-1.5 text-[11px] leading-relaxed text-dim">
-        {cur.on_timeout === "background"
-          ? "前台命令跑满时长仍未结束，就转到后台继续跑，跑完自动唤醒对话；模型会被告知这是超时转的，不是你操作的。"
-          : "前台命令跑满时长仍未结束就结束整棵进程树；模型会被告知这是超时，不是你中断的，并拿到已有的输出。"}
-        模型单次调用可以自己指定更长的超时。存在 <span className="mono">config.toml</span>，carter
-        命令行也按这个来。
+        {cur.on_timeout === "background" ? t("tools.backgroundHint") : t("tools.killHint")}
       </div>
     </div>
   );
 }
 
 export function ToolsPage() {
+  const t = useT();
   // 会话 cwd 只影响 `skill` 那一行的说明：它要指出项目级目录在不在扫描范围里。
   const cwd = useStore((s) => s.cwd);
   const state = useAsync(() => listTools(cwd || null), [cwd]);
@@ -172,32 +174,23 @@ export function ToolsPage() {
     <>
       <PageTitle id="tools" fallback="工具" className="mb-4" />
 
-      <PageIntro>
-        这里列的是
-        <strong className="font-medium text-ink">本地会执行</strong>的工具。
-        厂商在服务端执行的（web_search 等）属于渠道能力，见「渠道」页；MCP 提供的工具 要连上 server
-        才知道名字，见「MCP」页。
-      </PageIntro>
+      <PageIntro>{t("tools.intro")}</PageIntro>
 
       <div className="mb-4">
-        <Banner kind="warn">
-          工具开关存在 <span className="mono">~/.carter-app/settings.json</span>，
-          <strong className="font-medium">只对本应用生效</strong> —— carter
-          命令行读不到它，在那边这些工具依然是开着的。
-        </Banner>
+        <Banner kind="warn">{t("tools.localOnly")}</Banner>
       </div>
 
       <BashTimeoutRow />
 
       {off.length > 0 && (
         <div className="mb-4 text-xs text-dim">
-          已关闭 {off.length} 个：<span className="mono">{off.join("、")}</span>
-          {saving && <span className="ml-2">保存中…</span>}
+          {t("tools.offCount", { n: off.length, names: off.join(", ") })}
+          {saving && <span className="ml-2">{t("common.saving")}</span>}
         </div>
       )}
 
       <div className="space-y-2">
-        <AsyncBody state={state} empty={<>没有可用的内置工具。</>}>
+        <AsyncBody state={state} empty={t("tools.empty")}>
           {(tools: ToolRow[]) => (
             <>
               {tools.map((t) => (

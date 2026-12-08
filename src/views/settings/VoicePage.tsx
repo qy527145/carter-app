@@ -16,12 +16,14 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Card, Section } from "../../components/ui/Panel";
 import { type SttTestOutcome, setAppSettings, testStt } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { toastError, toastOk } from "../../lib/toast";
 import { sttEndpoint } from "../../lib/voice";
 import { useStore } from "../../store";
-import { PageIntro } from "./AsyncBody";
+import { PageIntro, PageTitle } from "./AsyncBody";
 
 export function VoicePage() {
+  const t = useT();
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
   const [base, setBase] = useState(settings?.stt_base_url ?? "");
@@ -46,7 +48,7 @@ export function VoicePage() {
     setSaving(true);
     try {
       await setAppSettings(next);
-      toastOk(next.stt_base_url ? "已保存，输入框上会出现麦克风" : "已关闭语音输入");
+      toastOk(next.stt_base_url ? t("voice.savedOn") : t("voice.savedOff"));
     } catch (e) {
       toastError(e);
     } finally {
@@ -69,20 +71,15 @@ export function VoicePage() {
 
   return (
     <>
-      <h1 className="mb-4 text-[16px] font-semibold">语音</h1>
+      <PageTitle id="voice" fallback="语音" className="mb-4" />
 
-      <PageIntro>
-        输入框右下角的麦克风把录到的话转成文字，追加到当前草稿末尾。转写走
-        <strong className="font-medium text-ink">你自己配的</strong> OpenAI 兼容接口 ——
-        音频只从这台机器直接发到下面这个地址，本应用不中转、不落盘。留空即关闭，
-        输入框上不会出现麦克风。
-      </PageIntro>
+      <PageIntro>{t("voice.intro")}</PageIntro>
 
-      <Section title="转写接口">
+      <Section title={t("voice.endpoint")}>
         <Card>
           <div className="space-y-3">
             <label className="block">
-              <span className="mb-1 block text-xs text-dim">接口地址</span>
+              <span className="mb-1 block text-xs text-dim">{t("voice.baseUrl")}</span>
               <Input
                 value={base}
                 onChange={(e) => {
@@ -101,15 +98,12 @@ export function VoicePage() {
                     <span className="mono">/audio/transcriptions</span> 就原样用。
                   </>
                 ) : (
-                  <>
-                    会请求 <span className="mono">{"{地址}"}/v1/audio/transcriptions</span>
-                    ；本地服务可以直接填完整地址。
-                  </>
+                  t("voice.baseHint", { url: "{地址}" })
                 )}
               </span>
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-dim">模型</span>
+              <span className="mb-1 block text-xs text-dim">{t("voice.model")}</span>
               <Input
                 value={model}
                 onChange={(e) => {
@@ -121,7 +115,7 @@ export function VoicePage() {
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-dim">API Key（本地服务可留空）</span>
+              <span className="mb-1 block text-xs text-dim">{t("voice.key")}</span>
               <Input
                 type="password"
                 value={key}
@@ -135,21 +129,19 @@ export function VoicePage() {
             </label>
             <div className="flex items-center gap-2">
               <Button variant="primary" size="sm" disabled={saving} onClick={() => void save()}>
-                保存
+                {t("common.save")}
               </Button>
               <Button size="sm" disabled={testing || !base.trim()} onClick={() => void runTest()}>
                 {testing ? (
                   <>
                     <Loader2 className="mr-1 size-3.5 animate-spin" />
-                    测试中
+                    {t("voice.testing")}
                   </>
                 ) : (
-                  "测试"
+                  t("voice.test")
                 )}
               </Button>
-              <span className="text-[11px] text-dim">
-                保存后立刻生效，不用重启。录音格式跟着浏览器走（通常 webm/opus）。
-              </span>
+              <span className="text-[11px] text-dim">{t("voice.savedHint")}</span>
             </div>
             {result && <TestResult outcome={result} />}
           </div>
@@ -164,6 +156,7 @@ export function VoicePage() {
  * 「密钥不对」在界面上必须一眼能分开，否则用户只能靠猜。
  */
 function TestResult({ outcome }: { outcome: SttTestOutcome }) {
+  const t = useT();
   const ok = outcome.ok;
   return (
     <div
@@ -174,7 +167,7 @@ function TestResult({ outcome }: { outcome: SttTestOutcome }) {
       }
     >
       <div className="flex items-baseline gap-2">
-        <span className="font-medium">{ok ? "接口可用" : "没通"}</span>
+        <span className="font-medium">{ok ? t("voice.ok") : t("voice.fail")}</span>
         <span className="text-dim">
           {outcome.model} · {outcome.latency_ms} ms
         </span>
