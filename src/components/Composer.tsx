@@ -19,7 +19,6 @@ import {
   Folder,
   ListOrdered,
   LoaderCircle,
-  Mic,
   Send,
   Sparkles,
   Square,
@@ -58,9 +57,9 @@ import { ContextPanel } from "./ContextPanel";
 
 import { builtinOf, focusEnd, runBuiltin } from "./composer/builtins";
 import { MessageImages, Thumb } from "./composer/images";
+import { COMMAND_ICONS, type MenuItem, Popup, type Tone } from "./composer/menu";
 import { VoiceButton } from "./composer/VoiceButton";
 import { VoiceStatus } from "./composer/VoiceStatus";
-import { COMMAND_ICONS, type MenuItem, Popup, type Tone } from "./composer/menu";
 
 export { MessageImages };
 
@@ -532,7 +531,12 @@ export function Composer() {
       const base = prev.trimEnd();
       return base ? `${base} ${clean}` : clean;
     });
+    // 状态条上的「已转写 N 字」：这是用户确认「它真的在转」的唯一凭据。
+    setVoiceChars((n) => n + clean.length);
   };
+
+  // 麦克风电平：给按钮的光晕逐帧读，不走 state（见 composer/VoiceButton.tsx）。
+  const getLevel = useCallback(() => recorderRef.current?.level ?? 0, []);
 
   /** 收麦：把最后没切出的那截也转完。段落转写是串行的，`stop()` 会等它们跑完。 */
   const stopVoice = async () => {
@@ -579,6 +583,8 @@ export function Composer() {
       });
       recorderRef.current = rec;
       recordingRef.current = true;
+      setVoiceStartedAt(Date.now());
+      setVoiceChars(0);
       setRecording(true);
     } catch (e) {
       toastError(e);
@@ -697,6 +703,13 @@ export function Composer() {
             {/* 助理对话不属于哪个项目，换目录等于另开一条，不给这个入口。 */}
             {sessionId !== ops.ASSISTANT_CHAT_ID && <CwdPicker cwd={cwd} />}
             {pasting && <LoaderCircle size={13} className="animate-spin text-dim" />}
+            {(recording || transcribing) && (
+              <VoiceStatus
+                phase={recording ? "recording" : "finishing"}
+                startedAt={voiceStartedAt}
+                chars={voiceChars}
+              />
+            )}
             <span className="flex-1" />
             <ContextRing />
             <button
@@ -707,32 +720,23 @@ export function Composer() {
             >
               <Camera size={14} />
             </button>
-            {/* 语音输入：只在配了转写接口时出现。录音中变红，收尾转写时转圈。
-                录音期间段落的转写是串行跑的，此时按钮**仍然可点**（点它就是停录）——
+            {/* 语音输入：只在配了转写接口时出现。录音时按钮变红、光晕跟着电平呼吸；
+                收尾转写时转圈。录音期间按钮**仍然可点**（点它就是停录）——
                 禁用会让用户以为卡住，而他恰恰想在这一刻结束。 */}
             {sttReady && (
-              <button
+              <VoiceButton
+                recording={recording}
+                transcribing={transcribing}
+                getLevel={getLevel}
                 onClick={() => void toggleVoice()}
-                disabled={!recording && transcribing}
-                title={
+                label={
                   recording
                     ? t("composer.voiceStop")
                     : transcribing
                       ? t("composer.voiceBusy")
                       : t("composer.voice")
                 }
-                className={`rounded-full p-2 transition-colors ${
-                  recording
-                    ? "bg-[var(--danger)] text-white hover:opacity-85"
-                    : "text-dim hover:bg-ink/5 hover:text-ink"
-                } disabled:opacity-40`}
-              >
-                {!recording && transcribing ? (
-                  <LoaderCircle size={14} className="animate-spin" />
-                ) : (
-                  <Mic size={14} />
-                )}
-              </button>
+              />
             )}
             {/* 停止和发送共用一个位置，互斥出现：生成中且输入框是空的 → 停止；
                 一旦打了字 → 变回发送（插话，⌘/Ctrl+Enter 插队）。
