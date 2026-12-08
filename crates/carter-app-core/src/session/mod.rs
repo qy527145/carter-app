@@ -134,6 +134,11 @@ pub struct StartedSession {
     /// 正在跑的 `task` 卡片各自最近一次的子 agent 表。进度事件不回放，接回时靠它
     /// 把卡片上的行补回来，否则要等下一次进度推过来、中间那张卡是空的。
     pub agent_progress: Vec<crate::protocol::AgentProgressView>,
+    /// 这条会话**累计**的用量与成本（底栏那条统计，见 `usage.rs`）。
+    ///
+    /// `turn_usage` 事件不回放，切走再接上时靠这份把统计补回来 —— 不带的话
+    /// 一换对话底栏就归零了。
+    pub usage: crate::usage::SessionUsage,
 }
 
 /// 接上一条正在后台跑的会话（不关掉重开），返回界面要的那份状态。
@@ -167,6 +172,7 @@ pub fn attach_session(shell: &AppShell, id: &str) -> Option<StartedSession> {
             handle.background_agents.running(),
         ),
         agent_progress: handle.agent_progress_snapshot(),
+        usage: crate::usage::load(id),
         handle,
     })
 }
@@ -435,6 +441,7 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
     let changes_since = crate::changes::since(&handle.id);
     let prompts = crate::prompts::load(&handle.id);
     let times = crate::timeline::load(&handle.id);
+    let usage = crate::usage::load(&handle.id);
     Ok(StartedSession {
         handle,
         history,
@@ -455,6 +462,7 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
         background_shells: Vec::new(),
         background_agents: Vec::new(),
         agent_progress: Vec::new(),
+        usage,
     })
 }
 

@@ -40,11 +40,19 @@ impl UiSink for TxSink {
                     todos: todos.iter().map(todo_view).collect(),
                 }
             }
-            UiEvent::TurnUsage { usage, cost, model } => SessionEvent::TurnUsage {
-                usage: UsageView::from(&usage),
-                cost,
-                model,
-            },
+            UiEvent::TurnUsage { usage, cost, model } => {
+                let view = UsageView::from(&usage);
+                // 先落一笔累计账再往界面送：事件不回放，切走再回来时
+                // `create_session` 靠这份文件把底栏的统计补回来（见 `usage.rs`）。
+                if let Err(e) = crate::usage::record(&self.session_id, &view, cost) {
+                    tracing::warn!(error = %e, "累计用量写不进 usage/，这一轮的账先丢着");
+                }
+                SessionEvent::TurnUsage {
+                    usage: view,
+                    cost,
+                    model,
+                }
+            }
             UiEvent::Notice(msg) => {
                 // carter 的压缩过程日志（英文、按档逐条）不往界面送：摘要成了的话
                 // 轮后会有一条 `compacted` 事件把对话整个重建。失败的那几句照常送。

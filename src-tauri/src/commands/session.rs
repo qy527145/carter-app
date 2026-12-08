@@ -41,6 +41,9 @@ pub(crate) struct CreatedSession {
     background_agents: Vec<carter_app_core::protocol::BackgroundAgentsView>,
     /// 正在跑的 `task` 卡片各自最近一次的子 agent 表。进度事件不回放，接回时靠它补行。
     agent_progress: Vec<carter_app_core::protocol::AgentProgressView>,
+    /// 这条会话**累计**的用量与成本。底栏那条统计靠它接回：`turn_usage` 事件
+    /// 不回放，不带的话一换对话就归零了。
+    usage: carter_app_core::usage::SessionUsage,
 }
 
 /// 进行中那一轮的一条记录（`LiveItem` 的界面形态）。
@@ -107,6 +110,7 @@ impl CreatedSession {
             background_shells: started.background_shells,
             background_agents: started.background_agents,
             agent_progress: started.agent_progress,
+            usage: started.usage,
         }
     }
 }

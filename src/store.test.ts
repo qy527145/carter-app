@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import type { CreatedSession } from "./lib/api";
 import { reduceConv, useStore } from "./store";
 
 describe("接回一条正在跑的会话", () => {
@@ -67,5 +68,84 @@ describe("模型请求自动重试", () => {
     expect(reduceConv(conv, { type: "thinking_delta", text: "想" }).retry).toBeNull();
     expect(reduceConv(conv, { type: "error", message: "503" }).retry).toBeNull();
     expect(reduceConv(conv, { type: "idle" }).retry).toBeNull();
+  });
+});
+
+describe("底栏的累计用量", () => {
+  const turnUsage = (input: number, cost: number) => ({
+    type: "turn_usage" as const,
+    usage: {
+      input_tokens: input,
+      output_tokens: 10,
+      thinking_tokens: 0,
+      cache_read_tokens: 900,
+      cache_write_tokens: 20,
+    },
+    cost,
+    model: "m",
+  });
+
+  // 底栏要的是整条对话的账：每轮往上加，不能把上一轮覆盖掉（切走再回来同理）。
+  test("一轮一轮往上加，不是替换", () => {
+    const base = { ...useStore.getState(), usage: null, cost: 0 };
+    const once = reduceConv(base, turnUsage(100, 0.01));
+    const twice = reduceConv({ ...base, ...once }, turnUsage(5, 0.02));
+    expect(twice.usage).toMatchObject({
+      input_tokens: 105,
+      output_tokens: 20,
+      cache_read_tokens: 1800,
+      cache_write_tokens: 40,
+    });
+    expect(twice.cost).toBeCloseTo(0.03);
+  });
+
+  // 事件的账由后端按会话落了一份（core 的 `usage.rs`）：打开会话时先接上，
+  // 之后的 `turn_usage` 再往上加。
+  test("切回一条会话时把后端那份累计账接上", () => {
+    useStore.getState().beginSession({
+      session_id: "s-usage",
+      model: "m",
+      model_ref: "ch/m",
+      cwd: "/tmp",
+      history: [],
+      goal: null,
+      changes: [],
+      usage: {
+        input_tokens: 1000,
+        output_tokens: 200,
+        thinking_tokens: 50,
+        cache_read_tokens: 5000,
+        cache_write_tokens: 300,
+        cost: 0.1234,
+      },
+    } as CreatedSession);
+    expect(useStore.getState().usage).toMatchObject({
+      input_tokens: 1000,
+      output_tokens: 200,
+      cache_read_tokens: 5000,
+      cache_write_tokens: 300,
+    });
+    expect(useStore.getState().cost).toBeCloseTo(0.1234);
+  });
+
+  test("还没跑过一轮的会话不摆出零账", () => {
+    useStore.getState().beginSession({
+      session_id: "s-empty",
+      model: "m",
+      cwd: "/tmp",
+      history: [],
+      goal: null,
+      changes: [],
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        thinking_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        cost: 0,
+      },
+    } as CreatedSession);
+    expect(useStore.getState().usage).toBeNull();
+    expect(useStore.getState().cost).toBe(0);
   });
 });

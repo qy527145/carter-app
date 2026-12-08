@@ -1,5 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentRun, AskQuestion, Command, GoalView, MessageView, TodoView } from "./types";
+import type {
+  AgentRun,
+  AskQuestion,
+  Command,
+  GoalView,
+  MessageView,
+  TodoView,
+  UsageView,
+} from "./types";
 
 // ---------------------------------------------------------------------------
 // 会话
@@ -106,7 +114,17 @@ export type CreatedSession = {
    * 补进卡片 —— 不补的话要等下一次进度推过来，中间那张卡是空的、点不开。
    */
   agent_progress?: AgentProgressView[];
+  /**
+   * 这条会话**累计**的用量与成本（见 core 的 `usage.rs`）。
+   *
+   * `turn_usage` 事件不回放，切走再回来时底栏的统计靠它接上 —— 不带的话
+   * 一换对话就归零了。
+   */
+  usage?: SessionUsage;
 };
+
+/** 一条会话累计的用量与成本。各 token 字段是跨轮求和，`cost` 是美元。 */
+export type SessionUsage = UsageView & { cost: number };
 
 /** 一张 `task` 卡片上的子 agent 表（见 `CreatedSession.agent_progress`）。 */
 export type AgentProgressView = {

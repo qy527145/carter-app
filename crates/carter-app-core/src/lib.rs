@@ -64,6 +64,7 @@ pub mod title;
 pub mod tools;
 pub mod update;
 pub mod upstream_models;
+pub mod usage;
 pub mod view;
 
 pub use app_settings::AppSettings;

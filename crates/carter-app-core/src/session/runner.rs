@@ -576,6 +576,8 @@ impl Runner {
         crate::prompts::remove(&id);
         crate::changes::remove(&id);
         crate::timeline::remove(&id);
+        // 底栏的累计用量也从头算：历史都清空了，上一期的账不该挂在新的一期下面。
+        crate::usage::remove(&id);
         self.forget_reported();
         self.ctx.handle.publish_history(&self.thread.messages);
         self.emit(SessionEvent::HistoryReplaced {

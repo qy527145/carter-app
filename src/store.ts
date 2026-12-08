@@ -751,7 +751,9 @@ export function reduceConv(c: Conv, e: SessionEvent, sessionId?: string): Partia
         times: timesRecord(e.times),
       };
     case "turn_usage":
-      return { usage: e.usage, cost: e.cost };
+      // 底栏要的是**整条对话**的累计账，不是这一轮：每来一轮就往已有的数上加。
+      // 口径与后端 `usage.rs` 一致（重试重跑的那一遍确实花掉了，跟着一起算）。
+      return { usage: addUsage(c.usage, e.usage), cost: c.cost + e.cost };
     case "goal":
       return { goal: e.goal };
     case "turn_ended":
@@ -1030,6 +1032,8 @@ function withLive(
 function openedConversation(c: CreatedSession): {
   turns: Turn[];
   agentTools: Record<string, ToolItem[]>;
+  usage: UsageView | null;
+  cost: number;
 } {
   const restored = restoreFinished(
     withLive(historyToTurns(c.history, c.prompts), c.live ?? []),
@@ -1041,7 +1045,33 @@ function openedConversation(c: CreatedSession): {
     (t, p) => updateAgents(t, p.call_id, p.agents),
     restored.turns,
   );
-  return { turns, agentTools: restored.agentTools };
+  // 用量同样是事件不回放的那一类：后端按会话落了一份累计账，接回时一并带回，
+  // 否则一切换对话底栏就归零（见 core 的 `usage.rs`）。一条还没跑过的零账不摆出来。
+  const usage = c.usage && hasUsage(c.usage) ? c.usage : null;
+  return { turns, agentTools: restored.agentTools, usage, cost: c.usage?.cost ?? 0 };
+}
+
+/** 累计账里有没有实际用量（全零 = 这条会话还没跑过一轮）。 */
+function hasUsage(u: UsageView): boolean {
+  return (
+    u.input_tokens > 0 ||
+    u.output_tokens > 0 ||
+    u.thinking_tokens > 0 ||
+    u.cache_read_tokens > 0 ||
+    u.cache_write_tokens > 0
+  );
+}
+
+/** 把一轮的用量加到累计账上（底栏那条统计）。 */
+function addUsage(prev: UsageView | null, add: UsageView): UsageView {
+  if (!prev) return add;
+  return {
+    input_tokens: prev.input_tokens + add.input_tokens,
+    output_tokens: prev.output_tokens + add.output_tokens,
+    thinking_tokens: prev.thinking_tokens + add.thinking_tokens,
+    cache_read_tokens: prev.cache_read_tokens + add.cache_read_tokens,
+    cache_write_tokens: prev.cache_write_tokens + add.cache_write_tokens,
+  };
 }
 
 /**
@@ -1284,6 +1314,7 @@ export const useStore = create<Store>((set) => ({
       ...(opts?.keepComposer ? {} : { composerContexts: [] }),
       goal: c.goal,
       ...openedConversation(c),
+      // 上面那份里已经带着累计用量与成本（`usage` / `cost`），切回来接着往上加。
       // 接上的是正在跑的会话：错过的 `turn_started` 补不回来，按后端说的来。
       streaming: c.running ?? false,
       // 同理：切走时错过的提问也补不回来。不摆出表单，那一轮就永远等着。

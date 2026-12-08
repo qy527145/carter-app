@@ -187,6 +187,14 @@ pub fn timeline_dir() -> PathBuf {
     app_home().join("timeline")
 }
 
+/// 一条会话**累计**的用量与成本（底栏那条统计）的存放目录：一个会话一个文件。
+///
+/// 与 `timeline/` 同形同理由。用量只随 `turn_usage` 事件下来，事件不回放 ——
+/// 不落一份的话，切走再回来统计就归零了。同样不进 carter 的记录格式。
+pub fn usage_dir() -> PathBuf {
+    app_home().join("usage")
+}
+
 /// 定时任务表。全局一份，不是一个会话一个文件 —— 它与会话无关，见 `schedules.rs`。
 pub fn schedules_path() -> PathBuf {
     app_home().join("schedules.json")
