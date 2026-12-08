@@ -257,6 +257,16 @@ export function detachSession(sessionId: string): Promise<void> {
   return invoke<void>("detach_session", { sessionId });
 }
 
+/**
+ * 在一个独立窗口里打开这条会话。
+ *
+ * 只负责开窗，不切换本窗口 —— 点这个动作的人想的是「另开一个看」，现在这条对话
+ * 不该被打断。重复点同一个会话只把已有窗口提到前面。
+ */
+export function openSessionWindow(sessionId: string, title?: string | null): Promise<void> {
+  return invoke<void>("open_session_window", { sessionId, title: title ?? null });
+}
+
 export function openAssistantChat(model?: string | null): Promise<CreatedSession> {
   return invoke<CreatedSession>("open_assistant_chat", { model: model ?? null });
 }

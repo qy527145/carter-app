@@ -11,6 +11,7 @@ import {
   ListChecks,
   MessageSquare,
   MoreHorizontal,
+  PanelsTopLeft,
   Pencil,
   Share,
   Trash,
@@ -157,6 +158,11 @@ function Row({
       icon: <Pencil size={12} />,
       shortcut: "F2",
       onSelect: () => setRenaming(true),
+    },
+    {
+      label: "在新窗口打开",
+      icon: <PanelsTopLeft size={12} />,
+      onSelect: () => void ops.openInWindow(s.id, title),
     },
     {
       label: "复制标题",

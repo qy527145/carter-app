@@ -94,3 +94,72 @@ pub(crate) fn open_devtools(webview: tauri::WebviewWindow) -> Result<(), String>
 pub(crate) fn set_app_settings(settings: AppSettings) -> Result<(), String> {
     settings.save()
 }
+
+// ---------------------------------------------------------------------------
+// 多窗口
+// ---------------------------------------------------------------------------
+
+/// 把一个会话在独立窗口里打开。
+///
+/// 主窗口与侧栏都按「单会话」设计；这里不是要变成多会话同时可见，而是给「一边跑
+/// 长任务、一边开另一条对话查东西」留一条路 —— 新窗口只承载那一条会话，关掉即回。
+///
+/// 同一个会话重复点只把已有窗口提到前面，不开第二个：两个窗口同时驱动同一条
+/// 会话会抢同一个 runner。
+#[tauri::command]
+pub(crate) fn open_session_window(
+    app: tauri::AppHandle,
+    session_id: String,
+    title: Option<String>,
+) -> Result<(), String> {
+    let label = session_window_label(&session_id);
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let url = tauri::WebviewUrl::App(
+        format!("index.html?session={}", percent_encode(&session_id)).into(),
+    );
+    tauri::WebviewWindowBuilder::new(&app, &label, url)
+        .title(
+            title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| "Carter".into()),
+        )
+        .inner_size(1180.0, 780.0)
+        .min_inner_size(900.0, 600.0)
+        .build()
+        .map_err(|e| format!("开新窗口失败：{e}"))?;
+    Ok(())
+}
+
+/// 窗口 label 只允许 `[A-Za-z0-9-/:_]`；会话 id 里出现别的字符就换成 `_`。
+fn session_window_label(session_id: &str) -> String {
+    let safe: String = session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '/') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    // 前缀固定：能力清单按 `session-*` 授权，别的窗口不该沾这条规则。
+    format!("session-{safe}")
+}
+
+/// 会话 id 放进 URL 的查询参数：只保留不会改变 URL 结构的字符。
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}

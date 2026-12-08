@@ -230,6 +230,7 @@ pub fn run() {
             // 应用信息与设置
             app_info,
             open_devtools,
+            open_session_window,
             set_app_settings,
             // 自更新
             check_update,

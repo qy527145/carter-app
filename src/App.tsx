@@ -42,7 +42,12 @@ export default function App() {
         useStore.getState().setSessions(sessions);
 
         if (info.setup_hint) return;
-        const created = await createSession({ resume: sessions.length > 0 });
+        // 独立窗口（`?session=<id>`）：只打开指定的那一条，不续接「最近一个」——
+        // 用户点「在新窗口打开」要的就是这一条，换个默认会话会看起来像开错了。
+        const pinned = new URLSearchParams(window.location.search).get("session");
+        const created = pinned
+          ? await createSession({ resume: true, resumeId: pinned })
+          : await createSession({ resume: sessions.length > 0 });
         if (cancelled) return;
         useStore.getState().beginSession(created);
       } catch (e) {

@@ -287,6 +287,17 @@ export function openSession(id: string): void {
   void replaceSession({ resume: false, resumeId: id });
 }
 
+/**
+ * 在独立窗口里打开一条会话。当前窗口不动 —— 这是「另开一个看」，不是「换过去」。
+ */
+export async function openInWindow(id: string, title?: string | null): Promise<void> {
+  try {
+    await api.openSessionWindow(id, title ?? null);
+  } catch (e) {
+    toastError(e);
+  }
+}
+
 export async function rename(id: string, title: string): Promise<void> {
   try {
     await api.renameSession(id, title);
