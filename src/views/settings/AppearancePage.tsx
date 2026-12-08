@@ -5,14 +5,15 @@ import { ModePill } from "../../components/ModePill";
 import { Input, Segmented, Switch } from "../../components/ui/Input";
 import { Card, Section } from "../../components/ui/Panel";
 import { setAppSettings, type ThemePref } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { toastError } from "../../lib/toast";
 import { useStore } from "../../store";
 import { PageIntro, PageTitle } from "./AsyncBody";
 
 const THEMES: { id: ThemePref; label: string }[] = [
-  { id: "system", label: "跟随系统" },
-  { id: "light", label: "浅色" },
-  { id: "dark", label: "深色" },
+  { id: "system", label: "theme.system" },
+  { id: "light", label: "theme.light" },
+  { id: "dark", label: "theme.dark" },
 ];
 
 const IS_MAC = navigator.platform.toLowerCase().includes("mac");
@@ -25,17 +26,18 @@ const LOCALES: { id: "zh" | "en"; label: string }[] = [
 ];
 
 const SHORTCUTS: [string[], string][] = [
-  [[MOD, "N"], "新对话"],
-  [[MOD, "K"], "搜索会话"],
-  [[MOD, "B"], "收起 / 展开侧栏"],
-  [[MOD, ","], "打开设置"],
-  [["Esc"], "从设置回到对话"],
-  [["↑", "↓"], "在会话列表里移动"],
-  [["F2"], "重命名选中的会话（也可双击标题）"],
-  [["⇧", "F10"], "打开选中会话的菜单"],
+  [[MOD, "N"], "appearance.shortcut.newChat"],
+  [[MOD, "K"], "appearance.shortcut.search"],
+  [[MOD, "B"], "appearance.shortcut.sidebar"],
+  [[MOD, ","], "appearance.shortcut.settings"],
+  [["Esc"], "appearance.shortcut.back"],
+  [["↑", "↓"], "appearance.shortcut.move"],
+  [["F2"], "appearance.shortcut.rename"],
+  [["⇧", "F10"], "appearance.shortcut.menu"],
 ];
 
 export function AppearancePage() {
+  const t = useT();
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
   const [width, setWidth] = useState(settings?.sidebar_width ?? 260);
@@ -58,51 +60,55 @@ export function AppearancePage() {
     <>
       <PageTitle id="appearance" fallback="外观" className="mb-4" />
 
-      <Section title="主题">
+      <Section title={t("appearance.theme")}>
         <Card>
-          <Segmented value={settings.theme} options={THEMES} onChange={pick} />
+          <Segmented
+            value={settings.theme}
+            options={THEMES.map((x) => ({ ...x, label: t(x.label) }))}
+            onChange={pick}
+          />
           <div className="mt-3 text-[11px] leading-relaxed text-dim">
-            「跟随系统」会跟着系统的浅色/深色设置走，切换即时生效。 代码块固定用深色配色，不随主题变
-            —— 正文是给人读的，代码是给眼睛扫的。
+            {t("appearance.themeHint")}
           </div>
         </Card>
       </Section>
 
-      <Section title="界面语言">
+      <Section title={t("appearance.language")}>
         <Card>
-          <Segmented value={settings.locale ?? "zh"} options={LOCALES} onChange={pickLocale} />
+          <Segmented
+            value={settings.locale ?? "zh"}
+            options={LOCALES.map((x) => ({
+              ...x,
+              label: t(x.id === "zh" ? "appearance.zh" : "appearance.en"),
+            }))}
+            onChange={pickLocale}
+          />
           <div className="mt-3 text-[11px] leading-relaxed text-dim">
-            只影响本应用的文案，不改会话内容与发给模型的提示词。目前覆盖应用外壳
-            （侧栏、设置导航、命令面板）；更深处的中文文案仍在逐页整理。
+            {t("appearance.languageHint")}
           </div>
         </Card>
       </Section>
 
-      <Section title="对话密度">
+      <Section title={t("appearance.density")}>
         <Card>
           <ModePill />
           <div className="mt-3 text-[11px] leading-relaxed text-dim">
-            「精简」把思考与每一次工具调用折成一行摘要，只留正文 —— 读对话时不必
-            一路划过十几张命令卡片。折起来的过程点一下就能展开，失败的调用会自动展开。
-            <br />
-            两种模式<span className="text-ink">只差界面</span>：工具照常执行、结果照常
-            回灌给模型，发给上游的请求完全一样。切换不影响会话内容，对话顶栏也有同一个
-            开关，随时可以来回切。
+            {t("appearance.densityHint")}
           </div>
         </Card>
       </Section>
 
-      <Section title="侧栏">
+      <Section title={t("appearance.sidebar")}>
         <Card>
           <div className="flex items-center gap-3">
-            <div className="text-sm text-ink">宽度</div>
+            <div className="text-sm text-ink">{t("appearance.width")}</div>
             <input
               type="range"
               min={200}
               max={420}
               step={10}
               value={width}
-              aria-label="侧栏宽度"
+              aria-label={t("appearance.width")}
               // 拖动时只改界面（侧栏实时跟着变宽），松手再落盘。
               onChange={(e) => {
                 const w = Number(e.target.value);
@@ -120,24 +126,22 @@ export function AppearancePage() {
             <span className="w-12 text-right text-xs tabular-nums text-dim">{width}px</span>
           </div>
           <div className="mt-2 text-[11px] leading-relaxed text-dim">
-            也可以直接拖侧栏右边那条线，双击复位到 260px；往左拖到底会把侧栏收起。
+            {t("appearance.widthHint")}
           </div>
         </Card>
       </Section>
 
-      <Section title="网络">
+      <Section title={t("appearance.network")}>
         <Card>
           <div className="flex items-start gap-3">
             <div className="flex-1">
-              <div className="text-sm text-ink">GitHub 加速站</div>
+              <div className="text-sm text-ink">{t("appearance.accel")}</div>
               <div className="mt-0.5 text-[11px] leading-relaxed text-dim">
-                连不上 GitHub 的网络里，更新检查、连接器安装、团队同步会被重定向到国内的
-                加速站（gh-proxy.com、ghproxy.net、ghfast.top）。多个源同时抢，谁先回响应 就用谁 ——
-                官方源慢的时候不会再干等它超时；能直连的机器优先走官方。
+                {t("appearance.accelHint")}
               </div>
             </div>
             <Switch
-              label="GitHub 加速站"
+              label={t("appearance.accel")}
               checked={settings.github_accel}
               onChange={(v) => {
                 const next = { ...settings, github_accel: v };
@@ -147,8 +151,8 @@ export function AppearancePage() {
             />
           </div>
           <label className="mt-3 block border-t border-edge pt-3">
-            <span className="text-sm text-ink">代理</span>
-            <span className="ml-2 text-[11px] text-dim">留空 = 直连</span>
+            <span className="text-sm text-ink">{t("appearance.proxy")}</span>
+            <span className="ml-2 text-[11px] text-dim">{t("appearance.proxyEmpty")}</span>
             <Input
               mono
               defaultValue={settings.http_proxy}
@@ -163,22 +167,18 @@ export function AppearancePage() {
               }}
             />
             <span className="mt-1 block text-[11px] leading-relaxed text-dim">
-              填了之后下载（更新、连接器、团队同步）都走它，支持{" "}
-              <span className="mono">http://</span> 与 <span className="mono">socks5://</span>
-              。空着就直连 —— 不读系统代理设置：加速站 在国内，绕去境外再回来只会更慢。
+              {t("appearance.proxyHint")}
             </span>
           </label>
           <div className="mt-3 flex items-start gap-3 border-t border-edge pt-3">
             <div className="flex-1">
-              <div className="text-sm text-ink">启动时检查更新</div>
+              <div className="text-sm text-ink">{t("appearance.autoUpdate")}</div>
               <div className="mt-0.5 text-[11px] leading-relaxed text-dim">
-                启动几秒后去 GitHub Release 查一次新版本。有的话对话页顶部会出现一条
-                「立即更新」，点一下就会下载、静默装好并自动重启。断网时静默失败，
-                不会弹报错。关掉之后只能从「关于」页手动检查。
+                {t("appearance.autoUpdateHint")}
               </div>
             </div>
             <Switch
-              label="启动时检查更新"
+              label={t("appearance.autoUpdate")}
               checked={settings.auto_check_update}
               onChange={(v) => {
                 const next = { ...settings, auto_check_update: v };
@@ -188,8 +188,8 @@ export function AppearancePage() {
             />
           </div>
           <label className="mt-3 block border-t border-edge pt-3">
-            <span className="text-sm text-ink">额外的模型目录源</span>
-            <span className="ml-2 text-[11px] text-dim">一行一个 URL，可选</span>
+            <span className="text-sm text-ink">{t("appearance.modelSources")}</span>
+            <span className="ml-2 text-[11px] text-dim">{t("appearance.modelSourcesHint")}</span>
             <textarea
               defaultValue={settings.model_sources}
               rows={2}
@@ -205,21 +205,20 @@ export function AppearancePage() {
               }}
             />
             <span className="mt-1 block text-[11px] leading-relaxed text-dim">
-              「模型」页刷新元数据时，models.dev 官方接口拿不到才试这里的。
-              全部失败时用打包在应用里的快照，离线也能配模型。
+              {t("appearance.modelSourcesNote")}
             </span>
           </label>
         </Card>
       </Section>
 
-      <Section title="快捷键">
+      <Section title={t("appearance.shortcuts")}>
         <Card className="py-1">
           {SHORTCUTS.map(([keys, label], i) => (
             <div
               key={label}
               className={`flex items-center py-2 text-sm ${i > 0 ? "border-t border-edge" : ""}`}
             >
-              <span className="flex-1 text-ink">{label}</span>
+              <span className="flex-1 text-ink">{t(label)}</span>
               <span className="flex gap-1">
                 {keys.map((k) => (
                   <kbd
@@ -235,10 +234,7 @@ export function AppearancePage() {
         </Card>
       </Section>
 
-      <PageIntro>
-        这些设置存在 <span className="mono">~/.carter-app/settings.json</span>， 与 carter
-        命令行共用的 <span className="mono">~/.carter/</span> 分开 —— 那边不认这些选项。
-      </PageIntro>
+      <PageIntro>{t("appearance.storage")}</PageIntro>
     </>
   );
 }
