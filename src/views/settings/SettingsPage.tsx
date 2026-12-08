@@ -26,6 +26,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../../lib/i18n";
 import { SETTINGS_TAB_KEY } from "../../lib/settingsTab";
 import { useStore } from "../../store";
 import { AboutPage } from "./AboutPage";
@@ -48,6 +49,7 @@ import { UsagePage } from "./UsagePage";
 // 数据（翻记录）、应用本身。组标题让十一项不再是一长串平铺。
 export const GROUPS = [
   {
+    key: "intake",
     label: "接入",
     tabs: [
       { id: "channels", label: "渠道", icon: Plug },
@@ -58,6 +60,7 @@ export const GROUPS = [
     ],
   },
   {
+    key: "capability",
     label: "能力",
     tabs: [
       { id: "tools", label: "工具", icon: Wrench },
@@ -66,6 +69,7 @@ export const GROUPS = [
     ],
   },
   {
+    key: "records",
     label: "记录",
     tabs: [
       { id: "sessions", label: "会话", icon: MessagesSquare },
@@ -76,6 +80,7 @@ export const GROUPS = [
     ],
   },
   {
+    key: "app",
     label: "应用",
     tabs: [
       { id: "appearance", label: "外观", icon: Palette },
@@ -95,6 +100,7 @@ function readTab(): TabId {
 }
 
 export function SettingsPage() {
+  const tr = useT();
   const [tab, setTabState] = useState<TabId>(readTab);
   const scrollRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
@@ -141,14 +147,16 @@ export function SettingsPage() {
         <div className="flex items-center gap-1 px-3 pb-1 pt-3">
           <button
             onClick={() => setView("chat")}
-            title="回到对话（Esc）"
+            title={tr("settings.backHint")}
             className="carter-press flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-dim outline-none hover:bg-ink/[0.045] hover:text-ink"
           >
             <ChevronLeft size={13} />
-            返回
+            {tr("settings.back")}
           </button>
         </div>
-        <div className="px-4 pb-3 pt-1 text-[16px] font-semibold tracking-tight">设置</div>
+        <div className="px-4 pb-3 pt-1 text-[16px] font-semibold tracking-tight">
+          {tr("settings.title")}
+        </div>
         <div
           ref={navRef}
           role="tablist"
@@ -157,9 +165,9 @@ export function SettingsPage() {
           className="flex flex-col px-2 pb-4"
         >
           {GROUPS.map((g, gi) => (
-            <div key={g.label} className={gi > 0 ? "mt-3" : ""}>
+            <div key={g.key} className={gi > 0 ? "mt-3" : ""}>
               <div className="px-3 pb-1 text-[10px] font-medium tracking-wider text-dim/70">
-                {g.label}
+                {tr(`settings.group.${g.key}`, undefined, g.label)}
               </div>
               <div className="flex flex-col gap-px">
                 {g.tabs.map((t) => {
@@ -179,7 +187,7 @@ export function SettingsPage() {
                       }`}
                     >
                       <t.icon size={14} className={on ? "text-ink" : ""} />
-                      {t.label}
+                      {tr(`settings.tab.${t.id}`, undefined, t.label)}
                     </button>
                   );
                 })}

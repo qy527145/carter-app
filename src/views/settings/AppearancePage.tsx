@@ -18,6 +18,12 @@ const THEMES: { id: ThemePref; label: string }[] = [
 const IS_MAC = navigator.platform.toLowerCase().includes("mac");
 const MOD = IS_MAC ? "⌘" : "Ctrl";
 
+/** 界面语言。词典在前端（`lib/i18n.ts`），这里只改偏好。 */
+const LOCALES: { id: "zh" | "en"; label: string }[] = [
+  { id: "zh", label: "中文" },
+  { id: "en", label: "English" },
+];
+
 const SHORTCUTS: [string[], string][] = [
   [[MOD, "N"], "新对话"],
   [[MOD, "K"], "搜索会话"],
@@ -42,6 +48,12 @@ export function AppearancePage() {
     setAppSettings(next).catch(toastError);
   };
 
+  const pickLocale = (locale: "zh" | "en") => {
+    const next = { ...settings, locale };
+    setSettings(next);
+    setAppSettings(next).catch(toastError);
+  };
+
   return (
     <>
       <h1 className="mb-4 text-[16px] font-semibold">外观</h1>
@@ -52,6 +64,16 @@ export function AppearancePage() {
           <div className="mt-3 text-[11px] leading-relaxed text-dim">
             「跟随系统」会跟着系统的浅色/深色设置走，切换即时生效。 代码块固定用深色配色，不随主题变
             —— 正文是给人读的，代码是给眼睛扫的。
+          </div>
+        </Card>
+      </Section>
+
+      <Section title="界面语言">
+        <Card>
+          <Segmented value={settings.locale ?? "zh"} options={LOCALES} onChange={pickLocale} />
+          <div className="mt-3 text-[11px] leading-relaxed text-dim">
+            只影响本应用的文案，不改会话内容与发给模型的提示词。目前覆盖应用外壳
+            （侧栏、设置导航、命令面板）；更深处的中文文案仍在逐页整理。
           </div>
         </Card>
       </Section>

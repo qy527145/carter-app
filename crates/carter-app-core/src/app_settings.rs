@@ -19,6 +19,11 @@ use crate::paths;
 pub struct AppSettings {
     /// `system` | `light` | `dark`。
     pub theme: String,
+    /// 界面语言：`zh`（默认）| `en`。
+    ///
+    /// 只影响本应用的界面文案，不改模型提示词与会话内容 —— 换语言不该改变
+    /// 已经发生过的事实。词典在前端（`src/lib/i18n.ts`），后端只存这个偏好。
+    pub locale: String,
     /// 不注册给模型的本地工具名。空 = 全部启用。
     pub disabled_tools: Vec<String>,
     /// 侧栏宽度（像素）。
@@ -88,6 +93,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: "dark".into(),
+            locale: "zh".into(),
             disabled_tools: Vec::new(),
             sidebar_width: 260,
             conversation_mode: "detailed".into(),

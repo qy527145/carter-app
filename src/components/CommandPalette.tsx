@@ -29,6 +29,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useT } from "../lib/i18n";
 import { newSession, openAssistantChat, openSession } from "../lib/sessionOps";
 import { openSettings } from "../lib/settingsTab";
 import { useStore } from "../store";
@@ -92,11 +93,13 @@ export function CommandPalette() {
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [open]);
 
+  const tr = useT();
+
   const actions = useMemo<Action[]>(() => {
     const nav: Action[] = [
       {
         key: "view-chat",
-        label: "回到对话",
+        label: tr("palette.backToChat", undefined, "回到对话"),
         hint: "主对话",
         group: "去往",
         icon: MessagesSquare,
@@ -104,7 +107,7 @@ export function CommandPalette() {
       },
       {
         key: "view-assistant",
-        label: "助理",
+        label: tr("palette.assistant", undefined, "助理"),
         hint: "秘书在工作台 / 设置",
         group: "去往",
         icon: Radar,
@@ -112,7 +115,7 @@ export function CommandPalette() {
       },
       {
         key: "view-team",
-        label: "团队",
+        label: tr("palette.team", undefined, "团队"),
         hint: "看板与目标",
         group: "去往",
         icon: Users,
@@ -120,7 +123,7 @@ export function CommandPalette() {
       },
       {
         key: "act-new",
-        label: "新对话",
+        label: tr("palette.newChat", undefined, "新对话"),
         hint: "当前目录",
         group: "动作",
         icon: MessageSquarePlus,
@@ -128,7 +131,7 @@ export function CommandPalette() {
       },
       {
         key: "act-secretary",
-        label: "和秘书说话",
+        label: tr("palette.talkToSecretary", undefined, "和秘书说话"),
         hint: "常驻助理对话",
         group: "动作",
         icon: Radar,
@@ -138,8 +141,8 @@ export function CommandPalette() {
     const settings: Action[] = GROUPS.flatMap((g) =>
       g.tabs.map((t) => ({
         key: `settings-${t.id}`,
-        label: `设置 · ${t.label}`,
-        hint: g.label,
+        label: tr("palette.settings", { name: tr(`settings.tab.${t.id}`, undefined, t.label) }),
+        hint: tr(`settings.group.${g.key}`, undefined, g.label),
         group: "设置",
         icon: TAB_ICONS[t.id] ?? Plug,
         run: () => openSettings(t.id),
@@ -147,14 +150,14 @@ export function CommandPalette() {
     );
     const recent: Action[] = sessions.slice(0, 50).map((s) => ({
       key: `session-${s.id}`,
-      label: s.title || "（未命名对话）",
+      label: s.title || tr("palette.untitled", undefined, "（未命名对话）"),
       hint: s.cwd,
       group: "会话",
       icon: MessagesSquare,
       run: () => openSession(s.id),
     }));
     return [...nav, ...settings, ...recent];
-  }, [sessions, setView]);
+  }, [sessions, setView, tr]);
 
   const items = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -199,7 +202,7 @@ export function CommandPalette() {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="命令面板"
+        aria-label={tr("palette.title", undefined, "命令面板")}
         className="w-full max-w-xl overflow-hidden rounded-xl bg-elevated shadow-lift ring-1 ring-edge"
         onClick={(e) => e.stopPropagation()}
       >
@@ -211,7 +214,7 @@ export function CommandPalette() {
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onKeyDown}
             placeholder="去某处，或做点什么…"
-            aria-label="搜索命令"
+            aria-label={tr("palette.search", undefined, "搜索命令")}
             className="min-w-0 flex-1 bg-transparent py-3 text-sm text-ink outline-none placeholder:text-dim/60"
           />
           <kbd className="shrink-0 rounded bg-ink/5 px-1.5 py-0.5 text-[10px] text-dim">Esc</kbd>

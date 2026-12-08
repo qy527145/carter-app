@@ -1,0 +1,111 @@
+// 界面文案的多语言。
+//
+// ## 为什么是前端词典，不是后端
+//
+// 界面语言只决定「按钮上写哪个词」，不改变发给模型的东西、也不改会话内容。
+// 后端只存一个 `locale` 偏好（`AppSettings`），词典放这里 —— 改一句文案不用
+// 重新编译 Rust。
+//
+// ## 怎么用
+//
+// ```tsx
+// const t = useT();
+// <button>{t("settings.title")}</button>
+// ```
+//
+// `t(key, fallback?)`：词典里没有这个 key 时返回 fallback，再没有就返回 key
+// 本身。这比「缺 key 时静默回退到中文」更容易在开发时发现漏掉的条目。
+//
+// ## 范围
+//
+// 只覆盖应用外壳（侧栏、设置导航、命令面板）。会话内容、模型提示词、以及
+// 领域很深的面板仍然只有中文 —— 那些文案是产品语气的一部分，逐条翻译会丢掉
+// 语气，需要单独的一轮校对。
+
+import { useCallback } from "react";
+import { useStore } from "../store";
+
+export const LOCALES = ["zh", "en"] as const;
+export type Locale = (typeof LOCALES)[number];
+
+/** `[中文, English]`。key 用点号分段，按界面区域分组。 */
+const DICT: Record<string, readonly [string, string]> = {
+  "settings.title": ["设置", "Settings"],
+  "settings.back": ["返回", "Back"],
+  "settings.backHint": ["回到对话（Esc）", "Back to chat (Esc)"],
+  "settings.tab.channels": ["渠道", "Providers"],
+  "settings.tab.models": ["模型", "Models"],
+  "settings.tab.scenes": ["场景模型", "Scene models"],
+  "settings.tab.connectors": ["连接器", "Connectors"],
+  "settings.tab.mcp": ["MCP", "MCP"],
+  "settings.tab.tools": ["工具", "Tools"],
+  "settings.tab.skills": ["技能", "Skills"],
+  "settings.tab.schedules": ["定时任务", "Schedules"],
+  "settings.tab.sessions": ["会话", "Sessions"],
+  "settings.tab.memory": ["记忆", "Memory"],
+  "settings.tab.changes": ["变更", "Changes"],
+  "settings.tab.captures": ["报文", "Captures"],
+  "settings.tab.usage": ["用量", "Usage"],
+  "settings.tab.appearance": ["外观", "Appearance"],
+  "settings.tab.about": ["关于", "About"],
+  "settings.group.intake": ["接入", "Setup"],
+  "settings.group.capability": ["能力", "Capabilities"],
+  "settings.group.records": ["记录", "Records"],
+  "settings.group.app": ["应用", "App"],
+  "palette.backToChat": ["回到对话", "Back to chat"],
+  "palette.assistant": ["助理", "Assistant"],
+  "palette.team": ["团队", "Team"],
+  "palette.newChat": ["新对话", "New chat"],
+  "palette.talkToSecretary": ["和秘书说话", "Talk to the secretary"],
+  "palette.untitled": ["（未命名对话）", "（Untitled chat）"],
+  "palette.settings": ["设置 · {name}", "Settings · {name}"],
+  "palette.search": ["搜索命令", "Search commands"],
+  "palette.title": ["命令面板", "Command palette"],
+  "appearance.language": ["界面语言", "Interface language"],
+  "appearance.languageHint": [
+    "只影响本应用的文案，不改会话内容与发给模型的提示词。",
+    "Only changes this app's wording — not conversations or model prompts.",
+  ],
+  "appearance.zh": ["中文", "中文"],
+  "appearance.en": ["English", "English"],
+};
+
+/** 当前偏好，缺省中文。 */
+export function currentLocale(settings: { locale?: string } | null | undefined): Locale {
+  return settings?.locale === "en" ? "en" : "zh";
+}
+
+/**
+ * 取一句文案。`vars` 用 `{name}` 占位。
+ *
+ * 词典里查不到时用 `fallback`（调用方通常传原来的中文），再没有就返回 key ——
+ * 屏幕上出现一个点号 key 很刺眼，但比静默回退成中文更容易在开发时发现。
+ */
+export function t(
+  locale: Locale,
+  key: string,
+  vars?: Record<string, string | number>,
+  fallback?: string,
+): string {
+  const entry = DICT[key];
+  const raw = entry ? (locale === "en" ? entry[1] : entry[0]) : (fallback ?? key);
+  if (!vars) return raw;
+  return raw.replace(/\{(\w+)\}/g, (whole, name: string) =>
+    name in vars ? String(vars[name]) : whole,
+  );
+}
+
+/** 组件里用：跟随设置变化重新渲染。 */
+export function useT() {
+  const locale = useStore((s) => currentLocale(s.settings));
+  return useCallback(
+    (key: string, vars?: Record<string, string | number>, fallback?: string) =>
+      t(locale, key, vars, fallback),
+    [locale],
+  );
+}
+
+/** 非组件代码（右键菜单的构造、事件回调）用：从 store 现取一次。 */
+export function tNow(key: string, fallback?: string): string {
+  return t(currentLocale(useStore.getState().settings), key, undefined, fallback);
+}

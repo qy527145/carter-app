@@ -19,6 +19,8 @@ export type ConversationMode = "detailed" | "compact";
 /** `~/.carter-app/settings.json`。**carter CLI 不读它。** */
 export type AppSettings = {
   theme: ThemePref;
+  /** 界面语言：`zh`（默认）| `en`。只影响本应用文案，不动会话内容。 */
+  locale: "zh" | "en";
   /** 不注册给模型的本地工具名。 */
   disabled_tools: string[];
   sidebar_width: number;
