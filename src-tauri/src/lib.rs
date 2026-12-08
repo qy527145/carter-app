@@ -354,6 +354,7 @@ pub fn run() {
             list_files,
             save_image,
             read_image,
+            transcribe_audio,
             preview_file,
             file_diff,
             revert_file,

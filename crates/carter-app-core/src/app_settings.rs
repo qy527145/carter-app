@@ -83,6 +83,15 @@ pub struct AppSettings {
     /// 关掉之后只剩「设置 → 关于 → 检查更新」这一个手动入口 —— 有些网络
     /// 环境里每次启动都查一遍既慢又多一次失败日志。
     pub auto_check_update: bool,
+    /// 语音转文字的接口地址，OpenAI 兼容的 `POST …/audio/transcriptions`。
+    ///
+    /// 空 = 没开这个功能，输入框上不出现麦克风按钮。音频**只发给这个地址**，
+    /// 不会经过本应用的任何中转 —— 界面上要把这句话写在配置旁边。
+    pub stt_base_url: String,
+    /// 转写用的模型名（如 `whisper-1`、`gpt-4o-mini-transcribe`）。
+    pub stt_model: String,
+    /// 转写接口的密钥。留空表示不需要（本地服务常常如此）。
+    pub stt_api_key: String,
     /// 场景模型的覆盖：场景 id → `渠道/模型`。只放本应用独有的那几个场景
     /// （助理对话、压缩、标题、记忆候选、记忆整理），见 `scene_models` 模块。
     /// 缺省空 = 全部走回落链。
@@ -105,6 +114,9 @@ impl Default for AppSettings {
             http_proxy: String::new(),
             model_sources: String::new(),
             auto_check_update: true,
+            stt_base_url: String::new(),
+            stt_model: "whisper-1".into(),
+            stt_api_key: String::new(),
             scene_models: Default::default(),
         }
     }
@@ -300,6 +312,10 @@ mod tests {
                 .into(),
             auto_check_update: false,
             scene_models: [("title".to_string(), "p/haiku".to_string())].into(),
+            locale: "en".into(),
+            stt_base_url: "http://127.0.0.1:8080/v1".into(),
+            stt_model: "whisper-1".into(),
+            stt_api_key: "sk-test".into(),
         };
         s.save_to(&path).unwrap();
 

@@ -17,6 +17,7 @@ import {
   FileDiff,
   Info,
   MessagesSquare,
+  Mic,
   Palette,
   Plug,
   Radio,
@@ -44,6 +45,7 @@ import { SessionsPage } from "./SessionsPage";
 import { SkillsPage } from "./SkillsPage";
 import { ToolsPage } from "./ToolsPage";
 import { UsagePage } from "./UsagePage";
+import { VoicePage } from "./VoicePage";
 
 // 分组：按「多久来一次」排 —— 接入（第一次配好就很少动）、能力（时常调）、
 // 数据（翻记录）、应用本身。组标题让十一项不再是一长串平铺。
@@ -66,6 +68,7 @@ export const GROUPS = [
       { id: "tools", label: "工具", icon: Wrench },
       { id: "skills", label: "技能", icon: Sparkles },
       { id: "schedules", label: "定时任务", icon: Clock },
+      { id: "voice", label: "语音", icon: Mic },
     ],
   },
   {
@@ -214,6 +217,7 @@ export function SettingsPage() {
           {tab === "changes" && <ChangesPage />}
           {tab === "captures" && <CapturesPage />}
           {tab === "usage" && <UsagePage />}
+          {tab === "voice" && <VoicePage />}
           {tab === "skills" && <SkillsPage />}
           {tab === "mcp" && <McpPage />}
           {tab === "sessions" && <SessionsPage />}

@@ -45,6 +45,14 @@ pub(crate) async fn read_image(token: String) -> Option<String> {
         .flatten()
 }
 
+/// 语音转文字：把一段录音发给用户配置的 OpenAI 兼容接口（见 core 的 `stt.rs`）。
+///
+/// 音频只发到那个地址，本应用不中转、不落盘；接口没配时返回一句能照着做的错误。
+#[tauri::command]
+pub(crate) async fn transcribe_audio(audio: String, mime: Option<String>) -> Result<String, String> {
+    carter_app_core::stt::transcribe(&audio, mime.as_deref().unwrap_or("audio/webm")).await
+}
+
 /// 文件预览：点击变更条里的一行时打开。
 ///
 /// 读的是**现在磁盘上的内容**，不是历史快照 —— 预览要回答的是「它现在什么样」。

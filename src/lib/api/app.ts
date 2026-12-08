@@ -53,6 +53,15 @@ export type AppSettings = {
   /** 启动后自动检查新版本。关掉只剩「关于」页的手动入口。 */
   auto_check_update: boolean;
   /**
+   * 语音转文字的接口地址（OpenAI 兼容的 `/audio/transcriptions`）。空 = 没开。
+   * 音频只发给这个地址，本应用不中转、不落盘。
+   */
+  stt_base_url: string;
+  /** 转写模型名，如 `whisper-1`。 */
+  stt_model: string;
+  /** 转写接口的密钥；本地服务常常不需要，留空即可。 */
+  stt_api_key: string;
+  /**
    * 场景模型覆盖：场景 id → `渠道/模型`。改动请走 `setSceneModel`（理由同 `skill_roots`）。
    * 只有本应用独有的场景存在这里，普通对话 / 工单的绑定各有去处，见设置 → 场景模型。
    */

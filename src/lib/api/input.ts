@@ -43,6 +43,16 @@ export function readImage(token: string): Promise<string | null> {
 }
 
 /**
+ * 语音转文字：把一段录音（裸 base64 或 data URL）发给设置里配置的接口。
+ *
+ * 音频只发到那个地址，本应用不中转、不落盘。没配接口时会 reject，错误文案
+ * 已经写成一句能照着做的话，直接展示即可。
+ */
+export function transcribeAudio(audio: string, mime?: string | null): Promise<string> {
+  return invoke<string>("transcribe_audio", { audio, mime: mime ?? null });
+}
+
+/**
  * 文件预览：点击变更条里的一行时打开。
  *
  * `path` 可以是相对会话 cwd 的路径，也可以是绝对路径（工具可能写到 cwd 之外）。

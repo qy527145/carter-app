@@ -27,6 +27,7 @@ import {
   type LucideIcon,
   MessageSquarePlus,
   MessagesSquare,
+  Mic,
   Send,
   Settings,
   Shrink,
@@ -46,6 +47,7 @@ import {
   readImage,
   saveImage,
   sendCommand,
+  transcribeAudio,
 } from "../lib/api";
 import { landFlight } from "../lib/flight";
 import { fmtTokens, shortenPath } from "../lib/format";
@@ -54,6 +56,7 @@ import { displayName, modelTitle, useModelCatalog } from "../lib/modelLabel";
 import { contextSummary, formatContext, parseContexts } from "../lib/promptContext";
 import * as ops from "../lib/sessionOps";
 import { toastError } from "../lib/toast";
+import { blobToDataUrl, type Recorder, startRecording } from "../lib/voice";
 import { type QueuedPrompt, useStore } from "../store";
 import { ContextChips } from "./ContextChip";
 import { ContextPanel } from "./ContextPanel";
@@ -349,6 +352,12 @@ function tokenStartAt(text: string, caret: number): number {
 
 export function Composer() {
   const [text, setText] = useState("");
+  // 语音输入：只有在设置里配了转写接口时才露出麦克风（见 core 的 `stt.rs`）。
+  const sttReady = useStore((s) => Boolean(s.settings?.stt_base_url?.trim()));
+  const [recording, setRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  // Recorder 不是可渲染的值，放 ref 里；`recording` 只负责按钮的样子。
+  const recorderRef = useRef<Recorder | null>(null);
   // 选定的斜杠命令（不带 `/`）。它是一枚整体的标签，不在 `text` 里：
   // 否则退格一下就成了残缺的命令名，还会把菜单重新弹出来。
   const [command, setCommand] = useState<string | null>(null);
@@ -731,6 +740,47 @@ export function Composer() {
     }
   };
 
+  // 麦克风：点一下开始录，再点一下结束并转写。转写结果追加到当前草稿末尾 ——
+  // 用户常常是「先打半句、再补一句语音」。
+  const toggleVoice = async () => {
+    if (transcribing) return;
+    if (!recording) {
+      try {
+        recorderRef.current = await startRecording();
+        setRecording(true);
+      } catch (e) {
+        toastError(e);
+      }
+      return;
+    }
+    setRecording(false);
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    if (!rec) return;
+    setTranscribing(true);
+    try {
+      const out = await rec.stop();
+      if (!out) return;
+      const data = await blobToDataUrl(out.blob);
+      const heard = await transcribeAudio(data, out.mime);
+      if (!heard.trim()) {
+        toastError("没有听清，再说一次试试");
+        return;
+      }
+      setText((prev) => {
+        const base = prev.trimEnd();
+        return base ? `${base} ${heard.trim()}` : heard.trim();
+      });
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
+  // 卸载（切走会话、关窗口）时放掉麦克风 —— 否则系统会一直亮着录音指示。
+  useEffect(() => () => recorderRef.current?.cancel(), []);
+
   const canSend =
     (text.trim() !== "" || command !== null || contexts.length > 0 || attachments.length > 0) &&
     !disabled;
@@ -820,6 +870,31 @@ export function Composer() {
             {pasting && <LoaderCircle size={13} className="animate-spin text-dim" />}
             <span className="flex-1" />
             <ContextRing />
+            {/* 语音输入：只在配了转写接口时出现。录音中变红，转写中转圈。 */}
+            {sttReady && (
+              <button
+                onClick={() => void toggleVoice()}
+                disabled={transcribing}
+                title={
+                  recording
+                    ? "结束录音并转成文字"
+                    : transcribing
+                      ? "正在转写…"
+                      : "语音输入（点一下开始，再点一下结束）"
+                }
+                className={`rounded-full p-2 transition-colors ${
+                  recording
+                    ? "bg-[var(--danger)] text-white hover:opacity-85"
+                    : "text-dim hover:bg-ink/5 hover:text-ink"
+                } disabled:opacity-40`}
+              >
+                {transcribing ? (
+                  <LoaderCircle size={14} className="animate-spin" />
+                ) : (
+                  <Mic size={14} />
+                )}
+              </button>
+            )}
             {/* 停止和发送共用一个位置，互斥出现：生成中且输入框是空的 → 停止；
                 一旦打了字 → 变回发送（插话，⌘/Ctrl+Enter 插队）。
                 两个按钮并排时停止很容易被忽略，也容易点错。 */}

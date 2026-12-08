@@ -52,6 +52,8 @@ grep-regex = "0.1"
 reqwest = { version = "0.13", default-features = false, features = [
     "rustls",
     "system-proxy",
+    # 语音转文字要按 OpenAI 的 multipart 形状发文件（`/audio/transcriptions`）。
+    "multipart",
 ] }
 # 定时任务要按**本机时间**算「每天 9:00」，还要处理夏令时的跳表/回拨。
 # 手算 UTC 偏移这件事看着简单，实际是给自己埋「某天早上没跑」的坑。
