@@ -56,6 +56,22 @@ pub(crate) async fn transcribe_audio(
     carter_app_core::stt::transcribe(&audio, mime.as_deref().unwrap_or("audio/webm")).await
 }
 
+/// 测一段**还没保存**的转写配置：内置提示音走一遍完整请求，把结果带回去。
+///
+/// 参数直接来自设置页的输入框，不读 `AppSettings` —— 测试按钮的意义就在于
+/// 「先试再存」。HTTP 错误不算 reject：界面要同时显示实际打到的地址与延迟。
+#[tauri::command]
+pub(crate) async fn test_stt(
+    base_url: String,
+    model: String,
+    api_key: String,
+) -> carter_app_core::stt::TestOutcome {
+    carter_app_core::stt::test(carter_app_core::stt::Config::new(
+        &base_url, &model, &api_key,
+    ))
+    .await
+}
+
 /// 文件预览：点击变更条里的一行时打开。
 ///
 /// 读的是**现在磁盘上的内容**，不是历史快照 —— 预览要回答的是「它现在什么样」。

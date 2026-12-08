@@ -356,6 +356,7 @@ pub fn run() {
             save_image,
             read_image,
             transcribe_audio,
+            test_stt,
             capture_region,
             preview_file,
             file_diff,

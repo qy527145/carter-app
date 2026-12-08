@@ -53,6 +53,31 @@ export function transcribeAudio(audio: string, mime?: string | null): Promise<st
 }
 
 /**
+ * 一次转写配置的测试结果。
+ *
+ * `ok` = HTTP 2xx 且响应像转写结果。`text` 为空很正常：样本是一段提示音，
+ * 大多数服务会回空字符串 —— 那也说明地址、密钥、模型名都对了。
+ * 失败时 `error` 是一句能照着改的话，`endpoint` 是**实际打到的地址**。
+ */
+export type SttTestOutcome = {
+  endpoint: string;
+  model: string;
+  latency_ms: number;
+  ok: boolean;
+  text: string;
+  error: string | null;
+};
+
+/**
+ * 测一段还没保存的转写配置：后端用内置提示音走一遍完整请求。
+ *
+ * 不依赖麦克风权限 —— 先把地址测通，再去开麦克风。
+ */
+export function testStt(baseUrl: string, model: string, apiKey: string): Promise<SttTestOutcome> {
+  return invoke<SttTestOutcome>("test_stt", { baseUrl, model, apiKey });
+}
+
+/**
  * 区域截图：调系统自带的截图工具，返回 `data:image/png;base64,…`。
  *
  * 用户取消选区时会 reject（文案是「截图已取消」），调用方当成一次普通取消即可。
