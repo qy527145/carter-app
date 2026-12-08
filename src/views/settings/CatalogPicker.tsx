@@ -11,6 +11,7 @@ import { Banner } from "../../components/ui/Panel";
 import { Select } from "../../components/ui/Select";
 import { type CatalogEntry, listCatalogModels, refreshModelCatalog } from "../../lib/api";
 import { fmtTokens } from "../../lib/format";
+import { useT } from "../../lib/i18n";
 import { toastError } from "../../lib/toast";
 
 export type Catalog = {
@@ -79,6 +80,7 @@ export function firstLive(entries: CatalogEntry[] | null): CatalogEntry | undefi
 
 /** 目录读不到（多半是还没有缓存）时的提示条，带一个就地刷新的按钮。 */
 export function CatalogError({ catalog }: { catalog: Catalog }) {
+  const t = useT();
   if (!catalog.error) return null;
   return (
     <div className="mb-3">
@@ -87,11 +89,11 @@ export function CatalogError({ catalog }: { catalog: Catalog }) {
         action={
           <Button size="sm" onClick={catalog.refresh} disabled={catalog.refreshing}>
             <RefreshCw size={12} className={catalog.refreshing ? "animate-spin" : ""} />
-            拉取目录
+            {t("catalog.fetch")}
           </Button>
         }
       >
-        读不到模型目录，只能手写 meta：{catalog.error}
+        {t("catalog.error", { error: catalog.error })}
       </Banner>
     </div>
   );
@@ -112,19 +114,20 @@ export function CatalogPicker({
   onPick: (e: CatalogEntry) => void;
   className?: string;
 }) {
+  const t = useT();
   const shown = entries.filter((e) => !e.deprecated || e.id === value);
   return (
     <Select
       className={className}
       value={value}
-      placeholder="从目录选择模型…"
+      placeholder={t("catalog.placeholder")}
       onChange={(id) => {
         const hit = entries.find((e) => e.id === id);
         if (hit) onPick(hit);
       }}
       options={shown.map((e) => ({
         value: e.id,
-        label: e.deprecated ? `${e.name}（已弃用）` : e.name,
+        label: e.deprecated ? t("catalog.deprecated", { name: e.name }) : e.name,
         hint: [e.id, e.context_window ? fmtTokens(e.context_window) : null]
           .filter(Boolean)
           .join(" · "),
