@@ -441,7 +441,7 @@ mod tests {
         // SAFETY: 与其它改进程级环境变量的测试共用 paths::ENV_LOCK。
         unsafe { std::env::set_var("CARTER_APP_HOME", &home) };
 
-        let out = (|| {
+        let out = {
             let now = crate::protocol::now_ms();
             let path = log_path();
             append(&path, &entry(now, "claude-opus-5-5", "a", 0.5)).unwrap();
@@ -463,7 +463,7 @@ mod tests {
             let s = summary(3, now);
             let wide = summary(60, now);
             (s, wide)
-        })();
+        };
 
         match prev {
             Some(v) => unsafe { std::env::set_var("CARTER_APP_HOME", v) },
