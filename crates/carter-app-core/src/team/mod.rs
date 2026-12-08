@@ -33,6 +33,7 @@
 //! 写进任务的 `description` 或一条评论 —— 一段文字比一张关联表更能表达清楚，
 //! 而关联表一旦漏填就再也补不回来。
 
+pub mod board;
 pub mod events;
 pub mod git;
 pub mod health;

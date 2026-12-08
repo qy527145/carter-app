@@ -287,6 +287,37 @@ mod actions {
         let err = t.run(&json!({"action": "overview"})).unwrap_err();
         assert!(err.contains("初始化"), "{err}");
     }
+    /// `board_render`：由任务生成看板；任务变了之后再调一次，还是同一块看板、内容更新。
+    #[test]
+    fn an_auto_board_follows_the_tasks() {
+        let dir = project("board-auto");
+        let t = TeamTool::new(dir.clone());
+        let gid = id_of(&call(&t, json!({"action": "goal_new", "title": "发布"})));
+        call(
+            &t,
+            json!({"action": "task_new", "goal_id": gid, "title": "写文档"}),
+        );
+        let out = call(&t, json!({"action": "board_render", "goal_id": gid}));
+        let bid = id_of(&out);
+        assert!(out.contains("已生成"), "{out}");
+
+        let store = Store::open(dir.join(".carter"));
+        let board = store.board(&bid).unwrap();
+        assert!(board.html.contains("写文档"));
+        assert!(board.html.contains("carter-auto"));
+
+        // 再加一个任务：同一块看板被刷新，而不是新建第二块。
+        call(
+            &t,
+            json!({"action": "task_new", "goal_id": gid, "title": "改登录"}),
+        );
+        let again = call(&t, json!({"action": "board_render", "goal_id": gid}));
+        assert!(again.contains(&bid), "应当复用已有看板：{again}");
+        assert!(again.contains("已刷新"));
+        let boards = store.boards();
+        assert_eq!(boards.items.len(), 1, "不该多出第二块自动看板");
+        assert!(boards.items[0].html.contains("改登录"));
+    }
 }
 
 #[cfg(test)]

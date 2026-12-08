@@ -1030,6 +1030,54 @@ mod live_turn {
 
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    /// 历史自愈：只发出、没收到结果的工具调用要补成一对事件。界面上那张卡片
+    /// 会一直转，直到这里把它画完整 —— 而磁盘上的历史也必须跟着补，否则下次
+    /// 打开会话时它又消失一次。
+    #[tokio::test(flavor = "multi_thread")]
+    pub(super) async fn settling_history_draws_cards_for_interrupted_tools() {
+        use carter::provider::{Block, Role, WireMessage};
+
+        let Fixture {
+            mut runner,
+            mut events,
+            dir,
+            ..
+        } = fixture("settle-history");
+
+        runner.thread.messages.push(WireMessage::new(
+            Role::Assistant,
+            vec![Block::ToolUse {
+                id: "call-orphan".into(),
+                name: "bash".into(),
+                input: serde_json::json!({"command": "sleep 9"}),
+                cache: None,
+            }],
+        ));
+
+        runner.settle_history();
+
+        let started = wait_for(&mut events, "工具开始", |e| {
+            matches!(e, SessionEvent::ToolStarted { .. })
+        })
+        .await;
+        let SessionEvent::ToolStarted { call_id, .. } = started else {
+            unreachable!()
+        };
+        assert_eq!(call_id, "call-orphan", "补的必须是那一条没结果的调用");
+
+        let finished = wait_for(&mut events, "工具结束", |e| {
+            matches!(e, SessionEvent::ToolFinished { .. })
+        })
+        .await;
+        let SessionEvent::ToolFinished { ok, content, .. } = finished else {
+            unreachable!()
+        };
+        assert!(!ok, "被中断的调用不能标成成功");
+        assert!(content.contains("中断") || !content.is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 /// 后台子 agent 表与会话的接法：起一组 → 提醒条看得到 → 跑完发完成通知、提醒条清空、

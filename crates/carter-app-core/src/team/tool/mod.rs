@@ -189,6 +189,9 @@ impl TeamTool {
     /// 不提交的理由：一轮对话里模型可能建三个任务、改两个状态，那是**一件事**，
     /// 应该是一条提交。条数由会话层按轮收口，不由每次工具调用决定。
     fn stage(&self, store: &Store) {
+        // 任务动过之后，自动看板跟着重排一次 —— 这是看板自动化的那一半：
+        // 人手建的一次性页面不动，带 `carter-auto` 的每次写入都刷新。
+        store.refresh_auto_boards();
         let root = store.project_root();
         if let Ok(rel) = team_rel(root, store.root()) {
             let _ = git::stage_team(root, &rel);
@@ -306,13 +309,13 @@ impl Tool for TeamTool {
                         "assign", "members",
                         "comment", "mention", "broadcast", "request", "note", "inbox", "events",
                         "check", "sync",
-                        "board_list", "board_new", "board_update"
+                        "board_list", "board_new", "board_update", "board_render"
                     ],
                     "description": "要做什么。先看 action 的分组：读用 overview / my_tasks / events；目标用 goal_*；任务用 task_*；看板用 board_*。"
                 },
                 "goal_id": { "type": "string", "description": "目标 id（g- 开头）。goal_* 与 task_new 必填。" },
                 "task_id": { "type": "string", "description": "任务 id（t- 开头）。task_* 必填。" },
-                "board_id": { "type": "string", "description": "看板 id（boards/ 下的文件名，不带 .html）。board_update 必填。" },
+                "board_id": { "type": "string", "description": "看板 id（boards/ 下的文件名，不带 .html）。board_update 必填；board_render 不给就按目标找已有的自动看板。" },
                 "html": {
                     "type": "string",
                     "description": "看板的整页 HTML（board_new 必填；board_update 给了就整页替换）。自由排版，样式与脚本都内联；格式约定见 carter-board 技能。"
@@ -1071,6 +1074,39 @@ impl TeamTool {
                 self.stage(&store);
                 Ok(format!(
                     "已新建看板「{title}」。\nid = {id}\n文件：.carter/boards/{id}.html"
+                ))
+            }
+
+            "board_render" => {
+                // 由任务生成一张看板：目标下每天都有新内容，让人手写 HTML 必然过期。
+                // 已有的自动看板就地刷新；没有就建一块新的。
+                let store = self.store()?;
+                let gid = goal_id
+                    .map(str::trim)
+                    .filter(|g| !g.is_empty())
+                    .ok_or("board_render 需要 goal_id：看板是按目标生成的")?;
+                let goal = store.goal(gid)?;
+                let tasks = store.tasks(gid).items;
+                let html = crate::team::board::render(&goal, &tasks);
+                let marker = format!("name=\"{}\"", crate::team::board::AUTO_META);
+                let existing = store
+                    .boards()
+                    .items
+                    .into_iter()
+                    .find(|b| b.goal_id.as_deref() == Some(gid) && b.html.contains(&marker));
+                let (id, verb) = match existing {
+                    Some(b) => (b.id, "已刷新"),
+                    None => (new_id(Kind::Board), "已生成"),
+                };
+                store.save_board(&id, &html)?;
+                self.stage(&store);
+                Ok(format!(
+                    "{verb}看板「{}」。\nid = {id}\n{} 个任务\n文件：.carter/boards/{id}.html",
+                    goal.title,
+                    tasks
+                        .iter()
+                        .filter(|t| t.status != crate::team::model::TaskStatus::Dropped)
+                        .count()
                 ))
             }
 

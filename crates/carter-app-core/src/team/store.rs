@@ -472,6 +472,32 @@ impl Store {
         write_atomic(&self.board_file(board_id), html.as_bytes())
     }
 
+    /// 自动看板跟着任务刷新。返回被改写的看板 id。
+    ///
+    /// 只动带 `carter-auto` 的那几块 —— 人手写的看板一个字都不该被这里碰。
+    /// 没变化就不写盘：每次写一遍会让 git 里全是「内容没变」的提交。
+    pub fn refresh_auto_boards(&self) -> Vec<String> {
+        let mut updated = Vec::new();
+        let marker = format!("name=\"{}\"", super::board::AUTO_META);
+        for board in self.boards().items {
+            if !board.html.contains(&marker) {
+                continue;
+            }
+            let Some(gid) = board.goal_id.as_deref() else {
+                continue;
+            };
+            let Ok(goal) = self.goal(gid) else {
+                continue;
+            };
+            let tasks = self.tasks(gid).items;
+            let html = super::board::render(&goal, &tasks);
+            if html != board.html && self.save_board(&board.id, &html).is_ok() {
+                updated.push(board.id);
+            }
+        }
+        updated
+    }
+
     pub fn delete_board(&self, board_id: &str) -> Result<(), String> {
         if !valid_board_id(board_id) {
             return Err(format!("看板 id `{board_id}` 不合法"));
