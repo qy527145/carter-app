@@ -19,6 +19,7 @@ import {
   sendCommand,
   setSceneModel,
 } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { displayName, useModelCatalog } from "../../lib/modelLabel";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
@@ -26,25 +27,26 @@ import { useStore } from "../../store";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 const STEP_LABEL: Record<SceneStep, string> = {
-  scene: "指定模型",
-  fast: "副模型",
-  main: "主模型",
-  session: "会话模型",
+  scene: "scenes.step.scene",
+  fast: "scenes.step.fast",
+  main: "scenes.step.main",
+  session: "scenes.step.session",
 };
 
 const POINTER_LABEL: Record<string, string> = {
-  [SCENE_MAIN]: "主模型",
-  [SCENE_FAST]: "副模型",
+  [SCENE_MAIN]: "scenes.pointer.main",
+  [SCENE_FAST]: "scenes.pointer.fast",
 };
 
 const STORAGE_HINT: Record<SceneRow["storage"], string> = {
-  config: "存在 config.toml（agent.model），carter CLI 也用它",
-  assistant: "存在助理设置里，与「接单规则」弹窗里的同一项",
-  app: "存在应用设置里，只有本应用用",
+  config: "scenes.storage.config",
+  assistant: "scenes.storage.assistant",
+  app: "scenes.storage.app",
 };
 
 /** 回落链：每一格是哪一环、指向谁；高亮的是此刻实际生效的那一格。 */
 function Chain({ row }: { row: SceneRow }) {
+  const t = useT();
   const models = useModelCatalog();
   return (
     <div className="flex flex-wrap items-center gap-1 text-[11px]">
@@ -62,15 +64,15 @@ function Chain({ row }: { row: SceneRow }) {
               } ${skipped ? "line-through decoration-dim/50" : ""}`}
               title={
                 l.step === "session"
-                  ? "发起这次调用的那条会话当前用的模型（可能中途切过）"
+                  ? t("scenes.sessionTip")
                   : !l.model
-                    ? "未设置，跳过"
+                    ? t("scenes.unsetTip")
                     : skipped
-                      ? `${l.model} 已不在任何渠道里，跳过`
+                      ? t("scenes.missingTip", { model: l.model })
                       : l.model
               }
             >
-              {STEP_LABEL[l.step]}
+              {t(STEP_LABEL[l.step])}
               {l.model && (
                 <span className="mono ml-1 opacity-80">{displayName(l.model, models)}</span>
               )}
@@ -91,9 +93,10 @@ function SceneCard({
   view: SceneModelsView;
   onChange: (value: string | null) => void;
 }) {
+  const t = useT();
   const models = useModelCatalog();
   const isChat = row.id === "chat";
-  const tag = (v: string) => (v === row.default_choice ? "（默认）" : "");
+  const tag = (v: string) => (v === row.default_choice ? t("scenes.defaultTag") : "");
   const options = [
     // 普通对话就是主模型本身，指针对它没有意义。
     ...(isChat
@@ -101,13 +104,13 @@ function SceneCard({
       : [
           {
             value: SCENE_MAIN,
-            label: `主模型${tag(SCENE_MAIN)}`,
+            label: `${t("scenes.pointer.main")}${tag(SCENE_MAIN)}`,
             hint: displayName(view.main, models),
           },
           {
             value: SCENE_FAST,
-            label: `副模型${tag(SCENE_FAST)}`,
-            hint: view.fast ? displayName(view.fast, models) : "未设置",
+            label: `${t("scenes.pointer.fast")}${tag(SCENE_FAST)}`,
+            hint: view.fast ? displayName(view.fast, models) : t("scenes.unset"),
           },
         ]),
     ...models.map((m) => ({
@@ -119,9 +122,9 @@ function SceneCard({
   const isDefault = row.default_choice === null || row.choice === row.default_choice;
   const eff = row.effective === null ? null : row.chain[row.effective];
   const effective = !eff
-    ? "无可用模型"
+    ? t("scenes.unavailable")
     : eff.step === "session"
-      ? "会话当前模型"
+      ? t("scenes.sessionCurrent")
       : eff.model
         ? displayName(eff.model, models)
         : "—";
@@ -130,19 +133,32 @@ function SceneCard({
     <div className="rounded-xl border border-edge bg-card px-4 py-3">
       <div className="flex items-center gap-2">
         <span className="text-sm text-ink">{row.label}</span>
-        <Badge title={STORAGE_HINT[row.storage]}>
-          {row.storage === "config" ? "CLI 共用" : row.storage === "assistant" ? "助理" : "本应用"}
+        <Badge title={t(STORAGE_HINT[row.storage])}>
+          {row.storage === "config"
+            ? t("scenes.cliShared")
+            : row.storage === "assistant"
+              ? t("scenes.assistant")
+              : t("scenes.appOnly")}
         </Badge>
         {row.default_choice && (
           <span className="text-[11px] text-dim">
-            默认：{POINTER_LABEL[row.default_choice] ?? row.default_choice}
+            {t("scenes.default", {
+              value: POINTER_LABEL[row.default_choice]
+                ? t(POINTER_LABEL[row.default_choice])
+                : row.default_choice,
+            })}
           </span>
         )}
         <span className="ml-auto flex items-center gap-1.5">
           {!isDefault && (
-            <Button size="sm" variant="ghost" onClick={() => onChange(null)} title="恢复默认">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onChange(null)}
+              title={t("scenes.reset")}
+            >
               <RotateCcw size={12} />
-              恢复默认
+              {t("scenes.reset")}
             </Button>
           )}
           <span className="w-64">
@@ -153,7 +169,7 @@ function SceneCard({
       <div className="mt-1 text-xs text-dim">{row.description}</div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-[11px] text-dim">
-          实际使用 <span className="text-ink">{effective}</span>
+          {t("scenes.effectiveLabel")} <span className="text-ink">{effective}</span>
         </span>
         <Chain row={row} />
       </div>
@@ -162,6 +178,7 @@ function SceneCard({
 }
 
 export function ScenesPage() {
+  const t = useT();
   const state = useAsync(getSceneModels, []);
   const setSettings = useStore((s) => s.setSettings);
   const bumpConfig = useStore((s) => s.bumpConfig);
@@ -182,8 +199,12 @@ export function ScenesPage() {
         const sid = useStore.getState().sessionId;
         if (sid) sendCommand(sid, { type: "set_model", model: value }).catch(toastError);
       }
-      const shown = value ? (POINTER_LABEL[value] ?? displayName(value, models)) : "默认";
-      toastOk(`${row.label} → ${shown}`);
+      const shown = value
+        ? POINTER_LABEL[value]
+          ? t(POINTER_LABEL[value])
+          : displayName(value, models)
+        : t("scenes.defaultName");
+      toastOk(t("scenes.changed", { scene: row.label, model: shown }));
       state.reload();
     } catch (e) {
       toastError(e);
@@ -197,15 +218,9 @@ export function ScenesPage() {
       <div className="mb-4 flex items-center gap-2">
         <PageTitle id="scenes" fallback="场景模型" className="mb-4" />
       </div>
-      <PageIntro>
-        每个场景可以指向<span className="text-ink">主模型</span>或
-        <span className="text-ink">副模型</span>（跟着它们变，在「模型」页设置），
-        也可以直接钉死一个具体模型。用不上时沿箭头往后找，高亮的那一格是此刻实际会用的；
-        <span className="text-ink">会话模型</span>指发起调用的那条会话当前用的模型（可能中途切过）。
-        改动从下一次调用起生效，助理对话会当场切换。
-      </PageIntro>
+      <PageIntro>{t("scenes.intro")}</PageIntro>
       <div className={`space-y-2 ${busy ? "pointer-events-none opacity-70" : ""}`}>
-        <AsyncBody state={state} empty="还没有配置模型">
+        <AsyncBody state={state} empty={t("scenes.empty")}>
           {(view: SceneModelsView) =>
             view.scenes.map((row) => (
               <SceneCard key={row.id} row={row} view={view} onChange={(v) => change(row, v)} />
