@@ -15,7 +15,7 @@ import {
   Terminal,
   Users,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
 import type { TurnTime } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { useConversationMode } from "../../lib/conversationMode";
@@ -687,20 +687,7 @@ function PeerTurn({ text }: { text: string }) {
   );
 }
 
-function TurnView({
-  turn,
-  time,
-  isLast,
-  liveTurn,
-  streaming,
-  retry,
-  awaitingUser,
-  showPayload,
-  cwd,
-  onRetry,
-  retryAsks,
-  onFork,
-}: {
+type TurnViewProps = {
   turn: Turn;
   time?: TurnTime;
   isLast: boolean;
@@ -714,10 +701,32 @@ function TurnView({
   onRetry?: () => void;
   retryAsks?: boolean;
   onFork?: () => void;
-}) {
+};
+
+function TurnViewImpl({
+  turn,
+  time,
+  isLast,
+  liveTurn,
+  streaming,
+  retry,
+  awaitingUser,
+  showPayload,
+  cwd,
+  onRetry,
+  retryAsks,
+  onFork,
+}: TurnViewProps) {
   // 包一层带上这一轮的编号：助理面板上卡片里的「跳转」按它找过来（见 `jumpToTurn`）。
+  //
+  // `content-visibility: auto` 让浏览器跳过屏幕外那几轮的布局与绘制；配合
+  // `contain-intrinsic-size: auto …` 记住上一次的真实高度，滚动条不会跳。
+  // 长会话里这比「每一轮都参与重排」便宜得多，且不像虚拟列表那样要接管滚动。
   const wrap = (node: ReactNode) => (
-    <div data-turn={turn.turn} className="scroll-mt-6">
+    <div
+      data-turn={turn.turn}
+      className="scroll-mt-6 [contain-intrinsic-size:auto_240px] [content-visibility:auto]"
+    >
       {node}
     </div>
   );
@@ -778,6 +787,34 @@ function TurnView({
     />,
   );
 }
+
+/**
+ * 一轮对话的重渲染闸门。
+ *
+ * 流式期间 `text_delta` 每几十毫秒来一次，而 store 只替换**最后一条**助手轮
+ * 的对象、前面几百轮的对象引用不变（见 `store.ts::withAssistant`）。默认的浅比较
+ * 会被每轮现造的 `onRetry` / `onFork` 闭包打断，所以这里显式只比「看得见的东西」：
+ * 回调的**有无**参与比较（决定按钮出不出），回调本身不比 —— 它们的语义完全由
+ * `turn` 与 `streaming` 决定，而那两样变了就会重渲染。
+ */
+function sameTurn(a: TurnViewProps, b: TurnViewProps) {
+  return (
+    a.turn === b.turn &&
+    a.time === b.time &&
+    a.isLast === b.isLast &&
+    a.liveTurn === b.liveTurn &&
+    a.streaming === b.streaming &&
+    a.retry === b.retry &&
+    a.awaitingUser === b.awaitingUser &&
+    a.showPayload === b.showPayload &&
+    a.cwd === b.cwd &&
+    a.retryAsks === b.retryAsks &&
+    (a.onRetry !== undefined) === (b.onRetry !== undefined) &&
+    (a.onFork !== undefined) === (b.onFork !== undefined)
+  );
+}
+
+const TurnView = memo(TurnViewImpl, sameTurn);
 
 /**
  * 一段对话的正文。**纯展示**（turns 从参数来，不读 store）—— 主对话与侧边聊天

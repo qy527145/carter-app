@@ -9,7 +9,9 @@
 //!   并带上 `forked_from` 血缘，我们只负责把新 id 报出去。
 //! * 删除 = 删文件（调用方要先关掉会话任务，见 src-tauri 的命令层）。
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -293,20 +295,42 @@ fn snippet_around(text: &str, needle_lower: &str) -> Option<String> {
 
 /// 在所有会话里全文搜索。
 ///
-/// 目前是「每条会话读一遍文件」的朴素实现。会话文件是本地的、按会话分片，
-/// 这个量级下建索引不划算 —— 真到了扫不动的时候再说。
+/// 会话文件是本地的、按会话分片，但「每次查询把每条会话整个读一遍再解析」
+/// 在会话攒到几百条之后会明显卡住输入框。这里按「会话 id + 最后写入时间」
+/// 缓存解析好的文本：文件没变就直接用上一次的结果，变了才重读。
+///
+/// 缓存不设淘汰上限，但**单条会话超过 [`INDEX_MAX_CHARS`] 字符时不缓存** ——
+/// 几十 MB 的巨型会话不该为了搜索常驻内存，它每次重读也只是一次文件读。
 pub fn search(query: &str) -> Vec<SearchHit> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
+    let mut cache = index().lock().unwrap();
+    let mut next: HashMap<String, Indexed> = HashMap::new();
     // `all = true` 时 cwd 参数其实不参与，随便给一个。
     let mut hits: Vec<SearchHit> = Vec::new();
     for entry in carter::session::list(Path::new("."), true) {
-        let texts = searchable(&entry);
+        let updated_at = updated_at_of(&entry);
+        let texts = match cache.get(&entry.meta.id) {
+            Some(hit) if hit.updated_at == updated_at => hit.texts.clone(),
+            _ => {
+                let fresh = searchable(&entry);
+                if fresh.iter().map(|t| t.chars().count()).sum::<usize>() <= INDEX_MAX_CHARS {
+                    next.insert(
+                        entry.meta.id.clone(),
+                        Indexed {
+                            updated_at,
+                            texts: Arc::new(fresh.clone()),
+                        },
+                    );
+                }
+                Arc::new(fresh)
+            }
+        };
         let mut matches = 0;
         let mut snippet: Option<String> = None;
-        for t in &texts {
+        for t in texts.iter() {
             if t.to_lowercase().contains(&q) {
                 matches += 1;
                 if snippet.is_none() {
@@ -321,12 +345,13 @@ pub fn search(query: &str) -> Vec<SearchHit> {
                 model: entry.meta.model.clone(),
                 cwd: entry.meta.cwd.clone(),
                 created_at: entry.meta.created_at,
-                updated_at: updated_at_of(&entry),
+                updated_at,
                 snippet: snippet.unwrap_or_default(),
                 matches,
             });
         }
     }
+    *cache = next;
     // 命中多的排前面，同样多的按最后写入时间倒序 —— 与列表同一口径。
     hits.sort_by(|a, b| {
         a.matches
@@ -335,6 +360,21 @@ pub fn search(query: &str) -> Vec<SearchHit> {
             .then(b.updated_at.cmp(&a.updated_at))
     });
     hits
+}
+
+/// 单条会话参与缓存的上限（字符数）。超过它每次查询重读，不占常驻内存。
+const INDEX_MAX_CHARS: usize = 2_000_000;
+
+/// 缓存里的一条：文件最后写入时间 + 解析好的文本。
+struct Indexed {
+    updated_at: u64,
+    texts: Arc<Vec<String>>,
+}
+
+fn index() -> &'static std::sync::Mutex<HashMap<String, Indexed>> {
+    static INDEX: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Indexed>>> =
+        std::sync::OnceLock::new();
+    INDEX.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
 // ---------------------------------------------------------------------------
