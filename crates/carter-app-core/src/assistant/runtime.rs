@@ -465,7 +465,7 @@ fn dedupe_recent(state: &State, events: Vec<String>, now: u64) -> Vec<String> {
         .into_iter()
         .filter(|e| {
             let t = e.trim();
-            !recent.iter().any(|r| *r == t)
+            !recent.contains(&t)
         })
         .collect()
 }
