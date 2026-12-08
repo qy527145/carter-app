@@ -33,6 +33,7 @@ import {
   toggleSchedule,
 } from "../../lib/api";
 import { fullTime, relTime } from "../../lib/format";
+import { useT } from "../../lib/i18n";
 import { useModelCatalog } from "../../lib/modelLabel";
 import { openSession } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
@@ -42,7 +43,15 @@ import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
 type Mode = "once" | "interval" | "daily" | "weekly" | "weekdays";
 
-const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const WEEKDAYS = [
+  "sch.weekday.0",
+  "sch.weekday.1",
+  "sch.weekday.2",
+  "sch.weekday.3",
+  "sch.weekday.4",
+  "sch.weekday.5",
+  "sch.weekday.6",
+];
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -67,22 +76,28 @@ function toInput(ms: number): string {
 }
 
 /** 镜像后端 `ScheduleKind::label()`。两处算法一致，改一处要改另一处。 */
-function kindLabel(kind: ScheduleKind): string {
+function kindLabel(
+  kind: ScheduleKind,
+  t: (key: string, vars?: Record<string, string | number>) => string,
+): string {
   switch (kind.kind) {
     case "once":
-      return `${fmtLocal(kind.at_ms)} 触发一次`;
+      return t("sch.onceAt", { time: fmtLocal(kind.at_ms) });
     case "interval": {
       const m = kind.every_minutes;
-      if (m % (24 * 60) === 0) return `每 ${m / (24 * 60)} 天`;
-      if (m % 60 === 0) return `每 ${m / 60} 小时`;
-      return `每 ${m} 分钟`;
+      if (m % (24 * 60) === 0) return t("sch.everyDays", { n: m / (24 * 60) });
+      if (m % 60 === 0) return t("sch.everyHours", { n: m / 60 });
+      return t("sch.everyMinutes", { n: m });
     }
     case "daily":
-      return `每天 ${pad(kind.hour)}:${pad(kind.minute)}`;
+      return t("sch.dailyAt", { time: `${pad(kind.hour)}:${pad(kind.minute)}` });
     case "weekly":
-      return `每${WEEKDAYS[kind.weekday] ?? "周一"} ${pad(kind.hour)}:${pad(kind.minute)}`;
+      return t("sch.weeklyAt", {
+        day: t(WEEKDAYS[kind.weekday] ?? WEEKDAYS[0]),
+        time: `${pad(kind.hour)}:${pad(kind.minute)}`,
+      });
     case "weekdays":
-      return `每个工作日 ${pad(kind.hour)}:${pad(kind.minute)}`;
+      return t("sch.weekdaysAt", { time: `${pad(kind.hour)}:${pad(kind.minute)}` });
   }
 }
 
@@ -153,6 +168,7 @@ function ScheduleEditor({
   editing: Schedule | null;
   onClose: (changed: boolean) => void;
 }) {
+  const t = useT();
   const [d, setD] = useState<Draft>(() => draftOf(editing));
   const [saving, setSaving] = useState(false);
   const models = useModelCatalog();
@@ -228,63 +244,63 @@ function ScheduleEditor({
 
   return (
     <Modal
-      title={editing ? `编辑定时任务 · ${editing.name}` : "新建定时任务"}
+      title={editing ? t("sch.editTitle", { name: editing.name }) : t("sch.new")}
       onClose={() => onClose(false)}
       width={560}
       footer={
         <>
           <Button onClick={() => onClose(false)} disabled={saving}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button variant="primary" onClick={submit} disabled={!valid || saving}>
-            {saving ? "保存中…" : "保存"}
+            {saving ? t("common.saving") : t("common.save")}
           </Button>
         </>
       }
     >
-      <Field label="名字" hint="显示在任务列表里">
+      <Field label={t("sch.name")} hint={t("sch.nameHint")}>
         <Input
           value={d.name}
           onChange={(e) => set("name", e.target.value)}
-          placeholder="例如：早间简报"
+          placeholder={t("sch.namePlaceholder")}
         />
       </Field>
 
-      <Field label="到点发什么" hint="原样作为用户消息发进新对话">
+      <Field label={t("sch.prompt")} hint={t("sch.promptHint")}>
         <Textarea
           rows={4}
           value={d.prompt}
           onChange={(e) => set("prompt", e.target.value)}
-          placeholder="把今天的 git 提交和未合并的 PR 汇总一下。"
+          placeholder={t("sch.promptPlaceholder")}
         />
       </Field>
 
-      <Field label="节奏">
+      <Field label={t("sch.cadence")}>
         <Segmented<Mode>
           value={d.mode}
           onChange={(m) => set("mode", m)}
           options={[
-            { id: "once", label: "一次" },
-            { id: "interval", label: "间隔" },
-            { id: "daily", label: "每天" },
-            { id: "weekly", label: "每周" },
-            { id: "weekdays", label: "工作日" },
+            { id: "once", label: t("sch.mode.once") },
+            { id: "interval", label: t("sch.mode.interval") },
+            { id: "daily", label: t("sch.mode.daily") },
+            { id: "weekly", label: t("sch.mode.weekly") },
+            { id: "weekdays", label: t("sch.mode.weekdays") },
           ]}
         />
       </Field>
 
       {d.mode === "weekly" && (
-        <Field label="星期几" hint="0 = 周一，6 = 周日">
+        <Field label={t("sch.weekday")} hint={t("sch.weekdayHint")}>
           <Select
             value={String(d.weekday)}
             onChange={(v) => set("weekday", Number(v))}
-            options={WEEKDAYS.map((label, i) => ({ value: String(i), label }))}
+            options={WEEKDAYS.map((key, i) => ({ value: String(i), label: t(key) }))}
           />
         </Field>
       )}
 
       {d.mode === "once" && (
-        <Field label="触发时间" hint="本机时间，必须是将来">
+        <Field label={t("sch.atTime")} hint={t("sch.atTimeHint")}>
           <Input
             type="datetime-local"
             value={d.atLocal}
@@ -294,7 +310,7 @@ function ScheduleEditor({
       )}
 
       {d.mode === "interval" && (
-        <Field label="每隔多少分钟" hint="1 分钟 ~ 30 天">
+        <Field label={t("sch.everyMinutesField")} hint={t("sch.everyMinutesHint")}>
           <Input
             type="number"
             min={1}
@@ -306,7 +322,7 @@ function ScheduleEditor({
       )}
 
       {(d.mode === "daily" || d.mode === "weekly" || d.mode === "weekdays") && (
-        <Field label="几点" hint="本机时间">
+        <Field label={t("sch.timeOfDay")} hint={t("sch.clockHint")}>
           <Input
             type="time"
             value={d.dailyTime}
@@ -315,7 +331,7 @@ function ScheduleEditor({
         </Field>
       )}
 
-      <Field label="工作目录" hint="新对话在这个目录里开">
+      <Field label={t("sch.cwd")} hint={t("sch.cwdHint")}>
         <Input
           mono
           value={d.cwd}
@@ -324,12 +340,12 @@ function ScheduleEditor({
         />
       </Field>
 
-      <Field label="模型" hint="留空用默认模型">
+      <Field label={t("sch.model")} hint={t("sch.modelHint")}>
         <Select
           value={d.model}
           onChange={(v) => set("model", v)}
           options={[
-            { value: "", label: "默认模型" },
+            { value: "", label: t("sch.defaultModel") },
             ...models.map((m) => ({ value: m.reference, label: m.label ?? m.reference })),
           ]}
         />
@@ -342,18 +358,16 @@ function ScheduleEditor({
           onChange={(e) => set("enabled", e.target.checked)}
           className="h-3.5 w-3.5 accent-[var(--accent)]"
         />
-        保存后立即启用
+        {t("sch.enableNow")}
       </label>
 
-      <Banner kind="info">
-        触发时会<strong className="font-medium">新开一条对话</strong>，不会插进你正在聊的那条。
-        触发时没人在场，所以发出去的消息末尾会附一句，提醒模型别停下来提问。
-      </Banner>
+      <Banner kind="info">{t("sch.newConversation")}</Banner>
     </Modal>
   );
 }
 
 export function SchedulesPage() {
+  const t = useT();
   const state = useAsync(listSchedules, []);
   const [editing, setEditing] = useState<Schedule | null | undefined>(undefined);
   const [confirming, setConfirming] = useState<Schedule | null>(null);
@@ -363,7 +377,7 @@ export function SchedulesPage() {
     setBusy(s.id);
     runSchedule(s.id)
       .then(() => {
-        toastOk(`「${s.name}」已开新对话`);
+        toastOk(t("sch.openedToast", { name: s.name }));
         state.reload();
       })
       .catch(toastError)
@@ -376,27 +390,14 @@ export function SchedulesPage() {
         <PageTitle id="schedules" fallback="定时任务" className="mb-4" />
         <Button variant="primary" size="sm" className="ml-auto" onClick={() => setEditing(null)}>
           <Plus size={13} />
-          新建任务
+          {t("sch.newTask")}
         </Button>
       </div>
 
-      <PageIntro>
-        也可以直接在对话里说「每天九点帮我看看 CI」，模型会调 <span className="mono">schedule</span>{" "}
-        工具建好，建完这里就能看到。 数据存在{" "}
-        <span className="mono">~/.carter-app/schedules.json</span>。
-      </PageIntro>
+      <PageIntro>{t("sch.intro")}</PageIntro>
 
       <div className="space-y-2">
-        <AsyncBody
-          state={state}
-          empty={
-            <>
-              还没有定时任务。
-              <br />
-              点右上角「新建任务」，或者在对话里直接说想让它几点做什么。
-            </>
-          }
-        >
+        <AsyncBody state={state} empty={t("sch.empty")}>
           {(list: Schedule[]) => (
             <>
               {list.map((s) => {
@@ -406,12 +407,20 @@ export function SchedulesPage() {
                     <div className="flex items-center gap-2">
                       <Clock size={13} className="shrink-0 text-tone-blue" />
                       <span className="truncate text-sm font-medium text-ink">{s.name}</span>
-                      <Badge>{kindLabel(s.kind)}</Badge>
-                      {spent && <Badge tone="orange">{s.runs > 0 ? "已跑完" : "已过期"}</Badge>}
-                      {!s.enabled && !spent && <Badge tone="orange">已暂停</Badge>}
+                      <Badge>{kindLabel(s.kind, t)}</Badge>
+                      {spent && (
+                        <Badge tone="orange">
+                          {s.runs > 0 ? t("sch.spent") : t("sch.expired")}
+                        </Badge>
+                      )}
+                      {!s.enabled && !spent && <Badge tone="orange">{t("sch.paused")}</Badge>}
                       <span className="ml-auto flex shrink-0 items-center gap-1">
                         <Switch
-                          label={`${s.enabled ? "暂停" : "启用"} ${s.name}`}
+                          label={
+                            s.enabled
+                              ? t("sch.pauseLabel", { name: s.name })
+                              : t("sch.enableLabel", { name: s.name })
+                          }
                           checked={s.enabled}
                           disabled={busy === s.id || spent}
                           onChange={(next) => {
@@ -423,16 +432,16 @@ export function SchedulesPage() {
                           }}
                         />
                         <IconButton
-                          title="立即运行一次"
+                          title={t("sch.runNow")}
                           disabled={busy === s.id}
                           onClick={() => run(s)}
                         >
                           <Play size={12} />
                         </IconButton>
-                        <IconButton title="编辑" onClick={() => setEditing(s)}>
+                        <IconButton title={t("common.edit")} onClick={() => setEditing(s)}>
                           <Pencil size={12} />
                         </IconButton>
-                        <IconButton title="删除" onClick={() => setConfirming(s)}>
+                        <IconButton title={t("common.delete")} onClick={() => setConfirming(s)}>
                           <Trash size={12} />
                         </IconButton>
                       </span>
@@ -444,11 +453,13 @@ export function SchedulesPage() {
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-dim">
                       {s.enabled && !spent && (
-                        <span title={fullTime(s.next_at)}>下次 {fmtLocal(s.next_at)}</span>
+                        <span title={fullTime(s.next_at)}>
+                          {t("sch.nextAt", { time: fmtLocal(s.next_at) })}
+                        </span>
                       )}
                       {s.last_fired_at && (
                         <span title={fullTime(s.last_fired_at)}>
-                          上次 {relTime(s.last_fired_at)}
+                          {t("sch.lastAt", { time: relTime(s.last_fired_at) })}
                         </span>
                       )}
                       {s.last_session_id && (
@@ -456,19 +467,19 @@ export function SchedulesPage() {
                           className="text-tone-blue hover:underline"
                           onClick={() => s.last_session_id && openSession(s.last_session_id)}
                         >
-                          打开上次那条对话
+                          {t("sch.openLast")}
                         </button>
                       )}
-                      <span className="mono">已跑 {s.runs} 次</span>
+                      <span className="mono">{t("sch.ranTimes", { n: s.runs })}</span>
                       <span className="mono truncate">{s.cwd}</span>
                       {s.model && <span className="mono">{s.model}</span>}
                     </div>
 
                     {s.last_error && (
                       <Banner kind="error">
-                        上次触发失败：{s.last_error}
+                        {t("sch.lastFail", { error: s.last_error })}
                         <br />
-                        <span className="text-dim">定时器会按原节奏继续，下一次照常尝试。</span>
+                        <span className="text-dim">{t("sch.lastFailNote")}</span>
                       </Banner>
                     )}
                   </Card>
@@ -491,22 +502,17 @@ export function SchedulesPage() {
 
       {confirming && (
         <ConfirmDialog
-          title="删除定时任务"
+          title={t("sch.deleteTitle")}
           danger
-          confirmLabel="确认删除"
-          message={
-            <>
-              会删掉「{confirming.name}」。已经跑出来的对话不受影响 ——
-              删的只是这条节奏，不是它的历史。
-            </>
-          }
+          confirmLabel={t("common.confirmDelete")}
+          message={t("sch.deleteMessage", { name: confirming.name })}
           onCancel={() => setConfirming(null)}
           onConfirm={() => {
             const id = confirming.id;
             setConfirming(null);
             deleteSchedule(id)
               .then(() => {
-                toastOk("已删除");
+                toastOk(t("sch.deleted"));
                 state.reload();
               })
               .catch(toastError);
