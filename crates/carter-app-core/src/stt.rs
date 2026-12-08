@@ -165,10 +165,13 @@ mod tests {
     #[test]
     fn the_endpoint_is_built_once() {
         let c = Config::from_settings(&settings("https://api.openai.com/v1/")).unwrap();
-        assert_eq!(c.endpoint(), "https://api.openai.com/v1/audio/transcriptions");
+        assert_eq!(
+            c.endpoint(),
+            "https://api.openai.com/v1/audio/transcriptions"
+        );
         // 用户直接粘完整地址时不再拼一遍。
-        let c = Config::from_settings(&settings("http://localhost:8080/audio/transcriptions"))
-            .unwrap();
+        let c =
+            Config::from_settings(&settings("http://localhost:8080/audio/transcriptions")).unwrap();
         assert_eq!(c.endpoint(), "http://localhost:8080/audio/transcriptions");
         assert_eq!(c.model, "whisper-1", "没填模型时用 whisper-1");
     }

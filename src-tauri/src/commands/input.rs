@@ -49,7 +49,10 @@ pub(crate) async fn read_image(token: String) -> Option<String> {
 ///
 /// 音频只发到那个地址，本应用不中转、不落盘；接口没配时返回一句能照着做的错误。
 #[tauri::command]
-pub(crate) async fn transcribe_audio(audio: String, mime: Option<String>) -> Result<String, String> {
+pub(crate) async fn transcribe_audio(
+    audio: String,
+    mime: Option<String>,
+) -> Result<String, String> {
     carter_app_core::stt::transcribe(&audio, mime.as_deref().unwrap_or("audio/webm")).await
 }
 
