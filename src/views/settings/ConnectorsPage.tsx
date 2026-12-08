@@ -53,6 +53,7 @@ import {
   type MailAccountDraft,
   removeMailAccount,
 } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { AsyncBody, PageIntro } from "./AsyncBody";
@@ -60,11 +61,11 @@ import { AsyncBody, PageIntro } from "./AsyncBody";
 type Job = "install-cli" | "install-skill" | "configure-app" | "login" | "logout";
 
 const JOB_TITLE: Record<Job, string> = {
-  "install-cli": "安装 CLI",
-  "install-skill": "安装技能",
-  "configure-app": "配置应用",
-  login: "扫码登录",
-  logout: "退出登录",
+  "install-cli": "conn.job.installCli",
+  "install-skill": "conn.job.installSkill",
+  "configure-app": "conn.job.configureApp",
+  login: "conn.job.login",
+  logout: "conn.job.logout",
 };
 
 /**
@@ -98,6 +99,7 @@ function StatusLine({ ok, children }: { ok: boolean; children: React.ReactNode }
 
 /** 邮箱账号表单（邮件）：没有扫码登录，填账号即「登录」。密码只经环境变量交给 CLI，存进系统钥匙串。 */
 function MailAccountForm({ vendor, onClose }: { vendor: string; onClose: () => void }) {
+  const t = useT();
   const [d, setD] = useState<MailAccountDraft>({
     name: "",
     email: "",
@@ -123,27 +125,27 @@ function MailAccountForm({ vendor, onClose }: { vendor: string; onClose: () => v
 
   return (
     <div className="space-y-2 rounded-lg bg-base p-2.5">
-      <Field label="账号名" hint="本地标识，如 work">
+      <Field label={t("conn.mail.name")} hint={t("conn.mail.nameHint")}>
         <Input value={d.name} onChange={set("name")} placeholder="work" />
       </Field>
-      <Field label="邮箱">
+      <Field label={t("conn.mail.email")}>
         <Input value={d.email} onChange={set("email")} placeholder="me@example.com" />
       </Field>
-      <Field label="IMAP 主机" hint="端口 993">
+      <Field label={t("conn.mail.imap")} hint={t("conn.mail.imapHint")}>
         <Input value={d.imapHost} onChange={set("imapHost")} placeholder="imap.example.com" />
       </Field>
-      <Field label="SMTP 主机" hint="端口 465">
+      <Field label={t("conn.mail.smtp")} hint={t("conn.mail.smtpHint")}>
         <Input value={d.smtpHost} onChange={set("smtpHost")} placeholder="smtp.example.com" />
       </Field>
-      <Field label="密码 / 授权码" hint="只存进系统钥匙串">
+      <Field label={t("conn.mail.password")} hint={t("conn.mail.passwordHint")}>
         <Input type="password" value={d.password} onChange={set("password")} />
       </Field>
       <div className="flex gap-2">
         <Button size="sm" variant="primary" disabled={busy} onClick={() => void submit()}>
-          {busy ? "添加中…" : "添加账号"}
+          {busy ? t("conn.mail.adding") : t("conn.mail.add")}
         </Button>
         <Button size="sm" disabled={busy} onClick={onClose}>
-          取消
+          {t("common.cancel")}
         </Button>
       </div>
     </div>
@@ -151,6 +153,7 @@ function MailAccountForm({ vendor, onClose }: { vendor: string; onClose: () => v
 }
 
 function ConnectorCard({ row, onStart }: { row: ConnectorRow; onStart: (job: Job) => void }) {
+  const t = useT();
   const { cli, skill, auth } = row;
   const [showHint, setShowHint] = useState(false);
   const [showMail, setShowMail] = useState(false);
@@ -161,7 +164,9 @@ function ConnectorCard({ row, onStart }: { row: ConnectorRow; onStart: (job: Job
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium">{row.name}</span>
-            <Badge tone={row.ready ? "green" : "orange"}>{row.ready ? "已连接" : "未就绪"}</Badge>
+            <Badge tone={row.ready ? "green" : "orange"}>
+              {row.ready ? t("conn.ready") : t("conn.notReady")}
+            </Badge>
           </div>
           <p className="mt-1 text-xs leading-relaxed text-dim">{row.blurb}</p>
         </div>
@@ -169,7 +174,7 @@ function ConnectorCard({ row, onStart }: { row: ConnectorRow; onStart: (job: Job
           size="sm"
           variant="ghost"
           onClick={() => openUrl(row.docs).catch(toastError)}
-          title="官方仓库"
+          title={t("conn.docs")}
         >
           <ExternalLink size={12} />
         </Button>
@@ -180,24 +185,24 @@ function ConnectorCard({ row, onStart }: { row: ConnectorRow; onStart: (job: Job
         {cli.path === null ? (
           <Button size="sm" variant="primary" onClick={() => onStart("install-cli")}>
             <Download size={12} />
-            安装 CLI
+            {t("conn.installCli")}
           </Button>
         ) : (
-          <Button size="sm" onClick={() => onStart("install-cli")} title="重新安装 / 升级">
+          <Button size="sm" onClick={() => onStart("install-cli")} title={t("conn.reinstallTip")}>
             <Download size={12} />
-            重装 CLI
+            {t("conn.reinstallCli")}
           </Button>
         )}
         {cli.path !== null && (
           <Button size="sm" onClick={() => onStart("install-skill")}>
             <Sparkles size={12} />
-            {skill.installed || skill.disabled ? "重装技能" : "安装技能"}
+            {skill.installed || skill.disabled ? t("conn.reinstallSkill") : t("conn.installSkill")}
           </Button>
         )}
         {cli.path !== null && auth.logged_in && (
           <Button size="sm" onClick={() => onStart("logout")}>
             <LogOut size={12} />
-            退出登录
+            {t("conn.logout")}
           </Button>
         )}
         {cli.path !== null && row.auth_kind === "account" && (
@@ -207,7 +212,7 @@ function ConnectorCard({ row, onStart }: { row: ConnectorRow; onStart: (job: Job
             onClick={() => setShowMail(!showMail)}
           >
             <LogIn size={12} />
-            添加账号
+            {t("conn.addAccount")}
           </Button>
         )}
         {cli.path !== null && row.auth_kind === "account" && auth.logged_in && auth.corp_id && (
@@ -216,26 +221,26 @@ function ConnectorCard({ row, onStart }: { row: ConnectorRow; onStart: (job: Job
             onClick={() => {
               removeMailAccount(row.id, auth.corp_id ?? "").catch(toastError);
             }}
-            title="移除当前默认账号（连同钥匙串里的密码）"
+            title={t("conn.removeAccountTip")}
           >
             <LogOut size={12} />
-            移除账号
+            {t("conn.removeAccount")}
           </Button>
         )}
         {cli.path !== null && !auth.logged_in && row.auth_kind === "app_then_oauth" && (
           <Button
             size="sm"
             onClick={() => onStart("configure-app")}
-            title="首次使用：在浏览器里一次性创建应用，之后才能登录"
+            title={t("conn.configureAppTip")}
           >
             <ScanLine size={12} />
-            配置应用
+            {t("conn.configureApp")}
           </Button>
         )}
         {cli.path !== null && !auth.logged_in && row.auth_kind !== "account" && (
           <Button size="sm" variant="primary" onClick={() => onStart("login")}>
             <LogIn size={12} />
-            扫码登录
+            {t("conn.login")}
           </Button>
         )}
       </div>
@@ -254,45 +259,43 @@ function ConnectorCard({ row, onStart }: { row: ConnectorRow; onStart: (job: Job
               </div>
             </>
           ) : (
-            <span className="text-dim">
-              没找到 <span className="mono">{cli.name}</span>。装完会自动认出它，不用重启应用。
-            </span>
+            <span className="text-dim">{t("conn.cliMissing", { name: cli.name })}</span>
           )}
         </StatusLine>
 
         <StatusLine ok={skill.installed}>
-          <span className="text-dim">技能</span>{" "}
+          <span className="text-dim">{t("conn.skills")}</span>{" "}
           {skill.installed ? (
             <span className="mono">{skill.name}</span>
           ) : skill.disabled ? (
             <>
               <span className="mono">{skill.name}</span>{" "}
-              <span className="text-dim">被停用了 —— 在「技能」页打开它即可。</span>
+              <span className="text-dim">{t("conn.skillDisabled")}</span>
             </>
           ) : (
-            <span className="text-dim">
-              还没装。装完模型就能用{row.name}的能力，会话里立刻生效。
-            </span>
+            <span className="text-dim">{t("conn.skillMissing", { name: row.name })}</span>
           )}
           {skill.requires_cli && (
-            <div className="text-[10px] text-dim">要求 CLI {skill.requires_cli}</div>
+            <div className="text-[10px] text-dim">
+              {t("conn.skillRequiresCli", { version: skill.requires_cli })}
+            </div>
           )}
         </StatusLine>
 
         <StatusLine ok={auth.logged_in}>
-          <span className="text-dim">登录态</span>{" "}
+          <span className="text-dim">{t("conn.auth")}</span>{" "}
           {auth.logged_in ? (
             <>
-              {auth.user_name ?? "已登录"}
+              {auth.user_name ?? t("conn.loggedIn")}
               {auth.corp_name && <span className="text-dim"> · {auth.corp_name}</span>}
               {auth.expires_at && (
                 <div className="text-[10px] text-dim">
-                  有效期至 {auth.expires_at.slice(0, 19).replace("T", " ")}
+                  {t("conn.expiresAt", { time: auth.expires_at.slice(0, 19).replace("T", " ") })}
                 </div>
               )}
             </>
           ) : (
-            <span className="text-dim">{auth.message ?? "还没登录"}</span>
+            <span className="text-dim">{auth.message ?? t("conn.notLoggedIn")}</span>
           )}
           {auth.hint && <div className="text-[10px] text-dim">{auth.hint}</div>}
         </StatusLine>
@@ -304,16 +307,14 @@ function ConnectorCard({ row, onStart }: { row: ConnectorRow; onStart: (job: Job
           onClick={() => setShowHint(!showHint)}
           className="text-[10px] text-dim underline decoration-dotted underline-offset-2 hover:text-ink"
         >
-          {showHint ? "收起手动安装命令" : "装不上？看手动安装命令"}
+          {showHint ? t("conn.hideHint") : t("conn.showHint")}
         </button>
         <span className="ml-auto text-[10px] text-dim">{row.id}</span>
       </div>
       {showHint && (
         <div className="space-y-2 rounded-lg bg-base p-2.5">
           <p className="text-[11px] leading-relaxed text-dim">
-            自动安装只是替你跑下面这条命令。在终端里跑完、确认{" "}
-            <span className="mono">{cli.name}</span> 能用了，再回来点「重装 CLI」以外 的任何按钮 ——
-            界面会自己认出它。
+            {t("conn.hintBody", { name: cli.name })}
           </p>
           <pre className="mono max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-card p-2 text-[10px] leading-relaxed text-dim">
             {row.install_hint}
@@ -334,6 +335,7 @@ function ProgressDialog({
   onCancel: () => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const log = useRef<HTMLDivElement>(null);
   const url = p.url;
 
@@ -347,18 +349,18 @@ function ProgressDialog({
 
   return (
     <Modal
-      title={JOB_TITLE[p.job]}
+      title={t(JOB_TITLE[p.job])}
       width={560}
       onClose={p.running ? () => {} : onClose}
       footer={
         p.running ? (
           <Button onClick={onCancel}>
             <X size={12} />
-            取消
+            {t("conn.cancel")}
           </Button>
         ) : (
           <Button variant="primary" onClick={onClose}>
-            关闭
+            {t("conn.close")}
           </Button>
         )
       }
@@ -366,12 +368,10 @@ function ProgressDialog({
       <div className="space-y-3">
         {url && (
           <Banner kind={p.error ? "warn" : "info"}>
-            <div className="mb-2">
-              浏览器没有自动弹出、或扫到一半关了，可以点下面这个按钮重新打开授权页。
-            </div>
+            <div className="mb-2">{t("conn.reopenAuth")}</div>
             <Button size="sm" variant="primary" onClick={() => openUrl(url).catch(toastError)}>
               <ScanLine size={12} />
-              打开授权页扫码
+              {t("conn.openAuth")}
             </Button>
           </Banner>
         )}
@@ -383,11 +383,11 @@ function ProgressDialog({
           <span>
             {p.running
               ? p.job === "login"
-                ? "等待扫码授权…（组织没开 CLI 权限时，可能还要等管理员审批）"
-                : "执行中…"
+                ? t("conn.waitingScan")
+                : t("conn.running")
               : p.error
-                ? "没有完成"
-                : "完成"}
+                ? t("conn.incomplete")
+                : t("conn.done")}
           </span>
         </div>
 
@@ -395,7 +395,7 @@ function ProgressDialog({
           ref={log}
           className="mono h-64 overflow-y-auto rounded-lg bg-base p-2.5 text-[10px] leading-relaxed whitespace-pre-wrap break-all text-dim"
         >
-          {p.lines.length === 0 ? <span>（还没有输出）</span> : p.lines.join("\n")}
+          {p.lines.length === 0 ? <span>{t("conn.noOutput")}</span> : p.lines.join("\n")}
         </div>
       </div>
     </Modal>
@@ -403,6 +403,7 @@ function ProgressDialog({
 }
 
 export function ConnectorsPage() {
+  const t = useT();
   const state = useAsync(listConnectors, []);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [recommend, setRecommend] = useState(true);
@@ -497,26 +498,19 @@ export function ConnectorsPage() {
         toastError(e);
       }
     }
-    setProgress((p) => (p ? { ...p, running: false, error: p.error ?? "已取消" } : p));
+    setProgress((p) => (p ? { ...p, running: false, error: p.error ?? t("conn.cancelled") } : p));
   }
 
   return (
     <>
-      <PageIntro>
-        连接器把外部 IM 接进本应用：底层是厂商官方的 CLI
-        加配套技能，本应用只负责安装、登录与状态展示。
-        装好并登录之后，直接在对话里说「帮我看看明天的日程」这类话就行。
-      </PageIntro>
+      <PageIntro>{t("conn.intro")}</PageIntro>
 
       <div className="mb-4 flex items-center gap-2 rounded-lg bg-card px-3 py-2 text-xs text-dim">
-        <Switch checked={recommend} onChange={setRecommend} label="登录时顺带授权推荐权限" />
-        <span className="min-w-0 flex-1 leading-relaxed">
-          登录时一次性授予官方推荐的全部数据权限。不勾的话，第一次用某个能力时会各自弹一次授权页 ——
-          功能一样，只是更碎。
-        </span>
+        <Switch checked={recommend} onChange={setRecommend} label={t("conn.recommend")} />
+        <span className="min-w-0 flex-1 leading-relaxed">{t("conn.recommendHint")}</span>
       </div>
 
-      <AsyncBody state={state} empty="没有可用的连接器。">
+      <AsyncBody state={state} empty={t("conn.empty")}>
         {(rows) => (
           <div className="space-y-3">
             {rows.map((row) => (
