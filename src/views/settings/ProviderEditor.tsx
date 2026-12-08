@@ -44,6 +44,7 @@ import {
   recommendedCatalogModels,
   saveProvider,
 } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { PROTOCOLS, presetFor, UNKNOWN_PROTOCOL_HINT } from "../../lib/protocols";
 import { toastError } from "../../lib/toast";
@@ -68,6 +69,7 @@ export function ProviderEditor({
   editing: string | null;
   onClose: (changed: boolean) => void;
 }) {
+  const t = useT();
   const [loaded, setLoaded] = useState<ProviderDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -174,7 +176,7 @@ export function ProviderEditor({
     if (alias) {
       opts.push({
         value: alias.kind,
-        label: `${alias.label}（别名）`,
+        label: `${alias.label}${t("prov.aliasTag")}`,
         hint: `${alias.kind} → ${alias.protocol}`,
       });
     }
@@ -204,18 +206,18 @@ export function ProviderEditor({
    * 渠道名只在「还是空的」或「还是上一个模板的默认名」时才换：用户自己起过名字
    * （甚至已经改成了 `ds`）不该被覆盖。
    */
-  const applyTemplate = async (t: ProviderTemplate) => {
-    setTemplateId(t.id);
+  const applyTemplate = async (tpl: ProviderTemplate) => {
+    setTemplateId(tpl.id);
     const autoName = name.trim() === "" || templates.data?.some((x) => x.name === name);
-    if (autoName) setName(t.name);
-    setKind(t.kind);
-    setBaseUrl(t.base_url);
+    if (autoName) setName(tpl.name);
+    setKind(tpl.kind);
+    setBaseUrl(tpl.base_url);
 
-    if (!t.catalog) {
+    if (!tpl.catalog) {
       setModels([blankModel()]);
       return;
     }
-    const catalog = t.catalog;
+    const catalog = tpl.catalog;
     try {
       const entries = await recommendedCatalogModels(catalog);
       setModels(entries.length > 0 ? entries.map((e) => rowFromEntry(catalog, e)) : [blankModel()]);
@@ -267,8 +269,8 @@ export function ProviderEditor({
     });
   }, [name, kind, models, duplicate]);
 
-  const addTool = (t: string) => {
-    const v = t.trim();
+  const addTool = (raw: string) => {
+    const v = raw.trim();
     if (v && !serverTools.includes(v)) setServerTools([...serverTools, v]);
   };
 
@@ -313,14 +315,14 @@ export function ProviderEditor({
   // 已知的工具名（当前协议的快选 + 各协议常见名字的并集），供 chip 快选。
   const knownTools = useMemo(() => {
     const set = new Set<string>();
-    for (const p of PROTOCOLS) for (const t of p.serverTools) set.add(t);
-    for (const t of preset?.serverTools ?? []) set.add(t);
+    for (const p of PROTOCOLS) for (const tool of p.serverTools) set.add(tool);
+    for (const tool of preset?.serverTools ?? []) set.add(tool);
     return [...set];
   }, [preset]);
 
   return (
     <Modal
-      title={editing ? `编辑渠道 · ${editing}` : "新建渠道"}
+      title={editing ? t("prov.editTitle", { name: editing }) : t("prov.newTitle")}
       onClose={() => onClose(false)}
       width={620}
       footer={
@@ -332,14 +334,14 @@ export function ProviderEditor({
               onClick={() => setConfirmDelete(true)}
               disabled={saving}
             >
-              删除渠道
+              {t("prov.delete")}
             </Button>
           )}
           <Button onClick={() => onClose(false)} disabled={saving}>
-            取消
+            {t("common.cancel")}
           </Button>
           <Button variant="primary" onClick={submit} disabled={!valid || saving}>
-            {saving ? "保存中…" : "保存"}
+            {saving ? t("common.saving") : t("common.save")}
           </Button>
         </>
       }
@@ -352,21 +354,21 @@ export function ProviderEditor({
 
       {/* 预设 ------------------------------------------------------------ */}
       {!nameLocked && (
-        <Field label="预设" hint="选一家，协议与地址自动填好，模型也会预填">
+        <Field label={t("prov.preset")} hint={t("prov.presetHint")}>
           <div className="flex flex-wrap gap-1.5">
-            {(templates.data ?? []).map((t) => (
+            {(templates.data ?? []).map((tpl) => (
               <button
-                key={t.id}
+                key={tpl.id}
                 type="button"
-                title={t.note}
-                onClick={() => void applyTemplate(t)}
+                title={tpl.note}
+                onClick={() => void applyTemplate(tpl)}
                 className={`rounded-md border px-2 py-1 text-xs transition-colors ${
-                  templateId === t.id
+                  templateId === tpl.id
                     ? "border-dim bg-base text-ink"
                     : "border-edge text-dim hover:border-dim hover:text-ink"
                 }`}
               >
-                {t.label}
+                {tpl.label}
               </button>
             ))}
             <button
@@ -384,25 +386,25 @@ export function ProviderEditor({
                   : "border-edge text-dim hover:border-dim hover:text-ink"
               }`}
             >
-              自定义 / 中转站
+              {t("prov.custom")}
             </button>
           </div>
           <div className="mt-1.5 text-[11px] leading-relaxed text-dim">
-            {(templates.data ?? []).find((t) => t.id === templateId)?.note ??
-              "中转站（new-api / one-api 等）选「自定义」，填上地址后点「从上游拉取模型」。"}
+            {(templates.data ?? []).find((tpl) => tpl.id === templateId)?.note ??
+              t("prov.customHint")}
           </div>
         </Field>
       )}
 
       <Field
-        label="渠道名"
+        label={t("prov.name")}
         hint={
           duplicate ? (
-            <span className="text-[var(--danger)]">已有同名渠道，换一个名字或去编辑它</span>
+            <span className="text-[var(--danger)]">{t("prov.nameDup")}</span>
           ) : renaming ? (
-            "改名后默认模型、副模型、定时任务里的引用会一起改"
+            t("prov.nameRename")
           ) : (
-            "只能用字母、数字、-、_（它会变成配置里的表键）"
+            t("prov.nameHint")
           )
         }
       >
@@ -410,18 +412,18 @@ export function ProviderEditor({
           mono
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="例如 anthropic、my-proxy"
+          placeholder={t("prov.namePlaceholder")}
         />
       </Field>
 
       <Field
-        label="协议"
+        label={t("prov.protocol")}
         hint={
           preset
             ? preset.kind === preset.protocol
-              ? `carter 走 ${preset.protocol}`
-              : `${preset.label} 是别名，carter 按 ${preset.protocol} 处理`
-            : "carter 不认识这个 Kind，按 Chat Completions 处理"
+              ? t("prov.protocolUse", { protocol: preset.protocol })
+              : t("prov.protocolAlias", { label: preset.label, protocol: preset.protocol })
+            : t("prov.protocolUnknown")
         }
       >
         <Select value={kind} onChange={changeKind} options={protocolOptions} />
@@ -429,9 +431,7 @@ export function ProviderEditor({
       {alias && (
         <div className="mb-3">
           <Banner kind="info">
-            这个渠道的 <span className="mono">kind = {alias.kind}</span> 是 carter 的别名，实际走{" "}
-            <span className="mono">{alias.protocol}</span>。留着也能用；改成上面的线协议
-            并填好地址，配置会更直白。
+            {t("prov.aliasBanner", { kind: alias.kind, protocol: alias.protocol })}
           </Banner>
         </div>
       )}
@@ -448,7 +448,11 @@ export function ProviderEditor({
 
       <Field
         label="Base URL"
-        hint={preset?.defaultBaseUrl ? `留空用 ${preset.defaultBaseUrl}` : "这个协议必须自己填"}
+        hint={
+          preset?.defaultBaseUrl
+            ? t("prov.baseUrlHintDefault", { url: preset.defaultBaseUrl })
+            : t("prov.baseUrlHintRequired")
+        }
       >
         <Input
           mono
@@ -462,10 +466,10 @@ export function ProviderEditor({
         label="API Key"
         hint={
           loaded?.has_api_key
-            ? "已配置（留空则不改）"
+            ? t("prov.keySetHint")
             : catalogProvider
-              ? "官方渠道填上密钥就能用；也可填 ${ENV_VAR}"
-              : "可填 ${ENV_VAR}"
+              ? t("prov.keyOfficialHint")
+              : t("prov.keyEnvHint")
         }
       >
         <Input
@@ -477,14 +481,15 @@ export function ProviderEditor({
             setApiKey(e.target.value);
           }}
           disabled={clearKey}
-          placeholder={loaded?.has_api_key ? "••••••（留空则不改）" : "${MY_API_KEY} 或直接填密钥"}
+          placeholder={loaded?.has_api_key ? t("prov.keyMasked") : t("prov.keyPlaceholder")}
         />
       </Field>
       {loaded?.has_api_key && (
         <div className="-mt-2 mb-3 flex items-center gap-2 text-[11px] text-dim">
           <span className="min-w-0 flex-1 truncate">
-            当前存的是 <span className="mono">{loaded.api_key || "（空）"}</span>
-            ，留空就不会动它。
+            {t("prov.keyStoredBefore")}
+            <span className="mono">{loaded.api_key || t("prov.keyEmpty")}</span>
+            {t("prov.keyStoredAfter")}
           </span>
           <button
             onClick={() => setClearKey((c) => !c)}
@@ -494,35 +499,35 @@ export function ProviderEditor({
                 : "border-edge hover:text-ink"
             }`}
           >
-            {clearKey ? "将清空（点此撤销）" : "清空"}
+            {clearKey ? t("prov.keyClearing") : t("prov.keyClear")}
           </button>
         </div>
       )}
 
       <Field
-        label="服务端工具"
-        hint={unsupported.length > 0 ? "标红的不生效" : "厂商在服务端执行，本地不跑"}
+        label={t("prov.serverTools")}
+        hint={unsupported.length > 0 ? t("prov.serverToolsBad") : t("prov.serverToolsHint")}
       >
         <div className="flex flex-wrap gap-1.5">
           {serverTools.length === 0 && (
-            <span className="text-xs text-dim">未声明任何服务端工具</span>
+            <span className="text-xs text-dim">{t("prov.noTools")}</span>
           )}
-          {serverTools.map((t) => {
-            const bad = unsupported.includes(t);
+          {serverTools.map((tool) => {
+            const bad = unsupported.includes(tool);
             return (
               <span
-                key={t}
+                key={tool}
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${
                   bad
                     ? "border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--danger)]"
                     : "border-edge text-ink"
                 }`}
               >
-                <span className="mono">{t}</span>
-                {bad && <span title="当前协议没有对应物，请求时会被丢掉">不生效</span>}
+                <span className="mono">{tool}</span>
+                {bad && <span title={t("prov.toolBadTip")}>{t("prov.toolBad")}</span>}
                 <button
-                  onClick={() => setServerTools(serverTools.filter((x) => x !== t))}
-                  aria-label={`移除 ${t}`}
+                  onClick={() => setServerTools(serverTools.filter((x) => x !== tool))}
+                  aria-label={t("prov.removeTool", { tool })}
                   className="text-dim transition-colors hover:text-ink"
                 >
                   <X size={10} />
@@ -533,14 +538,14 @@ export function ProviderEditor({
         </div>
         <div className="mt-2 flex flex-wrap gap-1">
           {knownTools
-            .filter((t) => !serverTools.includes(t))
-            .map((t) => (
+            .filter((tool) => !serverTools.includes(tool))
+            .map((tool) => (
               <button
-                key={t}
-                onClick={() => addTool(t)}
+                key={tool}
+                onClick={() => addTool(tool)}
                 className="rounded border border-dashed border-edge px-1.5 py-0.5 text-[11px] text-dim transition-colors hover:border-dim hover:text-ink"
               >
-                + {t}
+                + {tool}
               </button>
             ))}
         </div>
@@ -557,18 +562,18 @@ export function ProviderEditor({
                 setCustomTool("");
               }
             }}
-            placeholder="自定义工具名，回车添加"
+            placeholder={t("prov.customToolPlaceholder")}
             className="flex-1 py-1.5 text-xs"
           />
         </div>
       </Field>
 
-      <Field label="服务端工具调用次数上限" hint="留空 = 协议默认">
+      <Field label={t("prov.maxUses")} hint={t("prov.maxUsesHint")}>
         <Input
           mono
           value={maxUses}
           onChange={(e) => setMaxUses(e.target.value.replace(/\D/g, ""))}
-          placeholder="例如 5"
+          placeholder={t("prov.maxUsesPlaceholder")}
         />
       </Field>
 
@@ -584,8 +589,7 @@ export function ProviderEditor({
 
       <div className="flex items-center gap-2 text-[11px] leading-relaxed text-dim">
         <CircleCheck size={12} className="shrink-0" />
-        保存会即时热重载：正在跑的会话从**下一条消息**起用新配置；MCP server 是会话建立时连的，
-        改了要新开一个会话。
+        {t("prov.hotReload")}
       </div>
 
       {picker === "upstream" && (
@@ -615,16 +619,10 @@ export function ProviderEditor({
 
       {confirmDelete && editing && (
         <ConfirmDialog
-          title="删除渠道"
+          title={t("prov.delete")}
           danger
-          confirmLabel="确认删除"
-          message={
-            <>
-              将从 <span className="mono">config.toml</span> 里移除{" "}
-              <span className="mono text-ink">[providers.{editing}]</span> 整段，
-              包括它的全部模型定义。<strong className="font-medium">不可恢复</strong>。
-            </>
-          }
+          confirmLabel={t("common.confirmDelete")}
+          message={<>{t("prov.deleteMessage", { name: editing })}</>}
           onCancel={() => setConfirmDelete(false)}
           onConfirm={() => {
             setConfirmDelete(false);
