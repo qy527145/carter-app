@@ -288,13 +288,7 @@ function ModelRow({
             </span>
             {missing && <Badge tone="orange">{t("modelRows.unboundBadge")}</Badge>}
             {broken && <Badge tone="orange">{t("modelRows.brokenBadge")}</Badge>}
-            {info?.deprecated && (
-              <Badge tone="orange">
-                {t("catalog.deprecated", { name: "" })
-                  .replace(/[（）()]/g, "")
-                  .trim()}
-              </Badge>
-            )}
+            {info?.deprecated && <Badge tone="orange">{t("pickers.deprecated")}</Badge>}
             {m.reasoningCustom && <Badge>{t("modelRows.customReasoning")}</Badge>}
           </div>
 

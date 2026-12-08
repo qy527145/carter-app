@@ -38,6 +38,7 @@ import {
   searchCatalogModels,
 } from "../../lib/api";
 import { capabilityLabel, fmtPrice, fmtTokens } from "../../lib/format";
+import { useT } from "../../lib/i18n";
 
 /** 匹配可靠度的中文标签与色调。`none` 不在这里 —— 那种行不该被默认勾上。 */
 export function matchLabel(kind: string): string {
@@ -94,16 +95,19 @@ export function useMetaInfo(metas: string[]): Record<string, MetaInfo | null> {
 export function metaSummary(
   meta: string,
   info: MetaInfo | null | undefined,
+  t: ReturnType<typeof useT>,
 ): {
   text: string;
   warn: boolean;
 } {
-  if (!meta.trim()) return { text: "未绑定元数据 —— 点右侧手动绑一个", warn: true };
-  if (info === undefined) return { text: "查元数据中…", warn: false };
-  if (info === null) return { text: "目录里查不到这个 meta（写错了？）", warn: true };
+  if (!meta.trim()) return { text: t("pickers.unbound"), warn: true };
+  if (info === undefined) return { text: t("pickers.loadingMeta"), warn: false };
+  if (info === null) return { text: t("pickers.missingMeta"), warn: true };
   const parts = [info.label];
   if (info.context_window) parts.push(fmtTokens(info.context_window));
-  if (info.deprecated) parts.push("已弃用");
+  if (info.deprecated) {
+    parts.push(t("pickers.deprecated"));
+  }
   return { text: parts.join(" · "), warn: info.deprecated };
 }
 
@@ -125,7 +129,8 @@ export function MetaFacts({
   /** 标题已经在别处显示过（模型行）时去掉重复的展示名。 */
   hideLabel?: boolean;
 }) {
-  const summary = metaSummary(meta, info);
+  const t = useT();
+  const summary = metaSummary(meta, info, t);
   // 未绑定 / 查不到 / 还在查：交给一句话说明，不摆空的徽章架子。
   if (!info) {
     return (
@@ -140,17 +145,19 @@ export function MetaFacts({
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-dim">
       {!hideLabel && <span className="text-ink">{info.label}</span>}
       {info.context_window != null && (
-        <span title="上下文窗口">
-          上下文 <span className="tabular-nums text-ink">{fmtTokens(info.context_window)}</span>
+        <span title={t("pickers.contextTip")}>
+          {t("pickers.context")}{" "}
+          <span className="tabular-nums text-ink">{fmtTokens(info.context_window)}</span>
         </span>
       )}
       {info.max_output_tokens != null && (
-        <span title="单次最大输出">
-          输出 <span className="tabular-nums text-ink">{fmtTokens(info.max_output_tokens)}</span>
+        <span title={t("pickers.outputTip")}>
+          {t("pickers.output")}{" "}
+          <span className="tabular-nums text-ink">{fmtTokens(info.max_output_tokens)}</span>
         </span>
       )}
       {p && (
-        <span title="每百万 token 的价格（输入 / 输出）">
+        <span title={t("pickers.priceTip")}>
           <span className="text-ink">{fmtPrice(p.input)}</span>
           <span className="text-dim/70"> / </span>
           <span className="text-ink">{fmtPrice(p.output)}</span>
@@ -163,7 +170,7 @@ export function MetaFacts({
           ))}
         </span>
       )}
-      {info.deprecated && <span className="text-tone-orange">已弃用</span>}
+      {info.deprecated && <span className="text-tone-orange">{t("pickers.deprecated")}</span>}
     </div>
   );
 }
@@ -224,6 +231,7 @@ export function UpstreamFetchDialog({
   onClose: () => void;
   onApply: (rows: { name: string; meta: string | null }[]) => void;
 }) {
+  const t = useT();
   const [rows, setRows] = useState<UpstreamRow[] | null>(null);
   const [url, setUrl] = useState("");
   const [hint, setHint] = useState<string | null>(null);
@@ -279,16 +287,16 @@ export function UpstreamFetchDialog({
 
   return (
     <Modal
-      title="从上游拉取模型"
+      title={t("pickers.upstreamTitle")}
       width={620}
       onClose={onClose}
       footer={
         <>
           <span className="mr-auto text-[11px] text-dim">
-            已选 <span className="tabular-nums text-ink">{checkedCount}</span> 个
-            {unmatched > 0 && `，其中 ${unmatched} 个没匹配到元数据`}
+            {t("pickers.selected", { n: checkedCount })}
+            {unmatched > 0 && t("pickers.selectedUnmatched", { n: unmatched })}
           </span>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button
             variant="primary"
             disabled={checkedCount === 0}
@@ -298,7 +306,7 @@ export function UpstreamFetchDialog({
               )
             }
           >
-            添加 {checkedCount} 个
+            {t("pickers.addN", { n: checkedCount })}
           </Button>
         </>
       }
@@ -306,7 +314,7 @@ export function UpstreamFetchDialog({
       {loading ? (
         <div className="flex items-center gap-2 py-8 text-sm text-dim">
           <Spinner />
-          正在问上游要模型列表…
+          {t("pickers.askingUpstream")}
         </div>
       ) : error ? (
         <div className="space-y-3">
@@ -314,25 +322,19 @@ export function UpstreamFetchDialog({
             <CircleAlert size={13} className="icon-optical shrink-0 text-[var(--danger)]" />
             <span>{error}</span>
           </div>
-          <p className="text-[11px] leading-relaxed text-dim">
-            很多服务商没有 <span className="mono">/v1/models</span>（或者不对外开放）。这种
-            情况可以改用「从目录选」或手动添加 —— 名字填对就行，元数据随时能补。
-          </p>
+          <p className="text-[11px] leading-relaxed text-dim">{t("pickers.upstreamFail")}</p>
           <Button size="sm" onClick={() => setNonce((n) => n + 1)}>
             <RefreshCw size={12} />
-            重试
+            {t("common.retry")}
           </Button>
         </div>
       ) : (
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <span className="flex items-center gap-1.5 text-[11px] text-dim">
-              <CloudDownload size={12} className="shrink-0" />共 {rows?.length ?? 0} 个
-              {hint && (
-                <>
-                  ，元数据优先按 <span className="mono text-ink">{hint}</span> 匹配
-                </>
-              )}
+              <CloudDownload size={12} className="shrink-0" />
+              {t("pickers.totalN", { n: rows?.length ?? 0 })}
+              {hint && t("pickers.matchedBy", { hint })}
             </span>
           </div>
           <div className="mono truncate text-[10px] text-dim" title={url}>
@@ -345,7 +347,7 @@ export function UpstreamFetchDialog({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="筛选模型名"
+                placeholder={t("pickers.filterPlaceholder")}
                 className="py-1.5 pl-7 text-xs"
               />
             </div>
@@ -355,22 +357,22 @@ export function UpstreamFetchDialog({
                 checked={onlyChat}
                 onChange={(e) => setOnlyChat(e.target.checked)}
               />
-              只看对话模型
+              {t("pickers.dialogOnly")}
             </label>
           </div>
 
           <div className="flex items-center gap-3 text-[11px]">
             <button className="text-dim hover:text-ink" onClick={() => setShown(true)}>
-              全选当前 {shown.length} 个
+              {t("pickers.selectShown", { n: shown.length })}
             </button>
             <button className="text-dim hover:text-ink" onClick={() => setShown(false)}>
-              取消选择
+              {t("pickers.unselect")}
             </button>
           </div>
 
           <div className="max-h-[45vh] space-y-1 overflow-y-auto pr-1">
             {shown.length === 0 && (
-              <div className="py-6 text-center text-xs text-dim">没有符合筛选的模型</div>
+              <div className="py-6 text-center text-xs text-dim">{t("pickers.noFilterMatch")}</div>
             )}
             {shown.map((r) => {
               const i = (rows ?? []).indexOf(r);
@@ -394,13 +396,15 @@ export function UpstreamFetchDialog({
                       {r.name !== (r.label ?? r.name) && <>{r.name} · </>}
                       {r.meta ? (
                         <>
-                          {matchLabel(r.match_kind)} · {r.meta}
+                          {t(matchLabel(r.match_kind))} · {r.meta}
                           {r.context_window ? ` · ${fmtTokens(r.context_window)}` : ""}
                         </>
                       ) : (
-                        <span className="text-tone-orange">没匹配到元数据，加进去后可以手动绑</span>
+                        <span className="text-tone-orange">{t("pickers.noMetaWarn")}</span>
                       )}
-                      {r.deprecated && <span className="ml-1 text-tone-orange">已弃用</span>}
+                      {r.deprecated && (
+                        <span className="ml-1 text-tone-orange">{t("pickers.deprecated")}</span>
+                      )}
                     </span>
                   </span>
                   <CapabilityChips caps={r.capabilities} />
@@ -437,6 +441,7 @@ export function CatalogDialog({
   onClose: () => void;
   onApply: (entries: CatalogEntry[]) => void;
 }) {
+  const t = useT();
   const [recommended, setRecommended] = useState<CatalogEntry[]>([]);
   const [all, setAll] = useState<CatalogEntry[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -508,21 +513,21 @@ export function CatalogDialog({
 
   return (
     <Modal
-      title="从目录选择模型"
+      title={t("pickers.catalogTitle")}
       width={640}
       onClose={onClose}
       footer={
         <>
           <span className="mr-auto text-[11px] text-dim">
-            已选 <span className="tabular-nums text-ink">{picked.size}</span> 个
+            {t("pickers.selected", { n: picked.size })}
           </span>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button
             variant="primary"
             disabled={picked.size === 0}
             onClick={() => onApply((all ?? []).filter((e) => picked.has(e.id)))}
           >
-            添加 {picked.size} 个
+            {t("pickers.addN", { n: picked.size })}
           </Button>
         </>
       }
@@ -530,7 +535,7 @@ export function CatalogDialog({
       {loading ? (
         <div className="flex items-center gap-2 py-8 text-sm text-dim">
           <Spinner />
-          读模型目录…
+          {t("pickers.readingCatalog")}
         </div>
       ) : error ? (
         <div className="space-y-2">
@@ -538,7 +543,7 @@ export function CatalogDialog({
             <CircleAlert size={13} className="icon-optical shrink-0 text-[var(--danger)]" />
             <span>{error}</span>
           </div>
-          <p className="text-[11px] text-dim">模型页有「刷新模型元数据」按钮，拉一次目录就好。</p>
+          <p className="text-[11px] text-dim">{t("pickers.refreshCatalogHint")}</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -548,7 +553,10 @@ export function CatalogDialog({
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder={`搜索 ${providerId} 名下的全部 ${all?.length ?? 0} 个模型`}
+                placeholder={t("pickers.searchInProvider", {
+                  provider: providerId,
+                  n: all?.length ?? 0,
+                })}
                 className="py-1.5 pl-7 text-xs"
               />
             </div>
@@ -567,7 +575,9 @@ export function CatalogDialog({
                 })
               }
             >
-              {shown.length > 0 && shown.every((e) => picked.has(e.id)) ? "取消全选" : "全选"}
+              {shown.length > 0 && shown.every((e) => picked.has(e.id))
+                ? t("pickers.unselectAll")
+                : t("pickers.selectAll")}
             </Button>
           </div>
 
@@ -587,22 +597,17 @@ export function CatalogDialog({
                       : "border-edge text-dim hover:text-ink"
                   }`}
                 >
-                  {f.label} <span className="tabular-nums opacity-70">{n}</span>
+                  {t(f.label)} <span className="tabular-nums opacity-70">{n}</span>
                 </button>
               );
             })}
           </div>
 
-          {!q && (
-            <div className="text-[11px] text-dim">
-              默认勾上的是推荐模型（每个系列取最新、已弃用与 embedding / 生图不在列）。
-              搜索可以翻到全部。
-            </div>
-          )}
+          {!q && <div className="text-[11px] text-dim">{t("pickers.recommended")}</div>}
 
           <div className="max-h-[50vh] space-y-2 overflow-y-auto pr-1">
             {groups.length === 0 && (
-              <div className="py-6 text-center text-xs text-dim">没有匹配的模型</div>
+              <div className="py-6 text-center text-xs text-dim">{t("pickers.noMatch")}</div>
             )}
             {groups.map(([family, entries]) => {
               const folded = collapsed.has(family);
@@ -631,7 +636,9 @@ export function CatalogDialog({
                       onClick={() => toggleGroup(entries)}
                       className="ml-auto shrink-0 text-[11px] text-dim transition-colors hover:text-ink"
                     >
-                      {on === entries.length ? "取消本组" : "全选本组"}
+                      {on === entries.length
+                        ? t("pickers.unselectGroup")
+                        : t("pickers.selectGroup")}
                     </button>
                   </div>
                   {!folded && (
@@ -655,7 +662,9 @@ export function CatalogDialog({
                           </span>
                           <CapabilityChips caps={e.capabilities} />
                           {e.deprecated && (
-                            <span className="shrink-0 text-[10px] text-tone-orange">已弃用</span>
+                            <span className="shrink-0 text-[10px] text-tone-orange">
+                              {t("pickers.deprecated")}
+                            </span>
                           )}
                           <input
                             type="checkbox"
@@ -681,10 +690,10 @@ export function CatalogDialog({
 type CapFilter = "all" | "vision" | "tools" | "thinking";
 
 const CAP_FILTERS: { id: CapFilter; label: string }[] = [
-  { id: "all", label: "全部" },
-  { id: "vision", label: "图片" },
-  { id: "tools", label: "工具" },
-  { id: "thinking", label: "思考" },
+  { id: "all", label: "pickers.cap.all" },
+  { id: "vision", label: "pickers.cap.vision" },
+  { id: "tools", label: "pickers.cap.tools" },
+  { id: "thinking", label: "pickers.cap.thinking" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -708,6 +717,7 @@ export function MetaSearchDialog({
   onClose: () => void;
   onPick: (hit: CatalogHit) => void;
 }) {
+  const t = useT();
   const [query, setQuery] = useState(initial ?? "");
   const [hits, setHits] = useState<CatalogHit[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -739,7 +749,7 @@ export function MetaSearchDialog({
       title={title}
       width={540}
       onClose={onClose}
-      footer={<Button onClick={onClose}>取消</Button>}
+      footer={<Button onClick={onClose}>{t("common.cancel")}</Button>}
     >
       <div className="relative mb-2">
         {loading ? (
@@ -754,14 +764,13 @@ export function MetaSearchDialog({
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜模型名或 ID，如 deepseek-v4、claude-sonnet"
+          placeholder={t("pickers.searchPlaceholder")}
           className="py-1.5 pl-7 text-xs"
         />
       </div>
       <p className="mb-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-dim">
         <TriangleAlert size={12} className="icon-optical shrink-0 text-tone-orange" />
-        元数据决定上下文窗口、能力与定价。中转站的模型名往往与目录 id 不同，选对那一行
-        比名字看着像更重要。
+        {t("pickers.searchHint")}
       </p>
       {error && <div className="mb-2 text-xs text-[var(--danger)]">{error}</div>}
       <div className="max-h-[45vh] space-y-1 overflow-y-auto pr-1">
@@ -779,11 +788,15 @@ export function MetaSearchDialog({
               </span>
             </span>
             <CapabilityChips caps={h.capabilities} />
-            {h.deprecated && <span className="shrink-0 text-[10px] text-tone-orange">已弃用</span>}
+            {h.deprecated && (
+              <span className="shrink-0 text-[10px] text-tone-orange">
+                {t("pickers.deprecated")}
+              </span>
+            )}
           </button>
         ))}
         {!loading && query.trim() && hits.length === 0 && !error && (
-          <div className="py-6 text-center text-xs text-dim">目录里没有匹配的条目</div>
+          <div className="py-6 text-center text-xs text-dim">{t("pickers.catalogEmpty")}</div>
         )}
       </div>
     </Modal>
