@@ -114,7 +114,7 @@ function UpdateCard() {
                   {update.kind === "downloading"
                     ? update.total
                       ? `${mb(update.done)} / ${mb(update.total)}`
-                      : `已下载 ${mb(update.done)}`
+                      : t("about.downloaded", { size: mb(update.done) })
                     : update.kind === "installing"
                       ? t("about.installing")
                       : t("about.restarting")}

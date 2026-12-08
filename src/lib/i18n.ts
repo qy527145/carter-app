@@ -18,10 +18,10 @@
 //
 // ## 范围
 //
-// 覆盖应用外壳：侧栏、设置导航、命令面板、空会话与输入框提示、外观页。
-// 会话内容、模型提示词、以及接入/能力两组的设置页（渠道、模型、连接器、技能…）
-// 仍然只有中文 —— 那些是说明性长文，逐条翻译会丢掉语气，需要单独一轮校对，
-// 不能顺手塞进这里。
+// 覆盖应用外壳（侧栏、设置导航、命令面板、空会话与输入框提示）与全部设置页，
+// 包括接入/能力两组里的渠道、模型、连接器、技能、定时任务、判定与语音。
+// 会话内容、模型提示词、以及后端返回的错误原文不在词典里 —— 那些是运行时数据，
+// 由各自的来源决定语言。
 
 import { useCallback } from "react";
 import { useStore } from "../store";
@@ -739,6 +739,11 @@ const DICT: Record<string, readonly [string, string]> = {
     "输入框右下角的麦克风把录到的话转成文字，追加到当前草稿末尾。转写走你自己配的 OpenAI 兼容接口 —— 音频只从这台机器直接发到下面这个地址，本应用不中转、不落盘。留空即关闭，输入框上不会出现麦克风。",
     "The microphone in the composer turns speech into text and appends it to the draft. Transcription uses the OpenAI-compatible endpoint you configure here — audio goes straight from this machine to that address; the app never relays or stores it. Leave blank to turn it off and hide the microphone.",
   ],
+  "mem.you": ["你", "You"],
+  "mem.assistant": ["助理", "Assistant"],
+  "mem.report": ["汇报", "Report"],
+  "mem.episode": ["第 {n} 期 · {time}", "Episode {n} · {time}"],
+  "mem.archiveMissing": ["这一期的存档读不出来。", "This episode’s archive could not be read."],
   "voice.endpoint": ["转写接口", "Transcription endpoint"],
   "voice.baseUrl": ["接口地址", "Endpoint URL"],
   "voice.baseHintResolved": [
@@ -760,6 +765,10 @@ const DICT: Record<string, readonly [string, string]> = {
   "voice.ok": ["接口可用", "Endpoint works"],
   "voice.fail": ["没通", "Failed"],
   "voice.sample": ["样本转写回来：", "Sample transcribed as: "],
+  "voice.sampleBoth": [
+    "样本说的是「{expected}」，转写回来「{actual}」",
+    "The sample says “{expected}” and was transcribed as “{actual}”",
+  ],
   "voice.emptySample": [
     "服务正常应答。样本是一段提示音，识别为空是正常的 —— 真正的校对点一下输入框上的麦克风。",
     "The service answered correctly. The sample is a short tone, so an empty transcript is expected — use the microphone in the composer for a real check.",
@@ -914,6 +923,7 @@ const DICT: Record<string, readonly [string, string]> = {
     "有新版 {v}（{asset}，{size}）",
     "Version {v} available ({asset}, {size})",
   ],
+  "about.downloaded": ["已下载 {size}", "Downloaded {size}"],
   "about.installing": ["正在安装", "Installing"],
   "about.restarting": ["即将重启", "Restarting"],
   "about.updateTo": ["更新到 {v}", "Update to {v}"],

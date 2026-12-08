@@ -328,6 +328,7 @@ function MemoryRow({ m }: { m: AssistantMemory }) {
 
 /** 一期的纪要；点开看那一期的原话（往期存档）。 */
 function EpisodeRow({ e }: { e: AssistantEpisode }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<{ who: string; text: string }[] | null>(null);
   const toggle = () => {
@@ -339,7 +340,7 @@ function EpisodeRow({ e }: { e: AssistantEpisode }) {
           setLines(
             msgs
               .map((m) => ({
-                who: m.role === "user" ? "你" : "助理",
+                who: m.role === "user" ? t("mem.you") : t("mem.assistant"),
                 text: m.blocks
                   .filter((b) => b.kind === "text")
                   .map((b) => (b as { text: string }).text)
@@ -349,7 +350,7 @@ function EpisodeRow({ e }: { e: AssistantEpisode }) {
               .filter((l) => l.text)
               .map((l) =>
                 l.text.startsWith("【助理汇报】") || l.text.startsWith("【新事件】")
-                  ? { who: "汇报", text: l.text }
+                  ? { who: t("mem.report"), text: l.text }
                   : l,
               ),
           ),
@@ -371,7 +372,7 @@ function EpisodeRow({ e }: { e: AssistantEpisode }) {
           className="shrink-0 text-dim"
           title={`${fullTime(e.started_at)} ~ ${fullTime(e.ended_at)}`}
         >
-          第 {e.number} 期 · {relTime(e.ended_at)}
+          {t("mem.episode", { n: e.number, time: relTime(e.ended_at) })}
         </span>
         <span className="min-w-0 flex-1 whitespace-pre-wrap text-ink/80">{e.summary}</span>
       </button>
@@ -380,7 +381,7 @@ function EpisodeRow({ e }: { e: AssistantEpisode }) {
           {lines === null ? (
             <Loading />
           ) : lines.length === 0 ? (
-            <div className="text-dim">这一期的存档读不出来。</div>
+            <div className="text-dim">{t("mem.archiveMissing")}</div>
           ) : (
             lines.map((l, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: 存档只读，同一句话可以重复出现

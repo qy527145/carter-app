@@ -90,16 +90,9 @@ export function VoicePage() {
                 className="mono"
               />
               <span className="mt-1 block text-[11px] text-dim/80">
-                {resolved ? (
-                  <>
-                    会请求 <span className="mono">{resolved}</span>
-                    <br />
-                    地址写到 <span className="mono">/v1</span> 为止即可； 已经填了{" "}
-                    <span className="mono">/audio/transcriptions</span> 就原样用。
-                  </>
-                ) : (
-                  t("voice.baseHint", { url: "{地址}" })
-                )}
+                {resolved
+                  ? t("voice.baseHintResolved", { url: resolved })
+                  : t("voice.baseHint", { url: "…" })}
               </span>
             </label>
             <label className="block">
@@ -175,14 +168,9 @@ function TestResult({ outcome }: { outcome: SttTestOutcome }) {
       <div className="mono mt-0.5 break-all text-dim">{outcome.endpoint}</div>
       {ok ? (
         <div className="mt-1">
-          {outcome.text ? (
-            <>
-              样本说的是「<span className="text-ink">{outcome.sample_text}</span>
-              」，转写回来「<span className="text-ink">{outcome.text}</span>」
-            </>
-          ) : (
-            "服务正常应答，但没认出样本里的话。地址和密钥是通的，识别效果点输入框上的麦克风再看。"
-          )}
+          {outcome.text
+            ? t("voice.sampleBoth", { expected: outcome.sample_text, actual: outcome.text })
+            : t("voice.emptySample")}
         </div>
       ) : (
         <div className="mt-1 whitespace-pre-wrap">{outcome.error}</div>
