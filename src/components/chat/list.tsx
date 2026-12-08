@@ -12,6 +12,7 @@ import {
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { getAssistantEpisode, newAssistantEpisode, sendAssistantBriefing } from "../../lib/api";
 import { fullTime } from "../../lib/format";
+import { useT } from "../../lib/i18n";
 import { displayName, modelTitle, useModelCatalog } from "../../lib/modelLabel";
 import { useSecretaryName } from "../../lib/secretaryName";
 import { ASSISTANT_CHAT_ID, fork, regenerate, retryReply } from "../../lib/sessionOps";
@@ -431,6 +432,7 @@ function AssistantTabs() {
 }
 
 function EmptyState() {
+  const t = useT();
   const modelRef = useStore((s) => s.modelRef);
   const models = useModelCatalog();
   return (
@@ -438,17 +440,18 @@ function EmptyState() {
       <div className="mb-5 flex size-11 items-center justify-center rounded-xl bg-ink text-[var(--accent-contrast)]">
         <Bot size={22} />
       </div>
-      <div className="mb-1.5 text-[22px] font-semibold tracking-tight">开始一段对话</div>
+      <div className="mb-1.5 text-[22px] font-semibold tracking-tight">{t("chat.emptyTitle")}</div>
       <div className="text-sm text-dim">
         {modelRef ? (
           <>
-            当前模型 {/* 悬停给出实际请求名与 meta —— 与输入框下方那处同一个写法。 */}
+            {t("chat.currentModel")}{" "}
+            {/* 悬停给出实际请求名与 meta —— 与输入框下方那处同一个写法。 */}
             <span className="mono text-ink" title={modelTitle(modelRef, models)}>
               {displayName(modelRef, models)}
             </span>
           </>
         ) : (
-          "发条消息就能开始。"
+          t("chat.emptyHint")
         )}
       </div>
     </div>

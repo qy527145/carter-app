@@ -42,6 +42,7 @@ import {
 } from "../lib/api";
 import { landFlight } from "../lib/flight";
 import { fmtTokens, shortenPath } from "../lib/format";
+import { useT } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 import { displayName, modelTitle, useModelCatalog } from "../lib/modelLabel";
 import { contextSummary, formatContext, parseContexts } from "../lib/promptContext";
@@ -224,6 +225,7 @@ function tokenStartAt(text: string, caret: number): number {
 }
 
 export function Composer() {
+  const t = useT();
   const [text, setText] = useState("");
   // 语音输入：只有在设置里配了转写接口时才露出麦克风（见 core 的 `stt.rs`）。
   const sttReady = useStore((s) => Boolean(s.settings?.stt_base_url?.trim()));
@@ -732,17 +734,17 @@ export function Composer() {
               style={{ textIndent: indent }}
               placeholder={
                 opening
-                  ? "正在开一条新对话…"
+                  ? t("composer.opening")
                   : !connected
-                    ? "会话未就绪 —— 点「新对话」开始"
+                    ? t("composer.notReady")
                     : pendingAsk
-                      ? "请先回答上面的问题"
+                      ? t("composer.answerFirst")
                       : command
-                        ? commandRow?.argument_hint || "接着写，Enter 执行"
+                        ? commandRow?.argument_hint || t("composer.commandHint")
                         : contexts.length > 0
-                          ? "想补充点什么？也可以直接按 Enter 交给卡特"
+                          ? t("composer.extra")
                           : busy
-                            ? "可以接着说：Enter 补充，⌘/Ctrl+Enter 打断并先处理"
+                            ? t("composer.busy")
                             : sessionId === ops.ASSISTANT_CHAT_ID
                               ? "告诉助理要盯什么、什么事可以替你做，或回答它的问题"
                               : "输入消息   / 命令   @ 引用文件/目录   可直接粘贴图片"
@@ -774,10 +776,10 @@ export function Composer() {
                 disabled={transcribing}
                 title={
                   recording
-                    ? "结束录音并转成文字"
+                    ? t("composer.voiceStop")
                     : transcribing
-                      ? "正在转写…"
-                      : "语音输入（点一下开始，再点一下结束）"
+                      ? t("composer.voiceBusy")
+                      : t("composer.voice")
                 }
                 className={`rounded-full p-2 transition-colors ${
                   recording
