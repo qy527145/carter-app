@@ -250,6 +250,7 @@ pub fn run() {
             delete_project,
             search_sessions,
             export_session,
+            usage_summary,
             // 渠道 / 模型 / 协议
             list_channels,
             get_provider_detail,

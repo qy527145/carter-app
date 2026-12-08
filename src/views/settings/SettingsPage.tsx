@@ -10,6 +10,7 @@
 import {
   Brain,
   Cable,
+  ChartColumn,
   ChevronLeft,
   Clock,
   Cpu,
@@ -41,6 +42,7 @@ import { SchedulesPage } from "./SchedulesPage";
 import { SessionsPage } from "./SessionsPage";
 import { SkillsPage } from "./SkillsPage";
 import { ToolsPage } from "./ToolsPage";
+import { UsagePage } from "./UsagePage";
 
 // 分组：按「多久来一次」排 —— 接入（第一次配好就很少动）、能力（时常调）、
 // 数据（翻记录）、应用本身。组标题让十一项不再是一长串平铺。
@@ -70,6 +72,7 @@ export const GROUPS = [
       { id: "memory", label: "记忆", icon: Brain },
       { id: "changes", label: "变更", icon: FileDiff },
       { id: "captures", label: "报文", icon: Radio },
+      { id: "usage", label: "用量", icon: ChartColumn },
     ],
   },
   {
@@ -202,6 +205,7 @@ export function SettingsPage() {
           {tab === "schedules" && <SchedulesPage />}
           {tab === "changes" && <ChangesPage />}
           {tab === "captures" && <CapturesPage />}
+          {tab === "usage" && <UsagePage />}
           {tab === "skills" && <SkillsPage />}
           {tab === "mcp" && <McpPage />}
           {tab === "sessions" && <SessionsPage />}

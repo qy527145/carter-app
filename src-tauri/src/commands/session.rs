@@ -373,3 +373,12 @@ pub(crate) fn export_session(session_id: String, format: String) -> Result<Strin
     std::fs::write(&path, content).map_err(|e| format!("写 {} 失败：{e}", path.display()))?;
     Ok(path.to_string_lossy().to_string())
 }
+
+/// 用量页：最近 `days` 天的账，按天与按模型两组。
+///
+/// 读的是 `usage/log.jsonl`（每轮一行），文件按上限滚动清理，一次读几十 KB 到
+/// 几 MB，同步读完即可。
+#[tauri::command]
+pub(crate) fn usage_summary(days: u32) -> carter_app_core::usage::UsageSummary {
+    carter_app_core::usage::summary(days, carter_app_core::protocol::now_ms())
+}

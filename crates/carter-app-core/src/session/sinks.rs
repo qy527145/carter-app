@@ -44,7 +44,7 @@ impl UiSink for TxSink {
                 let view = UsageView::from(&usage);
                 // 先落一笔累计账再往界面送：事件不回放，切走再回来时
                 // `create_session` 靠这份文件把底栏的统计补回来（见 `usage.rs`）。
-                if let Err(e) = crate::usage::record(&self.session_id, &view, cost) {
+                if let Err(e) = crate::usage::record(&self.session_id, &model, &view, cost) {
                     tracing::warn!(error = %e, "累计用量写不进 usage/，这一轮的账先丢着");
                 }
                 SessionEvent::TurnUsage {

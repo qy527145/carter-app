@@ -338,6 +338,27 @@ export function searchSessions(query: string): Promise<SearchHit[]> {
   return invoke<SearchHit[]>("search_sessions", { query });
 }
 
+/**
+ * 用量页的账：最近 `days` 天，按天与按模型两组（见 core 的 `usage.rs::summary`）。
+ *
+ * 数据来自 `usage/log.jsonl` —— 每轮一行，带时间与模型。旧版本记的轮次没有这一行，
+ * 所以这里的合计可能小于各会话底栏上那些数之和。
+ */
+export type DayCost = { day: string; cost: number; tokens: number };
+export type ModelCost = { model: string; cost: number; tokens: number; turns: number };
+export type UsageSummary = {
+  days: DayCost[];
+  models: ModelCost[];
+  total_cost: number;
+  total_tokens: number;
+  turns: number;
+  sessions: number;
+};
+
+export function usageSummary(days: number): Promise<UsageSummary> {
+  return invoke<UsageSummary>("usage_summary", { days });
+}
+
 /** 导出到下载目录，返回写出的绝对路径。 */
 export function exportSession(
   sessionId: string,
