@@ -93,6 +93,7 @@ const DICT: Record<string, readonly [string, string]> = {
   ],
   "composer.voiceStop": ["结束录音并转成文字", "Stop and transcribe"],
   "composer.voiceBusy": ["正在转写…", "Transcribing…"],
+  "common.retry": ["重试", "Retry"],
   "common.save": ["保存", "Save"],
   "common.saving": ["保存中…", "Saving…"],
   "common.cancel": ["取消", "Cancel"],

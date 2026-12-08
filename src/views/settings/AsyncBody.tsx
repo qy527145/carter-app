@@ -18,6 +18,7 @@ export function AsyncBody<T>({
   empty: ReactNode;
   children: (data: T) => ReactNode;
 }) {
+  const t = useT();
   // 只有第一次（手里还没数据）才显示转圈；重拉期间留着旧数据，
   // 否则点一下「设为默认」整张列表就闪成转圈再弹回来。
   if (state.loading && state.data === null) return <Loading />;
@@ -28,7 +29,7 @@ export function AsyncBody<T>({
         kind="error"
         action={
           <Button size="sm" variant="secondary" onClick={state.reload}>
-            重试
+            {t("common.retry")}
           </Button>
         }
       >
