@@ -6,6 +6,7 @@
 import { ChevronDown, Kanban, ListChecks, Target, X } from "lucide-react";
 import { useState } from "react";
 
+import { useT } from "../lib/i18n";
 import { CONTEXT_LABEL, type PromptContext } from "../lib/promptContext";
 import { Collapse } from "./ui/Panel";
 
@@ -23,6 +24,7 @@ export function ContextChip({
   /** 给了才显示移除按钮：发出去的那枚不能再改。 */
   onRemove?: () => void;
 }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const { icon: Icon, tone } = LOOK[context.kind];
   return (
@@ -35,7 +37,7 @@ export function ContextChip({
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          title={open ? "收起" : "看看卡特会收到什么"}
+          title={open ? t("ctxchip.collapse") : t("ctxchip.peek")}
           className="carter-press flex min-w-0 items-center gap-1.5 rounded-lg py-1 pl-1 pr-2 text-left"
         >
           <span className={`flex size-5 shrink-0 items-center justify-center rounded-md ${tone}`}>
@@ -52,8 +54,8 @@ export function ContextChip({
           <button
             type="button"
             onClick={onRemove}
-            title="移除"
-            aria-label="移除这段上下文"
+            title={t("common.remove")}
+            aria-label={t("ctxchip.removeAria")}
             className="mr-1 shrink-0 rounded p-0.5 text-dim transition-colors hover:bg-ink/10 hover:text-ink"
           >
             <X size={12} />

@@ -21,6 +21,7 @@
 
 import { LoaderCircle } from "lucide-react";
 import { fmtTokens } from "../lib/format";
+import { useT } from "../lib/i18n";
 import * as ops from "../lib/sessionOps";
 import { useStore } from "../store";
 import { Button } from "./ui/Button";
@@ -48,6 +49,7 @@ type Row = {
 };
 
 export function ContextPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useT();
   const context = useStore((s) => s.context);
   const compacting = useStore((s) => s.compacting);
   const sessionId = useStore((s) => s.sessionId);
@@ -71,9 +73,9 @@ export function ContextPanel({ open, onClose }: { open: boolean; onClose: () => 
 
   const rows: Row[] = [
     ...parts.map((p) => ({ id: p.id, label: p.label, tokens: p.tokens })),
-    { id: "messages", label: "消息", tokens: messages },
-    ...(buffer > 0 ? [{ id: "buffer", label: "自动压缩缓冲", tokens: buffer, muted: true }] : []),
-    { id: "free", label: "空闲", tokens: free, muted: true },
+    { id: "messages", label: t("ctx.messages"), tokens: messages },
+    ...(buffer > 0 ? [{ id: "buffer", label: t("ctx.buffer"), tokens: buffer, muted: true }] : []),
+    { id: "free", label: t("ctx.free"), tokens: free, muted: true },
   ].filter((r) => r.tokens > 0);
 
   // 条是**位置**的：用掉的 → 到触发线为止的空闲 → 触发线之上的缓冲带。
@@ -100,17 +102,21 @@ export function ContextPanel({ open, onClose }: { open: boolean; onClose: () => 
 
   return (
     <Modal
-      title="上下文"
+      title={t("ctx.title")}
       onClose={onClose}
       width={620}
       footer={
         <div className="flex w-full items-center gap-3">
           <span className="min-w-0 flex-1 text-[11px] leading-relaxed text-dim">
             {window <= 0
-              ? "这个模型没有声明上下文窗口，无法计算占比。"
+              ? t("ctx.noWindow")
               : auto
-                ? `占用超过 ${line}%（${fmtTokens(threshold)}）时自动压缩，缓冲带 ${fmtTokens(reserve)}。`
-                : "自动压缩已关闭（设置 → 模型），超出窗口后上游会直接拒答。"}
+                ? t("ctx.autoOn", {
+                    line,
+                    threshold: fmtTokens(threshold),
+                    reserve: fmtTokens(reserve),
+                  })
+                : t("ctx.autoOff")}
           </span>
           <Button
             variant="secondary"
@@ -118,13 +124,13 @@ export function ContextPanel({ open, onClose }: { open: boolean; onClose: () => 
             onClick={() => sessionId && ops.compact(sessionId)}
           >
             {compacting ? <LoaderCircle size={13} className="animate-spin" /> : null}
-            {compacting ? "压缩中…" : "立即压缩"}
+            {compacting ? t("ctx.compacting") : t("ctx.compactNow")}
           </Button>
         </div>
       }
     >
       {!context || window <= 0 ? (
-        <p className="py-8 text-center text-xs text-dim">还没有可显示的上下文数据。</p>
+        <p className="py-8 text-center text-xs text-dim">{t("ctx.empty")}</p>
       ) : (
         <div className="flex flex-col gap-5">
           <Headline used={used} window={window} />
@@ -132,13 +138,13 @@ export function ContextPanel({ open, onClose }: { open: boolean; onClose: () => 
           <CategoryTable rows={rows} pct={pct} />
           {memoryFiles.length > 0 && (
             <ItemList
-              title="记忆文件"
-              hint="CARTER.md / AGENTS.md / 全局 facts 与 profile"
+              title={t("ctx.memoryFiles")}
+              hint={t("ctx.memoryFilesHint")}
               items={memoryFiles}
             />
           )}
           {skills.length > 0 && (
-            <ItemList title="技能" hint="只有名字与一句话说明常驻，正文按需加载" items={skills} />
+            <ItemList title={t("ctx.skills")} hint={t("ctx.skillsHint")} items={skills} />
           )}
         </div>
       )}
@@ -147,13 +153,14 @@ export function ContextPanel({ open, onClose }: { open: boolean; onClose: () => 
 }
 
 function Headline({ used, window }: { used: number; window: number }) {
+  const t = useT();
   const ratio = Math.min(1, used / window);
   return (
     <div className="flex items-baseline gap-2">
       {/* 面板里唯一的「大数」：占比。其余都是它的注脚。 */}
       <span className="text-[28px] font-semibold leading-none">{Math.round(ratio * 100)}%</span>
       <span className="text-xs text-dim">
-        已用 {fmtTokens(used)} / {fmtTokens(window)} tokens
+        {t("ctx.used", { used: fmtTokens(used), window: fmtTokens(window) })}
       </span>
     </div>
   );
@@ -196,13 +203,14 @@ function StackedBar({
 }
 
 function CategoryTable({ rows, pct }: { rows: Row[]; pct: (tokens: number) => string }) {
+  const t = useT();
   return (
     <table className="w-full border-collapse text-xs">
       <thead>
         <tr className="border-b border-edge text-[10px] uppercase tracking-wide text-dim">
-          <th className="py-1.5 text-left font-medium">类目</th>
+          <th className="py-1.5 text-left font-medium">{t("ctx.colCategory")}</th>
           <th className="w-24 py-1.5 text-right font-medium">tokens</th>
-          <th className="w-16 py-1.5 text-right font-medium">占比</th>
+          <th className="w-16 py-1.5 text-right font-medium">{t("ctx.colShare")}</th>
         </tr>
       </thead>
       <tbody>

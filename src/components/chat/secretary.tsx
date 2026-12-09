@@ -22,6 +22,7 @@ import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { answerAssistantEscalation } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { useSecretaryName } from "../../lib/secretaryName";
 import { openAssistantDesk, openTicketBoard } from "../../lib/sessionOps";
@@ -119,6 +120,7 @@ function Inline({ children, onClick }: { children: React.ReactNode; onClick: () 
  * 「看详情」里是任务、验收、它报的结果和核对过的证据。
  */
 export function CompletionTurn({ text, ticketId }: { text: string; ticketId: string }) {
+  const t = useT();
   const [detail, setDetail] = useState(false);
   const rest = text.slice(REPORT_MARK.length);
   const cut = rest.indexOf("\n");
@@ -128,6 +130,7 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
   const summary = (dcut < 0 ? after : after.slice(0, dcut)).trim();
   const details = dcut < 0 ? "" : after.slice(dcut + DETAILS_MARK.length).trim();
   const ticketLabel = title.split(" · ").slice(1).join(" · ");
+  // 标题由后端按中文模板写成（「这件不用做 · #3 …」），这里只认前缀决定配色。
   const dropped = title.startsWith("这件不用做");
   return (
     <div className="rounded-xl border border-edge bg-card px-3.5 py-3">
@@ -147,13 +150,13 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
           <>
             {details && (
               <Inline onClick={() => setDetail(true)}>
-                看详情
+                {t("sec.seeDetail")}
                 <ChevronRight size={11} />
               </Inline>
             )}
             <Inline onClick={() => void openTicketBoard(ticketId)}>
               <ListChecks size={11} />
-              工单
+              {t("chat.ticket.badge")}
             </Inline>
           </>
         }
@@ -177,7 +180,7 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
                 }}
               >
                 <ListChecks size={12} />
-                在工单列表里看这张
+                {t("sec.openInTickets")}
               </Button>
             </div>
           </div>
@@ -190,6 +193,7 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
 
 /** 秘书的请示卡片。 */
 export function EscalationTurn({ id, fallback }: { id: string; fallback: string }) {
+  const t = useT();
   const e = useStore((s) => s.assistant?.escalations?.find((x) => x.id === id));
   const [picked, setPicked] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -201,7 +205,7 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
       <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5 text-sm text-dim">
         <div className="mb-1 flex items-center gap-1.5 text-xs font-medium">
           <HandHelping size={12} />
-          {name}的请示
+          {t("sec.escalationTitle", { name })}
         </div>
         <div className="whitespace-pre-wrap break-words">{fallback}</div>
       </div>
@@ -215,7 +219,7 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
     setBusy(true);
     answerAssistantEscalation(e.id, picked, said || null)
       .then(() => {
-        toastOk(`已经交给${name}，它会转达给工单`);
+        toastOk(t("sec.handedOver", { name }));
         setPicked(null);
         setText("");
       })
@@ -242,11 +246,11 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
       <CardHead
         tone={open ? "orange" : "dim"}
         icon={<HandHelping size={12} className="shrink-0" />}
-        title={`${open ? "等你拍板" : e.status === "answered" ? "你已拍板" : "已不再等待"} · ${e.ticket_label}`}
+        title={`${t(open ? "sec.statusOpen" : e.status === "answered" ? "sec.statusAnswered" : "sec.statusClosed")} · ${e.ticket_label}`}
         action={
           e.ticket && (
             <Inline onClick={() => void openAssistantDesk(e.ticket)}>
-              来龙去脉
+              {t("chat.ticket.detail")}
               <ArrowUpRight size={11} />
             </Inline>
           )
@@ -257,10 +261,10 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
           {e.brief.situation}
         </p>
         <p className="rounded-lg bg-tone-orange/[0.06] px-2.5 py-1.5 whitespace-pre-wrap break-words leading-relaxed">
-          <span className="text-[11px] text-dim">我的建议 </span>
+          <span className="text-[11px] text-dim">{t("sec.myProposal")} </span>
           <span className="font-medium text-ink">{e.brief.proposal}</span>
         </p>
-        <p className="text-[11px] text-dim">你不管的话：{e.brief.if_silent}</p>
+        <p className="text-[11px] text-dim">{t("sec.ifYouIgnore", { text: e.brief.if_silent })}</p>
       </div>
       {open ? (
         <div className="mt-2 space-y-1.5">
@@ -279,7 +283,9 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
                 >
                   {picked === o.id && <Check size={11} className="shrink-0" />}
                   <span className="max-w-[28rem] truncate">{o.label}</span>
-                  {o.risky && <span className="text-[10px] opacity-70">不可逆</span>}
+                  {o.risky && (
+                    <span className="text-[10px] opacity-70">{t("sec.irreversible")}</span>
+                  )}
                 </Button>
               ))}
             </div>
@@ -292,7 +298,7 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
                 if (isImeComposing(ev)) return;
                 if (ev.key === "Enter") send();
               }}
-              placeholder={picked ? "可以再补一句（可选）" : "或者直接说你的决定"}
+              placeholder={picked ? t("sec.noteOptional") : t("sec.orDecide")}
               className="text-xs"
             />
             <Button
@@ -301,12 +307,16 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
               disabled={busy || (!picked && !text.trim())}
               onClick={send}
             >
-              交给{name}
+              {t("sec.handOver", { name })}
             </Button>
           </div>
         </div>
       ) : (
-        answered && <div className="mt-2 text-[11px] text-dim">你的批示：{answered}</div>
+        answered && (
+          <div className="mt-2 text-[11px] text-dim">
+            {t("sec.yourDecision", { text: answered })}
+          </div>
+        )
       )}
     </div>
   );
@@ -314,6 +324,7 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
 
 /** 秘书的定期简报。 */
 export function BriefingTurn({ text }: { text: string }) {
+  const t = useT();
   const name = useSecretaryName();
   const mark = text.startsWith(LEGACY_BRIEFING_MARK) ? LEGACY_BRIEFING_MARK : BRIEFING_MARK;
   const rest = text.slice(mark.length);
@@ -325,10 +336,10 @@ export function BriefingTurn({ text }: { text: string }) {
       <CardHead
         tone="blue"
         icon={<Megaphone size={12} className="shrink-0" />}
-        title={`${name}的简报 · ${title}`}
+        title={t("sec.briefingTitle", { name, title })}
         action={
           <Inline onClick={() => void openAssistantDesk()}>
-            看{name}在做什么
+            {t("assistant.watch", { name })}
             <ArrowUpRight size={11} />
           </Inline>
         }
@@ -340,6 +351,7 @@ export function BriefingTurn({ text }: { text: string }) {
 
 /** 老版本留在历史里的工单汇报：只读，一条安静的记录。 */
 export function LegacyReportTurn({ title, body }: { title: string; body: string }) {
+  const t = useT();
   const name = useSecretaryName();
   return (
     <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
@@ -349,7 +361,7 @@ export function LegacyReportTurn({ title, body }: { title: string; body: string 
         title={title}
         action={
           <Inline onClick={() => void openAssistantDesk()}>
-            看{name}在做什么
+            {t("assistant.watch", { name })}
             <ArrowUpRight size={11} />
           </Inline>
         }
