@@ -29,6 +29,7 @@ import {
 } from "../../lib/api";
 import { launchFlight, leaveMain } from "../../lib/flight";
 import { fullTime, relTime } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { useModelCatalog } from "../../lib/modelLabel";
 import { useSecretaryName } from "../../lib/secretaryName";
 import { openSecretaryChatWithDraft } from "../../lib/sessionOps";
@@ -76,9 +77,15 @@ export function SourcesSection({
         toastOk(
           s.state.baselined
             ? n > 0
-              ? `「${s.name}」有 ${n} 条新事件，已交给评估`
-              : `「${s.name}」没有新事件`
-            : `「${s.name}」已记下现状，之后出现的新行才算事件`,
+              ? tr(
+                  `「${s.name}」有 ${n} 条新事件，已交给评估`,
+                  `"${s.name}" has ${n} new events, handed to evaluation`,
+                )
+              : tr(`「${s.name}」没有新事件`, `"${s.name}" has no new events`)
+            : tr(
+                `「${s.name}」已记下现状，之后出现的新行才算事件`,
+                `"${s.name}" recorded the current state; only new lines count as events`,
+              ),
         ),
       )
       .catch(toastError)
@@ -87,16 +94,18 @@ export function SourcesSection({
 
   return (
     <Section
-      title="观察源"
+      title={tr("观察源", "Sources")}
       action={
         <Button size="sm" onClick={() => setEditing(null)}>
           <Plus size={12} />
-          添加
+          {tr("添加", "Add")}
         </Button>
       }
     >
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
-        <span className="shrink-0 text-[11px] text-dim">没有现成命令？从模板开始：</span>
+        <span className="shrink-0 text-[11px] text-dim">
+          {tr("没有现成命令？从模板开始：", "No command handy? Start from a template:")}
+        </span>
         {SOURCE_TEMPLATES.map((t) => (
           <button
             key={t.id}
@@ -109,14 +118,19 @@ export function SourcesSection({
           </button>
         ))}
         <span className="text-[10px] text-dim/70">
-          会带一段话去找{name}，它先把命令和真实输出摆给你看
+          {tr(
+            `会带一段话去找${name}，它先把命令和真实输出摆给你看`,
+            `This opens a chat with ${name}, which shows you the command and its real output first`,
+          )}
         </span>
       </div>
 
       {sources.length === 0 ? (
         <EmptyState>
-          还没有观察源。点上面的模板，或者直接写一条命令 —— 它的输出里每出现一行新的，
-          就是一件可能要处理的事。
+          {tr(
+            "还没有观察源。点上面的模板，或者直接写一条命令 —— 它的输出里每出现一行新的，就是一件可能要处理的事。",
+            "No sources yet. Pick a template above or write a command — every new line it prints is something that may need handling.",
+          )}
         </EmptyState>
       ) : (
         <div className="space-y-2">
@@ -130,27 +144,40 @@ export function SourcesSection({
                   <span className="truncate text-sm font-medium text-ink">{s.name}</span>
                   <Badge>{minutesLabel(s.every_minutes)}</Badge>
                   {urgent && s.enabled && !s.trigger.trim() && (
-                    <Badge tone="blue" title="有工单在等这个来源的回复，检查得更勤">
-                      加密检查
+                    <Badge
+                      tone="blue"
+                      title={tr(
+                        "有工单在等这个来源的回复，检查得更勤",
+                        "A ticket is waiting on this source, so it is checked more often",
+                      )}
+                    >
+                      {tr("加密检查", "Faster checks")}
                     </Badge>
                   )}
-                  {!s.enabled && <Badge tone="orange">已停用</Badge>}
-                  {checking && <Badge tone="blue">检查中</Badge>}
+                  {!s.enabled && <Badge tone="orange">{tr("已停用", "Disabled")}</Badge>}
+                  {checking && <Badge tone="blue">{tr("检查中", "Checking")}</Badge>}
                   <span className="ml-auto flex shrink-0 items-center gap-1">
                     <Switch
-                      label={`${s.enabled ? "停用" : "启用"} ${s.name}`}
+                      label={tr(
+                        `${s.enabled ? "停用" : "启用"} ${s.name}`,
+                        `${s.enabled ? "Disable" : "Enable"} ${s.name}`,
+                      )}
                       checked={s.enabled}
                       onChange={(enabled) =>
                         saveAssistantSource({ ...s, enabled }).catch(toastError)
                       }
                     />
-                    <IconButton title="立即检查" disabled={checking} onClick={() => poll(s)}>
+                    <IconButton
+                      title={tr("立即检查", "Check now")}
+                      disabled={checking}
+                      onClick={() => poll(s)}
+                    >
                       <RefreshCw size={12} />
                     </IconButton>
-                    <IconButton title="编辑" onClick={() => setEditing(s)}>
+                    <IconButton title={tr("编辑", "Edit")} onClick={() => setEditing(s)}>
                       <Pencil size={12} />
                     </IconButton>
-                    <IconButton title="删除" onClick={() => setConfirming(s)}>
+                    <IconButton title={tr("删除", "Delete")} onClick={() => setConfirming(s)}>
                       <Trash size={12} />
                     </IconButton>
                   </span>
@@ -161,7 +188,10 @@ export function SourcesSection({
                 {s.trigger.trim() !== "" && (
                   <div
                     className="mono truncate text-[11px] text-dim"
-                    title="触发命令：它每吐一行就让这个来源立刻查一次"
+                    title={tr(
+                      "触发命令：它每吐一行就让这个来源立刻查一次",
+                      "Trigger command: every line makes this source check right away",
+                    )}
                   >
                     ⚡ {s.trigger}
                   </div>
@@ -169,14 +199,20 @@ export function SourcesSection({
                 <div className="flex flex-wrap gap-x-3 text-[11px] text-dim">
                   {s.state.last_polled_at ? (
                     <span title={fullTime(s.state.last_polled_at)}>
-                      上次检查 {relTime(s.state.last_polled_at)}
-                      {s.state.last_new > 0 && `，${s.state.last_new} 条新事件`}
+                      {tr(
+                        `上次检查 ${relTime(s.state.last_polled_at)}`,
+                        `Checked ${relTime(s.state.last_polled_at)}`,
+                      )}
+                      {s.state.last_new > 0 &&
+                        tr(`，${s.state.last_new} 条新事件`, `, ${s.state.last_new} new events`)}
                     </span>
                   ) : (
-                    <span>还没检查过</span>
+                    <span>{tr("还没检查过", "Not checked yet")}</span>
                   )}
                   {!s.state.baselined && s.state.last_polled_at === null && (
-                    <span>第一次检查只记下现状</span>
+                    <span>
+                      {tr("第一次检查只记下现状", "The first check only records the current state")}
+                    </span>
                   )}
                   {s.trigger.trim() !== "" &&
                     (trig?.last_line_at ? (
@@ -185,25 +221,31 @@ export function SourcesSection({
                         className={trig.last_error ? "text-[var(--danger)]" : undefined}
                       >
                         {trig.last_error
-                          ? `监听器${trig.last_error}`
-                          : `监听器有动静 ${relTime(trig.last_line_at)}`}
-                        {trig.restarts > 0 && ` · 重启 ${trig.restarts} 次`}
+                          ? tr(`监听器${trig.last_error}`, `Listener ${trig.last_error}`)
+                          : tr(
+                              `监听器有动静 ${relTime(trig.last_line_at)}`,
+                              `Listener active ${relTime(trig.last_line_at)}`,
+                            )}
+                        {trig.restarts > 0 &&
+                          tr(` · 重启 ${trig.restarts} 次`, ` · restarted ${trig.restarts}×`)}
                       </span>
                     ) : (
                       <span className={trig?.last_error ? "text-[var(--danger)]" : undefined}>
                         {trig?.last_error
-                          ? `监听器${trig.last_error}`
+                          ? tr(`监听器${trig.last_error}`, `Listener ${trig.last_error}`)
                           : s.enabled
-                            ? "监听器启动中"
-                            : "监听器已停"}
-                        {(trig?.restarts ?? 0) > 0 && ` · 重启 ${trig?.restarts} 次`}
+                            ? tr("监听器启动中", "Listener starting")
+                            : tr("监听器已停", "Listener stopped")}
+                        {(trig?.restarts ?? 0) > 0 &&
+                          tr(` · 重启 ${trig?.restarts} 次`, ` · restarted ${trig?.restarts}×`)}
                       </span>
                     ))}
                   <span className="mono truncate">{s.cwd}</span>
                 </div>
                 {s.state.last_error && s.state.failures < FAILURES_TO_SHOW && (
                   <div className="text-[11px] text-[var(--danger)]">
-                    上次失败：{s.state.last_error}
+                    {tr("上次失败：", "Last failure: ")}
+                    {s.state.last_error}
                   </div>
                 )}
               </Card>
@@ -217,10 +259,13 @@ export function SourcesSection({
       )}
       {confirming && (
         <ConfirmDialog
-          title="删除观察源"
+          title={tr("删除观察源", "Delete source")}
           danger
-          confirmLabel="删除"
-          message={<>不再检查「{confirming.name}」。已经开出来的工单不受影响。</>}
+          confirmLabel={tr("删除", "Delete")}
+          message={tr(
+            `不再检查「${confirming.name}」。已经开出来的工单不受影响。`,
+            `"${confirming.name}" is no longer checked. Tickets already opened are unaffected.`,
+          )}
           onCancel={() => setConfirming(null)}
           onConfirm={() => {
             const id = confirming.id;
@@ -236,22 +281,22 @@ export function SourcesSection({
 /** 编辑框里的示例。每条都是「一行一件事」的写法 —— 按行比对靠的就是这个。 */
 const EXAMPLES: { label: string; name: string; command: string; minutes: number }[] = [
   {
-    label: "GitHub 通知",
-    name: "GitHub 通知",
+    label: tr("GitHub 通知", "GitHub notifications"),
+    name: tr("GitHub 通知", "GitHub notifications"),
     command:
       "gh api notifications --jq '.[] | \"\\(.repository.full_name) [\\(.subject.type)] \\(.subject.title) — \\(.reason) \\(.updated_at)\"'",
     minutes: 5,
   },
   {
-    label: "主干 CI",
-    name: "主干 CI 失败",
+    label: tr("主干 CI", "Main CI"),
+    name: tr("主干 CI 失败", "Main-branch CI failures"),
     command:
       'gh run list --branch main --limit 10 --json databaseId,conclusion,displayTitle --jq \'.[] | select(.conclusion=="failure") | "CI 失败 #\\(.databaseId) \\(.displayTitle)"\'',
     minutes: 10,
   },
   {
-    label: "指给我的 PR 评审",
-    name: "待我评审的 PR",
+    label: tr("指给我的 PR 评审", "PR reviews for me"),
+    name: tr("待我评审的 PR", "PRs awaiting my review"),
     command:
       "gh search prs --review-requested=@me --state=open --json repository,number,title,updatedAt --jq '.[] | \"\\(.repository.nameWithOwner)#\\(.number) \\(.title) \\(.updatedAt)\"'",
     minutes: 15,
@@ -302,20 +347,26 @@ function SourceEditor({
   const test = () => {
     setTesting(true);
     testAssistantCommand(d.command, d.cwd)
-      .then((text) => setOutput({ ok: true, text: text.trim() || "（没有输出）" }))
+      .then((text) =>
+        setOutput({ ok: true, text: text.trim() || tr("（没有输出）", "(no output)") }),
+      )
       .catch((e) => setOutput({ ok: false, text: String(e) }))
       .finally(() => setTesting(false));
   };
 
   return (
     <Modal
-      title={editing ? `编辑观察源 · ${editing.name}` : "添加观察源"}
+      title={
+        editing
+          ? tr(`编辑观察源 · ${editing.name}`, `Edit source · ${editing.name}`)
+          : tr("添加观察源", "Add source")
+      }
       onClose={onClose}
       width={620}
       footer={
         <>
           <Button onClick={onClose} disabled={saving}>
-            取消
+            {tr("取消", "Cancel")}
           </Button>
           <Button
             variant="primary"
@@ -328,14 +379,14 @@ function SourceEditor({
                 .finally(() => setSaving(false));
             }}
           >
-            {saving ? "保存中…" : "保存"}
+            {saving ? tr("保存中…", "Saving…") : tr("保存", "Save")}
           </Button>
         </>
       }
     >
       {!editing && (
         <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[11px] text-dim">
-          从示例开始：
+          {tr("从示例开始：", "Start from an example:")}
           {EXAMPLES.map((x) => (
             <button
               key={x.label}
@@ -349,14 +400,20 @@ function SourceEditor({
           ))}
         </div>
       )}
-      <Field label="名字">
+      <Field label={tr("名字", "Name")}>
         <Input
           value={d.name}
           onChange={(e) => set("name", e.target.value)}
-          placeholder="例如：GitHub 通知"
+          placeholder={tr("例如：GitHub 通知", "e.g. GitHub notifications")}
         />
       </Field>
-      <Field label="命令" hint="每行输出一件事。新出现的行会交给评估；第一次检查只记下现状。">
+      <Field
+        label={tr("命令", "Command")}
+        hint={tr(
+          "每行输出一件事。新出现的行会交给评估；第一次检查只记下现状。",
+          "One item per line. New lines go to evaluation; the first check only records the current state.",
+        )}
+      >
         <Textarea
           mono
           rows={3}
@@ -364,10 +421,19 @@ function SourceEditor({
           onChange={(e) => set("command", e.target.value)}
         />
       </Field>
-      <Field label="工作目录" hint="命令在这里跑；这个来源开出来的工单也在这里干活">
+      <Field
+        label={tr("工作目录", "Working directory")}
+        hint={tr(
+          "命令在这里跑；这个来源开出来的工单也在这里干活",
+          "The command runs here; tickets opened from this source work here too",
+        )}
+      >
         <Input mono value={d.cwd} onChange={(e) => set("cwd", e.target.value)} />
       </Field>
-      <Field label="多久检查一次（分钟）" hint="1 分钟 ~ 24 小时">
+      <Field
+        label={tr("多久检查一次（分钟）", "Check every (minutes)")}
+        hint={tr("1 分钟 ~ 24 小时", "1 minute – 24 hours")}
+      >
         <Input
           type="number"
           min={1}
@@ -377,23 +443,34 @@ function SourceEditor({
         />
       </Field>
       <Field
-        label="触发命令（可选）"
-        hint="一条长驻命令：它每吐一行，这个来源就立刻查一次。不产生事件 —— 查的还是上面那条命令，去重与评估照旧。适合 webhook 转发、inotifywait、fswatch；没有就不填，按定时检查。"
+        label={tr("触发命令（可选）", "Trigger command (optional)")}
+        hint={tr(
+          "一条长驻命令：它每吐一行，这个来源就立刻查一次。不产生事件 —— 查的还是上面那条命令，去重与评估照旧。适合 webhook 转发、inotifywait、fswatch；没有就不填，按定时检查。",
+          "A long-running command: every line makes this source check right away. It does not create events — the command above is still what runs, with the same dedupe and evaluation. Good for webhook relays, inotifywait, fswatch; if none, leave empty and poll on a schedule.",
+        )}
       >
         <Textarea
           mono
           rows={2}
           value={d.trigger}
           onChange={(e) => set("trigger", e.target.value)}
-          placeholder="例如：inotifywait -m -q -e create,modify /path/to/inbox"
+          placeholder={tr(
+            "例如：inotifywait -m -q -e create,modify /path/to/inbox",
+            "e.g. inotifywait -m -q -e create,modify /path/to/inbox",
+          )}
         />
       </Field>
       <div className="mb-2 flex items-center gap-2">
         <Button size="sm" disabled={testing || !d.command.trim()} onClick={test}>
           <Play size={12} />
-          {testing ? "运行中…" : "试运行"}
+          {testing ? tr("运行中…", "Running…") : tr("试运行", "Test run")}
         </Button>
-        <span className="text-[11px] text-dim">只跑一下看输出，不记录、不评估</span>
+        <span className="text-[11px] text-dim">
+          {tr(
+            "只跑一下看输出，不记录、不评估",
+            "Runs once to show output; nothing is recorded or evaluated",
+          )}
+        </span>
       </div>
       {output && (
         <pre
@@ -437,18 +514,20 @@ export function RulesSection({ settings }: { settings: AssistantSettings }) {
   };
   return (
     <Section
-      title="接单规则"
+      title={tr("接单规则", "Acceptance rules")}
       action={
         <Button size="sm" onClick={() => setEditing(true)}>
           <Pencil size={12} />
-          编辑
+          {tr("编辑", "Edit")}
         </Button>
       }
     >
       {settings.rules.length === 0 ? (
         <EmptyState>
-          还没有规则 —— 没有规则时助理只记录、从不评估。用一句话写清什么样的事可以替你做，
-          例如「主干 CI 失败时，定位原因并在新分支上修好，不推送」。
+          {tr(
+            "还没有规则 —— 没有规则时助理只记录、从不评估。用一句话写清什么样的事可以替你做，例如「主干 CI 失败时，定位原因并在新分支上修好，不推送」。",
+            "No rules yet — without rules the assistant only records and never evaluates. Write in one sentence what it may do for you, e.g. “When main-branch CI fails, find the cause and fix it on a new branch without pushing”.",
+          )}
         </EmptyState>
       ) : (
         <div className="space-y-1.5">
@@ -456,31 +535,31 @@ export function RulesSection({ settings }: { settings: AssistantSettings }) {
             <Card key={r.id} className={r.enabled ? "" : "opacity-50"}>
               <div className="flex items-center gap-2 text-sm font-medium text-ink">
                 {r.name}
-                {!r.enabled && <Badge>停用</Badge>}
+                {!r.enabled && <Badge>{tr("停用", "Disabled")}</Badge>}
               </div>
               <div className="mt-0.5 text-xs leading-relaxed text-dim">{r.instruction}</div>
             </Card>
           ))}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[11px] text-dim">
-            <span>{enabled.length} 条启用</span>
+            <span>{tr(`${enabled.length} 条启用`, `${enabled.length} enabled`)}</span>
             <span className="text-dim/40">·</span>
             <span className="flex items-center gap-1">
-              同时最多
+              {tr("同时最多", "Up to")}
               <input
                 type="number"
                 min={1}
                 max={8}
                 value={settings.max_running}
                 disabled={busy}
-                aria-label="同时最多跑几张工单"
+                aria-label={tr("同时最多跑几张工单", "Maximum tickets running at once")}
                 onChange={(e) => setMax(Number(e.target.value))}
                 className="w-10 rounded bg-ink/[0.06] px-1 py-0.5 text-center tabular-nums text-ink outline-none focus:ring-1 focus:ring-tone-blue/40"
               />
-              张工单在跑
+              {tr("张工单在跑", "tickets running")}
             </span>
             <span className="text-dim/40">·</span>
             <span className="flex items-center gap-1">
-              每天最多
+              {tr("每天最多", "Daily cap")}
               <span className="text-dim/60">$</span>
               <input
                 type="number"
@@ -488,14 +567,26 @@ export function RulesSection({ settings }: { settings: AssistantSettings }) {
                 step={1}
                 value={settings.daily_cost_usd}
                 disabled={busy}
-                aria-label="每天给工单花的钱上限，0 表示不限"
+                aria-label={tr(
+                  "每天给工单花的钱上限，0 表示不限",
+                  "Daily spend cap on tickets; 0 means unlimited",
+                )}
                 onChange={(e) => setCost(Number(e.target.value))}
                 className="w-14 rounded bg-ink/[0.06] px-1 py-0.5 text-center tabular-nums text-ink outline-none focus:ring-1 focus:ring-tone-blue/40"
               />
-              <span className="text-dim/60">{settings.daily_cost_usd > 0 ? "" : "（不限）"}</span>
+              <span className="text-dim/60">
+                {settings.daily_cost_usd > 0 ? "" : tr("（不限）", "(unlimited)")}
+              </span>
             </span>
             <span className="text-dim/40">·</span>
-            <span>{settings.mode === "auto" ? "命中就开工" : "只记录「本来会接」，等你批准"}</span>
+            <span>
+              {settings.mode === "auto"
+                ? tr("命中就开工", "Starts on a match")
+                : tr(
+                    "只记录「本来会接」，等你批准",
+                    "Only records “would accept” for your approval",
+                  )}
+            </span>
           </div>
         </div>
       )}
@@ -516,9 +607,9 @@ function SettingsEditor({
   const models = useModelCatalog();
   // 与「设置 → 场景模型」同一套取值：指针（主 / 副模型）或具体模型。空 = 场景默认。
   const modelOptions = (dflt: string) => [
-    { value: "", label: `默认（${dflt}）` },
-    { value: SCENE_MAIN, label: "主模型" },
-    { value: SCENE_FAST, label: "副模型" },
+    { value: "", label: tr(`默认（${dflt}）`, `Default (${dflt})`) },
+    { value: SCENE_MAIN, label: tr("主模型", "Main model") },
+    { value: SCENE_FAST, label: tr("副模型", "Fast model") },
     ...models.map((m) => ({ value: m.reference, label: m.label ?? m.reference })),
   ];
 
@@ -527,13 +618,13 @@ function SettingsEditor({
 
   return (
     <Modal
-      title="接单规则与工作约定"
+      title={tr("接单规则与工作约定", "Acceptance rules and working agreement")}
       onClose={onClose}
       width={640}
       footer={
         <>
           <Button onClick={onClose} disabled={saving}>
-            取消
+            {tr("取消", "Cancel")}
           </Button>
           <Button
             variant="primary"
@@ -546,7 +637,7 @@ function SettingsEditor({
                 .finally(() => setSaving(false));
             }}
           >
-            {saving ? "保存中…" : "保存"}
+            {saving ? tr("保存中…", "Saving…") : tr("保存", "Save")}
           </Button>
         </>
       }
@@ -558,16 +649,19 @@ function SettingsEditor({
               <Input
                 value={r.name}
                 onChange={(e) => setRule(i, { name: e.target.value })}
-                placeholder="规则名（评估按名字引用）"
+                placeholder={tr(
+                  "规则名（评估按名字引用）",
+                  "Rule name (referenced by name in evaluations)",
+                )}
                 className="text-xs"
               />
               <Switch
-                label={r.enabled ? "停用" : "启用"}
+                label={r.enabled ? tr("停用", "Disable") : tr("启用", "Enable")}
                 checked={r.enabled}
                 onChange={(enabled) => setRule(i, { enabled })}
               />
               <IconButton
-                title="删除这条"
+                title={tr("删除这条", "Delete this rule")}
                 onClick={() => setD((p) => ({ ...p, rules: p.rules.filter((_, j) => j !== i) }))}
               >
                 <Trash size={12} />
@@ -577,7 +671,10 @@ function SettingsEditor({
               rows={2}
               value={r.instruction}
               onChange={(e) => setRule(i, { instruction: e.target.value })}
-              placeholder="什么样的事可以做、做到什么程度。例如：主干 CI 失败时，定位原因，在新分支上修好并跑通测试，不推送。"
+              placeholder={tr(
+                "什么样的事可以做、做到什么程度。例如：主干 CI 失败时，定位原因，在新分支上修好并跑通测试，不推送。",
+                "What it may do and how far. E.g. When main-branch CI fails, find the cause, fix it on a new branch with tests passing, without pushing.",
+              )}
               className="text-xs"
             />
           </div>
@@ -592,13 +689,16 @@ function SettingsEditor({
           }
         >
           <Plus size={12} />
-          加一条规则
+          {tr("加一条规则", "Add a rule")}
         </Button>
       </div>
 
       <Field
-        label="工作约定"
-        hint="每张工单的执行对话都会读到：做到什么程度停、怎么交付、什么不能做"
+        label={tr("工作约定", "Working agreement")}
+        hint={tr(
+          "每张工单的执行对话都会读到：做到什么程度停、怎么交付、什么不能做",
+          "Read by every ticket's execution chat: where to stop, how to deliver, what not to do",
+        )}
       >
         <Textarea
           rows={5}
@@ -607,7 +707,7 @@ function SettingsEditor({
         />
       </Field>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="同时运行">
+        <Field label={tr("同时运行", "Concurrency")}>
           <Input
             type="number"
             min={1}
@@ -616,31 +716,41 @@ function SettingsEditor({
             onChange={(e) => setD((p) => ({ ...p, max_running: Number(e.target.value) }))}
           />
         </Field>
-        <Field label="执行模型">
+        <Field label={tr("执行模型", "Work model")}>
           <Select
             value={d.work_model ?? ""}
             onChange={(v) => setD((p) => ({ ...p, work_model: v || null }))}
-            options={modelOptions("主模型")}
+            options={modelOptions(tr("主模型", "main model"))}
           />
         </Field>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md bg-ink/[0.03] px-3 py-2">
-        <span className="text-xs text-dim">工单判定</span>
+        <span className="text-xs text-dim">{tr("工单判定", "Ticket judgement")}</span>
         <span className="text-xs text-ink">
-          {d.judge_engine === "jev" ? "Jev 决策模型" : "大语言模型"}
+          {d.judge_engine === "jev"
+            ? tr("Jev 决策模型", "Jev decision model")
+            : tr("大语言模型", "LLM")}
         </span>
         <span className="min-w-0 flex-1 truncate text-[11px] text-dim/80">
           {d.judge_engine === "jev"
-            ? "判定走 /v1/decisions，地址与模型在设置里配"
-            : `模型：${d.eval_model || "默认（副模型）"}`}
+            ? tr(
+                "判定走 /v1/decisions，地址与模型在设置里配",
+                "Judgement uses /v1/decisions; set the endpoint and model in settings",
+              )
+            : tr(
+                `模型：${d.eval_model || "默认（副模型）"}`,
+                `Model: ${d.eval_model || tr("default (fast model)", "default (fast model)")}`,
+              )}
         </span>
         <Button size="sm" onClick={() => openSettings("decision")}>
-          到设置里改
+          {tr("到设置里改", "Change in settings")}
         </Button>
       </div>
       <Banner kind="info">
-        评估只读事件、不跑工具，宁可漏接也不错接；拿不准时它会忽略，等后续事件说清楚。
-        规则是写给模型看的文字，工具权限与「不能问人」这些限制由应用强制，规则改不了。
+        {tr(
+          "评估只读事件、不跑工具，宁可漏接也不错接；拿不准时它会忽略，等后续事件说清楚。规则是写给模型看的文字，工具权限与「不能问人」这些限制由应用强制，规则改不了。",
+          "Evaluation only reads events and runs no tools; it would rather miss an item than accept a wrong one, and ignores unclear ones until later events settle it. Rules are text for the model; tool permissions and the no-asking limit are enforced by the app, not by rules.",
+        )}
       </Banner>
     </Modal>
   );
