@@ -350,7 +350,7 @@ export function Spinner({ size = 14 }: { size?: number }) {
 }
 
 /** 一行「加载中…」。 */
-export function Loading({ label = "加载中…" }: { label?: string }) {
+export function Loading({ label = tNow("common.loading") }: { label?: string }) {
   return (
     <div className="flex items-center gap-2 py-8 text-sm text-dim">
       <Spinner />

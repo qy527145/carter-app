@@ -686,6 +686,7 @@ const DICT: Record<string, readonly [string, string]> = {
   "common.remove": ["移除", "Remove"],
   "common.confirm": ["确认", "Confirm"],
   "common.select": ["请选择", "Select…"],
+  "common.loading": ["加载中…", "Loading…"],
   "common.devtools": ["开发者工具", "Developer tools"],
   "session.newChat": ["新对话", "New chat"],
   "session.renameTip": ["点击重命名", "Click to rename"],
