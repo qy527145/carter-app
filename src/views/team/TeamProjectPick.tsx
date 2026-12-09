@@ -1,5 +1,6 @@
 // 团队页的项目选择：项目切换器、项目清单、空项目时的建目录面板。
 //
+
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   ArrowRight,
@@ -15,6 +16,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type TeamStatus, teamStatus } from "../../lib/api";
 import { baseName } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { ASSISTANT_CHAT_ID } from "../../lib/sessionOps";
 import { toastError } from "../../lib/toast";
 import { useStore } from "../../store";
@@ -47,7 +49,11 @@ export function useProjects(): string[] {
 /** 弹系统目录选择框。取消返回 `null`。 */
 async function pickDirectory(): Promise<string | null> {
   try {
-    const dir = await openDialog({ directory: true, multiple: false, title: "选择项目目录" });
+    const dir = await openDialog({
+      directory: true,
+      multiple: false,
+      title: tr("选择项目目录", "Choose a project directory"),
+    });
     return typeof dir === "string" && dir ? dir : null;
   } catch (e) {
     toastError(e);
@@ -92,13 +98,13 @@ export function ProjectSwitcher({
     };
   }, [open]);
 
-  const title = teamName || (current ? baseName(current) : "选择项目");
+  const title = teamName || (current ? baseName(current) : tr("选择项目", "Choose project"));
 
   return (
     <div ref={wrapRef} className="relative min-w-0">
       <button
         onClick={() => setOpen((o) => !o)}
-        title={current || "选择要查看的项目"}
+        title={current || tr("选择要查看的项目", "Choose a project to view")}
         className="flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-ink/5"
       >
         <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-ink text-[var(--accent-contrast)]">
@@ -118,7 +124,7 @@ export function ProjectSwitcher({
       {open && (
         <div className="absolute left-0 top-[calc(100%+4px)] z-50 w-[20rem] rounded-xl bg-card py-1 shadow-lift">
           <div className="px-3 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-dim">
-            项目
+            {tr("项目", "Projects")}
           </div>
           <ProjectList
             projects={projects}
@@ -173,7 +179,9 @@ export function ProjectList({
   return (
     <div className={dense ? "max-h-80 overflow-y-auto" : ""}>
       {projects.length === 0 && (
-        <div className="px-3 py-2 text-xs text-dim">还没有在任何项目里对过话。</div>
+        <div className="px-3 py-2 text-xs text-dim">
+          {tr("还没有在任何项目里对过话。", "You have not chatted in any project yet.")}
+        </div>
       )}
       {projects.map((p) => {
         const st = status[p];
@@ -197,7 +205,11 @@ export function ProjectList({
               <div className="mono truncate text-[10px] text-dim">{p}</div>
             </div>
             <span className="shrink-0 text-[10px] text-dim">
-              {st === undefined ? "" : st ? `${st.goals} 个目标` : "未初始化"}
+              {st === undefined
+                ? ""
+                : st
+                  ? tr(`${st.goals} 个目标`, `${st.goals} goals`)
+                  : tr("未初始化", "Not set up")}
             </span>
             {active && <Check size={12} className="shrink-0 text-ink" />}
           </button>
@@ -211,7 +223,7 @@ export function ProjectList({
         }`}
       >
         <FolderOpen size={13} className="shrink-0" />
-        选择其他目录…
+        {tr("选择其他目录…", "Choose another directory…")}
       </button>
     </div>
   );
@@ -225,11 +237,13 @@ export function ChooseProject({ onPick }: { onPick: (cwd: string) => void }) {
       <div className="w-full max-w-lg rounded-2xl bg-card p-5 shadow-soft">
         <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
           <Target size={15} className="text-tone-violet" />
-          看哪个项目的目标与任务？
+          {tr("看哪个项目的目标与任务？", "Which project's goals and tasks?")}
         </div>
         <p className="mb-3 text-xs leading-relaxed text-dim">
-          目标、任务和看板跟着项目走，存在项目的 <span className="mono">.carter/</span> 目录里， 随
-          git 与团队同步。
+          {tr(
+            "目标、任务和看板跟着项目走，存在项目的 .carter/ 目录里，随 git 与团队同步。",
+            "Goals, tasks and boards follow the project; they live in its .carter/ directory and sync with git and the team.",
+          )}
         </p>
         <div className="-mx-2">
           <ProjectList projects={projects} current="" onPick={onPick} />
@@ -262,18 +276,32 @@ export function InitPanel({
       <div className="w-full max-w-lg rounded-2xl bg-card p-6 shadow-soft">
         <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
           <Sparkles size={15} className="text-tone-violet" />
-          这个项目还没有团队目录
+          {tr("这个项目还没有团队目录", "This project has no team directory yet")}
         </div>
         <p className="mb-4 text-xs leading-relaxed text-dim">
-          初始化会在项目里建一个 <span className="mono">.carter/</span> 目录，
-          用来记团队的目标、任务与回顾看板。它会：
+          {tr(
+            "初始化会在项目里建一个 .carter/ 目录，用来记团队的目标、任务与回顾看板。它会：",
+            "Setup creates a .carter/ directory in the project to hold the team's goals, tasks and review boards. It will:",
+          )}
         </p>
         <ul className="mb-5 space-y-1.5 text-xs text-dim">
           {[
-            "确认项目在 git 管理下（没有就 git init）",
-            "建好目标 / 任务 / 看板的目录结构与内置技能",
-            "把这一份结构提交进 git，团队其他人 clone 下来就有",
-            "有远端时自动建一个同步观察源，由助理定时拉取",
+            tr(
+              "确认项目在 git 管理下（没有就 git init）",
+              "Make sure the project is under git (run git init if not)",
+            ),
+            tr(
+              "建好目标 / 任务 / 看板的目录结构与内置技能",
+              "Create the directory layout for goals / tasks / boards and the built-in skills",
+            ),
+            tr(
+              "把这一份结构提交进 git，团队其他人 clone 下来就有",
+              "Commit this structure so teammates get it when they clone",
+            ),
+            tr(
+              "有远端时自动建一个同步观察源，由助理定时拉取",
+              "With a remote, add a sync watch source the assistant polls",
+            ),
           ].map((t) => (
             <li key={t} className="flex gap-2">
               <ArrowRight size={12} className="mt-0.5 shrink-0 text-dim" />
@@ -290,7 +318,7 @@ export function InitPanel({
           className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-ink py-2 text-sm font-medium text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-50"
         >
           {busy ? <LoaderCircle size={14} className="animate-spin" /> : <Plus size={14} />}
-          初始化团队目录
+          {tr("初始化团队目录", "Set up team directory")}
         </button>
         {/* 团队目录被误删之后，这一页会退化成「还没初始化」—— 而丢掉的目标与任务
             很可能还在 git 历史里。这条是那种时候唯一能找回数据的路。 */}
@@ -299,7 +327,10 @@ export function InitPanel({
             onClick={onRecover}
             className="mt-2 w-full rounded-lg py-1.5 text-xs text-dim transition-colors hover:bg-ink/5 hover:text-ink"
           >
-            这个项目以前有团队目录？从 git 历史找回
+            {tr(
+              "这个项目以前有团队目录？从 git 历史找回",
+              "Did this project have a team directory before? Recover it from git history",
+            )}
           </button>
         )}
       </div>

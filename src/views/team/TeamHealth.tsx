@@ -22,6 +22,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { ConfirmDialog } from "../../components/ui/Panel";
 import { type TeamCheck, type TeamHealth, teamHealth, teamRepair } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 import { toastError, toastOk } from "../../lib/toast";
 import { checkGlyph, type Glyph, healthSummary, previewPaths, splitChecks } from "./teamHealthUi";
 
@@ -88,7 +89,7 @@ export function TeamHealthDrawer({
         const out = await teamRepair(cwd, scope);
         const detail = [...out.steps, ...out.warnings].filter(Boolean).join(" · ");
         if (out.warnings.length > 0) toastError(out.warnings.join("；"));
-        else toastOk(detail || "已经补好了");
+        else toastOk(detail || tr("已经补好了", "Fixed"));
         await load();
         onRepaired();
         after?.();
@@ -127,20 +128,23 @@ export function TeamHealthDrawer({
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="团队就绪状态"
+        aria-label={tr("团队就绪状态", "Team health")}
         onClick={(e) => e.stopPropagation()}
         className="carter-drawer flex h-full w-[28rem] max-w-[92vw] flex-col border-l border-edge bg-elevated shadow-2xl"
       >
         <header className="flex items-start gap-2 border-b border-edge px-4 py-3">
           <div className="min-w-0 flex-1">
-            <h3 className="text-sm font-semibold">团队就绪状态</h3>
+            <h3 className="text-sm font-semibold">{tr("团队就绪状态", "Team health")}</h3>
             <p className="mt-0.5 text-[11px] leading-relaxed text-dim">
-              git 仓库、团队目录、后台观察源——它们一起决定了目标和任务能不能同步给别人。
+              {tr(
+                "git 仓库、团队目录、后台观察源——它们一起决定了目标和任务能不能同步给别人。",
+                "Git repository, team directory and background watch sources together decide whether goals and tasks reach others.",
+              )}
             </p>
           </div>
           <button
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={tr("关闭", "Close")}
             className="carter-press -mr-1 shrink-0 rounded-md p-1 text-dim hover:bg-ink/5 hover:text-ink"
           >
             <X size={15} />
@@ -165,7 +169,7 @@ export function TeamHealthDrawer({
               ) : (
                 <Wrench size={11} />
               )}
-              全部修复
+              {tr("全部修复", "Fix all")}
             </button>
           </div>
         )}
@@ -176,7 +180,7 @@ export function TeamHealthDrawer({
           ) : !health || !split ? (
             <div className="flex items-center gap-2 py-8 text-xs text-dim">
               <LoaderCircle size={13} className="animate-spin" />
-              正在检查…
+              {tr("正在检查…", "Checking…")}
             </div>
           ) : (
             <>
@@ -191,7 +195,10 @@ export function TeamHealthDrawer({
                 (split.attention.length > 0 ? (
                   <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[10px] text-dim">
                     <Check size={11} className="text-tone-green" />
-                    {split.quiet.map((c) => c.title).join(" · ")} 都正常
+                    {tr(
+                      `${split.quiet.map((c) => c.title).join(" · ")} 都正常`,
+                      `All good: ${split.quiet.map((c) => c.title).join(", ")}`,
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -216,13 +223,19 @@ export function TeamHealthDrawer({
 
       {confirming && preview && (
         <ConfirmDialog
-          title="从 git 历史找回"
-          confirmLabel={`找回 ${confirming.paths.length} 个文件`}
+          title={tr("从 git 历史找回", "Recover from git history")}
+          confirmLabel={tr(
+            `找回 ${confirming.paths.length} 个文件`,
+            `Recover ${confirming.paths.length} files`,
+          )}
           busy={busy === "files"}
           message={
             <>
               <p className="mb-2">
-                这些文件在工作区里已经不见了，但上次提交里还留着。会按那份写回来：
+                {tr(
+                  "这些文件在工作区里已经不见了，但上次提交里还留着。会按那份写回来：",
+                  "These files are gone from the working tree but still in the last commit. They will be written back from it:",
+                )}
               </p>
               <div className="mono max-h-40 overflow-y-auto rounded-md bg-bubble px-2 py-1.5 text-[10px] leading-relaxed">
                 {preview.shown.map((p) => (
@@ -230,10 +243,17 @@ export function TeamHealthDrawer({
                     {p}
                   </div>
                 ))}
-                {preview.more > 0 && <div className="text-dim">…等 {preview.more} 个</div>}
+                {preview.more > 0 && (
+                  <div className="text-dim">
+                    {tr(`…等 ${preview.more} 个`, `…and ${preview.more} more`)}
+                  </div>
+                )}
               </div>
               <p className="mt-2 text-[11px]">
-                还在的文件一个都不会动——你改过但还没提交的内容会原样留着。
+                {tr(
+                  "还在的文件一个都不会动——你改过但还没提交的内容会原样留着。",
+                  "Existing files are left alone — your uncommitted edits stay as they are.",
+                )}
               </p>
             </>
           }

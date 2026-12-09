@@ -13,6 +13,7 @@ import {
   teamJoin,
   teamRenameMe,
 } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 import { isImeComposing } from "../../lib/ime";
 import { avatarHue } from "../../lib/teamUi";
 import { toastError, toastOk } from "../../lib/toast";
@@ -151,11 +152,11 @@ export function PersonPicker({
           className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-ink transition-colors hover:bg-ink/5"
         >
           <UserRound size={13} className="shrink-0 text-tone-blue" />
-          我来做
+          {tr("我来做", "I'll do it")}
         </button>
       )}
       <div className="px-3 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-dim">
-        交给
+        {tr("交给", "Assign to")}
       </div>
       {(people?.members ?? []).map((m) => (
         <button
@@ -168,17 +169,25 @@ export function PersonPicker({
         >
           <PersonAvatar person={m.id} size={16} />
           <span className="min-w-0 flex-1 truncate text-xs text-ink">{m.name}</span>
-          {people?.me === m.id && <span className="shrink-0 text-[10px] text-dim">我</span>}
+          {people?.me === m.id && (
+            <span className="shrink-0 text-[10px] text-dim">{tr("我", "Me")}</span>
+          )}
         </button>
       ))}
       {(people?.members.length ?? 0) === 0 && (
         <div className="px-3 py-2 text-[11px] leading-relaxed text-dim">
-          团队里还没有人加入。在右上角点头像加入，之后就能互相指派。
+          {tr(
+            "团队里还没有人加入。在右上角点头像加入，之后就能互相指派。",
+            "Nobody has joined the team yet. Join from the avatar at the top right, then you can assign to each other.",
+          )}
         </div>
       )}
       {(people?.pending.length ?? 0) > 0 && (
         <div className="mt-1 border-t border-edge px-3 py-1.5 text-[10px] leading-relaxed text-dim">
-          提交过代码、还没加入：{people?.pending.slice(0, 4).join("、")}
+          {tr(
+            `提交过代码、还没加入：${people?.pending.slice(0, 4).join("、")}`,
+            `Committed but not joined: ${people?.pending.slice(0, 4).join(", ")}`,
+          )}
         </div>
       )}
       {footer && <div className="border-t border-edge px-2 py-1.5">{footer}</div>}
@@ -212,11 +221,20 @@ export function JoinDialog({ cwd, onClose }: { cwd: string; onClose: () => void 
         : await teamJoin(cwd, { name });
       toastOk(
         asExisting
-          ? `已以「${out.member.name}」的身份加入（本机邮箱挂到了这个名下）`
-          : `已以「${out.member.name}」的身份加入`,
+          ? tr(
+              `已以「${out.member.name}」的身份加入（本机邮箱挂到了这个名下）`,
+              `Joined as "${out.member.name}" (this machine's email is attached to it)`,
+            )
+          : tr(`已以「${out.member.name}」的身份加入`, `Joined as "${out.member.name}"`),
       );
       // 观察源没建成只影响「后台提醒」，团队页里照样看得到消息 —— 说一句，不算失败。
-      if (out.inbox_source) toastError(`加入了，但消息提醒没开起来：${out.inbox_source}`);
+      if (out.inbox_source)
+        toastError(
+          tr(
+            `加入了，但消息提醒没开起来：${out.inbox_source}`,
+            `Joined, but message notifications could not start: ${out.inbox_source}`,
+          ),
+        );
       if (remember && name.trim() && settings) {
         const next = { ...settings, nickname: name.trim() };
         setSettings(next);
@@ -235,7 +253,7 @@ export function JoinDialog({ cwd, onClose }: { cwd: string; onClose: () => void 
   const candidates = people?.members ?? [];
   return (
     <Modal
-      title="加入团队"
+      title={tr("加入团队", "Join team")}
       onClose={onClose}
       width={460}
       footer={
@@ -244,7 +262,7 @@ export function JoinDialog({ cwd, onClose }: { cwd: string; onClose: () => void 
             onClick={onClose}
             className="rounded-md px-3 py-1.5 text-sm text-dim transition-colors hover:bg-ink/5 hover:text-ink"
           >
-            以后再说
+            {tr("以后再说", "Not now")}
           </button>
           <button
             onClick={() => void submit()}
@@ -252,22 +270,28 @@ export function JoinDialog({ cwd, onClose }: { cwd: string; onClose: () => void 
             className="flex items-center gap-1.5 rounded-md bg-ink px-3 py-1.5 text-sm font-medium text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {busy && <LoaderCircle size={13} className="animate-spin" />}
-            加入
+            {tr("加入", "Join")}
           </button>
         </>
       }
     >
       <p className="mb-3 text-xs leading-relaxed text-dim">
-        团队里认的是人，不是 git 邮箱 —— 邮箱只用来认出「这台机器上的你」。
+        {tr(
+          "团队里认的是人，不是 git 邮箱 —— 邮箱只用来认出「这台机器上的你」。",
+          "The team keeps track of people, not git emails — the email only identifies you on this machine.",
+        )}
         {people?.identity && (
           <>
             <br />
-            本机身份：<span className="mono text-ink/80">{people.identity}</span>
+            {tr("本机身份：", "This machine: ")}
+            <span className="mono text-ink/80">{people.identity}</span>
           </>
         )}
       </p>
 
-      <label className="mb-1 block text-[11px] font-medium text-dim">在这个团队里怎么称呼你</label>
+      <label className="mb-1 block text-[11px] font-medium text-dim">
+        {tr("在这个团队里怎么称呼你", "What should the team call you?")}
+      </label>
       <input
         autoFocus
         value={name}
@@ -279,7 +303,7 @@ export function JoinDialog({ cwd, onClose }: { cwd: string; onClose: () => void 
           if (isImeComposing(e)) return;
           if (e.key === "Enter") void submit();
         }}
-        placeholder={gitName || "比如：徐侨"}
+        placeholder={gitName || tr("比如：小张", "e.g. Sam")}
         className="carter-field mb-1 w-full rounded-md border border-edge bg-base px-3 py-2 text-sm text-ink outline-none"
       />
       <label className="mb-4 flex items-center gap-1.5 text-[11px] text-dim">
@@ -289,13 +313,16 @@ export function JoinDialog({ cwd, onClose }: { cwd: string; onClose: () => void 
           onChange={(e) => setRemember(e.target.checked)}
           className="accent-ink"
         />
-        以后加入别的团队也用这个昵称
+        {tr("以后加入别的团队也用这个昵称", "Use this nickname when joining other teams")}
       </label>
 
       {candidates.length > 0 && (
         <>
           <div className="mb-1 text-[11px] font-medium text-dim">
-            已经在这个团队里？这是你的另一台机器的话，认领它 —— 本机邮箱会挂上去
+            {tr(
+              "已经在这个团队里？这是你的另一台机器的话，认领它 —— 本机邮箱会挂上去",
+              "Already in this team? If this is another machine of yours, claim it — this machine's email is attached",
+            )}
           </div>
           <div className="max-h-48 overflow-y-auto rounded-lg bg-card">
             {candidates.map((m) => {
@@ -342,11 +369,11 @@ export function IdentityChip({ cwd, onJoin }: { cwd: string; onJoin: () => void 
     return (
       <button
         onClick={onJoin}
-        title="加入之后才能被指派、被 @"
+        title={tr("加入之后才能被指派、被 @", "Join to be assigned and mentioned")}
         className="flex items-center gap-1 rounded-full bg-tone-orange-soft px-2 py-1 text-[10px] text-tone-orange transition-opacity hover:opacity-80"
       >
         <UserPlus size={11} />
-        加入团队
+        {tr("加入团队", "Join team")}
       </button>
     );
   }
@@ -394,7 +421,10 @@ export function IdentityChip({ cwd, onJoin }: { cwd: string; onJoin: () => void 
         setDraft(me.name);
         setEditing(true);
       }}
-      title={`我是 ${me.name}\n${me.emails.join("\n")}\n点击改称呼`}
+      title={tr(
+        `我是 ${me.name}\n${me.emails.join("\n")}\n点击改称呼`,
+        `I am ${me.name}\n${me.emails.join("\n")}\nClick to change the name`,
+      )}
       className="flex items-center gap-1 rounded-full bg-card px-2 py-1 text-[10px] text-dim transition-colors hover:text-ink"
     >
       <PersonAvatar person={me.id} size={14} />
