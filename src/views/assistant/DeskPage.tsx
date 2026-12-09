@@ -49,6 +49,7 @@ import {
   verdictTone,
 } from "../../lib/decisionUi";
 import { baseName, fullTime, relTime } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { useSecretaryName } from "../../lib/secretaryName";
 import { openSecretaryChat, openSession, refreshAssistant } from "../../lib/sessionOps";
 import { TICKET_STATUS_LABEL, TICKET_STATUS_TONE, ticketLive } from "../../lib/ticketUi";
@@ -124,38 +125,54 @@ function DeskBar() {
   return (
     <div className="flex shrink-0 items-center gap-3 px-4 pt-3">
       <div role="tablist" className="flex items-center gap-0.5 rounded-lg bg-ink/[0.045] p-0.5">
-        {seg("feed", <Activity size={12} />, "工作记录")}
-        {seg("tickets", <ListChecks size={12} />, "工单", total)}
-        {seg("decisions", <Scale size={12} />, "判定", needsYou)}
+        {seg("feed", <Activity size={12} />, tr("工作记录", "Activity"))}
+        {seg("tickets", <ListChecks size={12} />, tr("工单", "Tickets"), total)}
+        {seg("decisions", <Scale size={12} />, tr("判定", "Judgements"), needsYou)}
       </div>
       <span className="flex min-w-0 items-center gap-1.5 truncate text-[11px] text-dim">
         <span
           className={`size-1.5 shrink-0 rounded-full ${running > 0 ? "animate-pulse bg-tone-blue" : "bg-dim/50"}`}
         />
-        {running > 0 ? `${running} 件在做` : "没有在做的"}
-        {queued > 0 && ` · ${queued} 件排队`}
-        {open > 0 && <span className="text-tone-orange">· {open} 件等你拍板</span>}
+        {running > 0
+          ? tr(`${running} 件在做`, `${running} in progress`)
+          : tr("没有在做的", "Nothing in progress")}
+        {queued > 0 && tr(` · ${queued} 件排队`, ` · ${queued} queued`)}
+        {open > 0 && (
+          <span className="text-tone-orange">
+            {tr(`· ${open} 件等你拍板`, `· ${open} waiting on you`)}
+          </span>
+        )}
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={() =>
             sendAssistantBriefing()
-              .then((sent) => toastOk(sent ? "已经汇总到对话里了" : "这段时间没有需要汇报的事"))
+              .then((sent) =>
+                toastOk(
+                  sent
+                    ? tr("已经汇总到对话里了", "Summary added to the chat")
+                    : tr("这段时间没有需要汇报的事", "Nothing worth reporting lately"),
+                ),
+              )
               .catch(toastError)
           }
           className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
-          title={`让${name}把这段时间的工作汇总一段发到对话里`}
+          title={tr(
+            `让${name}把这段时间的工作汇总一段发到对话里`,
+            `Ask ${name} to summarise recent work in the chat`,
+          )}
         >
           <Megaphone size={12} />
-          汇报一下
+          {tr("汇报一下", "Summarise")}
         </button>
         <button
           type="button"
           onClick={() => void openSecretaryChat()}
           className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
         >
-          <MessageSquare size={12} />和{name}说话
+          <MessageSquare size={12} />
+          {tr(`和${name}说话`, `Talk to ${name}`)}
         </button>
       </span>
     </div>
@@ -165,12 +182,34 @@ function DeskBar() {
 /** 工单表的分组。顺序就是重要性：要你的在最上面，收了尾的在最下面。 */
 type Bucket = "attention" | "active" | "waiting" | "done";
 
-const BUCKETS: { id: Bucket; label: string; hint: string }[] = [
-  { id: "attention", label: "要留意", hint: "等你拍板、受阻、失败、跑完没汇报" },
-  { id: "active", label: "在做", hint: "排队、进行中、核对中、返工" },
-  { id: "waiting", label: "在等别人", hint: "已经回了对方，等对方的下文" },
-  { id: "done", label: "收尾了", hint: "做完、不用做、叫停" },
-];
+/** 分组名与说明按界面语言取 —— 用函数而不是常量，切语言后重渲染即跟着变。 */
+function buckets(): { id: Bucket; label: string; hint: string }[] {
+  return [
+    {
+      id: "attention",
+      label: tr("要留意", "Attention"),
+      hint: tr(
+        "等你拍板、受阻、失败、跑完没汇报",
+        "Waiting on you, blocked, failed, finished without a report",
+      ),
+    },
+    {
+      id: "active",
+      label: tr("在做", "In progress"),
+      hint: tr("排队、进行中、核对中、返工", "Queued, working, verifying, rework"),
+    },
+    {
+      id: "waiting",
+      label: tr("在等别人", "Waiting on others"),
+      hint: tr("已经回了对方，等对方的下文", "Replied; waiting for the other side"),
+    },
+    {
+      id: "done",
+      label: tr("收尾了", "Wrapped up"),
+      hint: tr("做完、不用做、叫停", "Done, no action needed, stopped"),
+    },
+  ];
+}
 
 function bucketOf(t: AssistantTicket): Bucket {
   switch (t.status) {
@@ -209,7 +248,12 @@ function TicketBoard() {
     setStopping(true);
     assistantTicketAction(t.id, { type: "stop" })
       .then(() => {
-        toastOk(`已叫停 #${t.number} · 有新事件还会唤醒它`);
+        toastOk(
+          tr(
+            `已叫停 #${t.number} · 有新事件还会唤醒它`,
+            `Stopped #${t.number} · new events will wake it again`,
+          ),
+        );
         setClosing(null);
       })
       .catch(toastError)
@@ -232,6 +276,7 @@ function TicketBoard() {
     return by;
   }, [tickets, q]);
 
+  const BUCKETS = buckets();
   const counts = Object.fromEntries(BUCKETS.map((b) => [b.id, grouped[b.id].length])) as Record<
     Bucket,
     number
@@ -243,7 +288,7 @@ function TicketBoard() {
     <>
       <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-4 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {[
-          { id: "all" as const, label: "全部", n: total },
+          { id: "all" as const, label: tr("全部", "All"), n: total },
           ...BUCKETS.map((b) => ({ id: b.id, label: b.label, n: counts[b.id] })),
         ].map((f) => {
           const on = bucket === f.id;
@@ -271,7 +316,7 @@ function TicketBoard() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="找工单：编号、标题、目录"
+            placeholder={tr("找工单：编号、标题、目录", "Find tickets: number, title, directory")}
             className="w-44 bg-transparent text-ink outline-none placeholder:text-dim/70"
           />
         </label>
@@ -279,8 +324,20 @@ function TicketBoard() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl px-6 pb-16 pt-1">
           {total === 0 ? (
-            <EmptyState icon={<ListChecks size={20} />} title={q ? "没有找到" : "还没有派出过工单"}>
-              {q ? "换个关键词试试。" : "交代一件要动手的事，派出去的每一张单子都会列在这里。"}
+            <EmptyState
+              icon={<ListChecks size={20} />}
+              title={
+                q
+                  ? tr("没有找到", "Nothing found")
+                  : tr("还没有派出过工单", "No tickets dispatched yet")
+              }
+            >
+              {q
+                ? tr("换个关键词试试。", "Try another keyword.")
+                : tr(
+                    "交代一件要动手的事，派出去的每一张单子都会列在这里。",
+                    "Hand over something that needs doing; every ticket dispatched is listed here.",
+                  )}
             </EmptyState>
           ) : (
             shown.map((b) =>
@@ -313,16 +370,17 @@ function TicketBoard() {
       </div>
       {closing && (
         <ConfirmDialog
-          title={`叫停 #${closing.number} ${closing.title}`}
+          title={tr(
+            `叫停 #${closing.number} ${closing.title}`,
+            `Stop #${closing.number} ${closing.title}`,
+          )}
           danger
-          confirmLabel="叫停"
+          confirmLabel={tr("叫停", "Stop")}
           busy={stopping}
-          message={
-            <>
-              正在跑的这一轮会被打断。之后同一来源再有相关事件，这张工单还会被唤醒；
-              要彻底不再管，把它标成「已完成」。
-            </>
-          }
+          message={tr(
+            "正在跑的这一轮会被打断。之后同一来源再有相关事件，这张工单还会被唤醒；要彻底不再管，把它标成「已完成」。",
+            "The running turn is interrupted. A later event from the same source wakes the ticket again; mark it done to stop watching entirely.",
+          )}
           onCancel={() => setClosing(null)}
           onConfirm={() => stop(closing)}
         />
@@ -376,7 +434,7 @@ function TicketRow({
       <button
         type="button"
         onClick={onOpen}
-        aria-label={`打开工单 #${t.number} ${t.title}`}
+        aria-label={tr(`打开工单 #${t.number} ${t.title}`, `Open ticket #${t.number} ${t.title}`)}
         className="flex min-w-0 flex-1 items-start gap-3 px-3.5 py-2.5 text-left"
       >
         <span className="relative mt-1.5 flex size-2 shrink-0">
@@ -403,7 +461,9 @@ function TicketRow({
               </>
             )}
             <span className="text-dim/40">·</span>
-            <span className="shrink-0">第 {Math.max(t.runs, 1)} 次</span>
+            <span className="shrink-0">
+              {tr(`第 ${Math.max(t.runs, 1)} 次`, `Run ${Math.max(t.runs, 1)}`)}
+            </span>
           </span>
         </span>
         <span
@@ -420,8 +480,11 @@ function TicketRow({
         <span className="flex shrink-0 items-start gap-0.5 pt-2 pr-2">
           {ticketLive(t.status) && (
             <IconButton
-              title="关闭工单（叫停；同一来源再来事件会再唤醒它）"
-              aria-label="关闭工单"
+              title={tr(
+                "关闭工单（叫停；同一来源再来事件会再唤醒它）",
+                "Close the ticket (stops it; a new event from the same source wakes it)",
+              )}
+              aria-label={tr("关闭工单", "Close ticket")}
               onClick={onStop}
               className="opacity-60 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
             >
@@ -430,8 +493,8 @@ function TicketRow({
           )}
           {sessionId && (
             <IconButton
-              title="进执行对话"
-              aria-label="进执行对话"
+              title={tr("进执行对话", "Open execution chat")}
+              aria-label={tr("进执行对话", "Open execution chat")}
               onClick={() => void openSession(sessionId)}
               className="opacity-60 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
             >
@@ -504,7 +567,7 @@ function DecisionFeed() {
           <input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="找判定：事件、来源、理由"
+            placeholder={tr("找判定：事件、来源、理由", "Find judgements: event, source, reason")}
             className="w-44 bg-transparent text-ink outline-none placeholder:text-dim/70"
           />
         </label>
@@ -514,10 +577,18 @@ function DecisionFeed() {
           {!a && !loaded ? (
             <Loading />
           ) : shown.length === 0 ? (
-            <EmptyState icon={<Scale size={20} />} title={q ? "没有找到" : "还没有判定记录"}>
+            <EmptyState
+              icon={<Scale size={20} />}
+              title={
+                q ? tr("没有找到", "Nothing found") : tr("还没有判定记录", "No judgements yet")
+              }
+            >
               {q
-                ? "换个关键词试试。"
-                : "观察源有新动静时，它会在这里判断：接不接、要不要送进已有工单。"}
+                ? tr("换个关键词试试。", "Try another keyword.")
+                : tr(
+                    "观察源有新动静时，它会在这里判断：接不接、要不要送进已有工单。",
+                    "When a source has news, the call on whether to accept it or attach it to an existing ticket shows up here.",
+                  )}
             </EmptyState>
           ) : (
             <DecisionList items={shown} onTicket={setDeskTicket} />
@@ -581,22 +652,30 @@ function DecisionEntry({ d, onTicket }: { d: AssistantDecision; onTicket: (id: s
       >
         <div className="flex min-w-0 items-center gap-2">
           <Badge tone={verdictTone(d.verdict)}>{VERDICT_LABEL[d.verdict]}</Badge>
-          {d.dismissed && <span className="shrink-0 text-[10px] text-dim">已划掉</span>}
+          {d.dismissed && (
+            <span className="shrink-0 text-[10px] text-dim">{tr("已划掉", "Dismissed")}</span>
+          )}
           <span
             className="min-w-0 flex-1 truncate text-[12px] text-ink/85"
             title={d.events.join("\n")}
           >
             {line}
           </span>
-          {many && <span className="shrink-0 text-[10px] text-dim">等 {d.events.length} 条</span>}
+          {many && (
+            <span className="shrink-0 text-[10px] text-dim">
+              {tr(`等 ${d.events.length} 条`, `${d.events.length} events`)}
+            </span>
+          )}
           <DecisionActions d={d} onOpenTicket={onTicket} />
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-dim">
-          <span className="truncate">来源「{d.source_name}」</span>
+          <span className="truncate">
+            {tr(`来源「${d.source_name}」`, `Source "${d.source_name}"`)}
+          </span>
           {d.rule && (
             <>
               <span className="text-dim/40">·</span>
-              <span className="truncate">规则「{d.rule}」</span>
+              <span className="truncate">{tr(`规则「${d.rule}」`, `Rule "${d.rule}"`)}</span>
             </>
           )}
           {d.ticket_id && (
@@ -607,12 +686,15 @@ function DecisionEntry({ d, onTicket }: { d: AssistantDecision; onTicket: (id: s
                   type="button"
                   onClick={() => d.ticket_id && onTicket(d.ticket_id)}
                   className="max-w-[16rem] truncate rounded px-1 text-tone-violet hover:bg-ink/5 hover:text-ink"
-                  title={`看 #${ticket.number} ${ticket.title} 的来龙去脉`}
+                  title={tr(
+                    `看 #${ticket.number} ${ticket.title} 的来龙去脉`,
+                    `See the background of #${ticket.number} ${ticket.title}`,
+                  )}
                 >
                   #{ticket.number} {ticket.title} ›
                 </button>
               ) : (
-                <span>工单已清理</span>
+                <span>{tr("工单已清理", "Ticket cleaned up")}</span>
               )}
             </>
           )}
@@ -632,7 +714,7 @@ function DecisionEntry({ d, onTicket }: { d: AssistantDecision; onTicket: (id: s
                 onClick={() => setOpen((o) => !o)}
                 className="mt-0.5 text-[11px] text-dim hover:text-ink"
               >
-                {open ? "收起" : "展开全部"}
+                {open ? tr("收起", "Collapse") : tr("展开全部", "Expand all")}
               </button>
             )}
           </>
@@ -668,10 +750,10 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
           <ListChecks size={13} />
         </span>
         <span className="min-w-0 truncate text-[13px] font-semibold">
-          {t ? `#${t.number} ${t.title}` : "工单"}
+          {t ? `#${t.number} ${t.title}` : tr("工单", "Ticket")}
         </span>
         {t && <Badge tone={TICKET_STATUS_TONE[t.status]}>{TICKET_STATUS_LABEL[t.status]}</Badge>}
-        <IconButton title="关闭" className="ml-auto" onClick={onClose}>
+        <IconButton title={tr("关闭", "Close")} className="ml-auto" onClick={onClose}>
           <X size={13} />
         </IconButton>
       </div>
@@ -684,14 +766,18 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
                   {t.cwd}
                 </span>
                 <span>·</span>
-                <span>第 {t.runs} 次开工</span>
+                <span>{tr(`第 ${t.runs} 次开工`, `Run ${t.runs}`)}</span>
                 <span>·</span>
-                <span>{relTime(t.updated_at)}更新</span>
+                <span>
+                  {tr(`${relTime(t.updated_at)}更新`, `updated ${relTime(t.updated_at)}`)}
+                </span>
               </div>
               <p className="whitespace-pre-wrap break-words leading-relaxed text-ink">{t.task}</p>
               {(t.acceptance ?? []).length > 0 && (
                 <div>
-                  <div className="mb-1 text-[11px] font-medium text-dim">验收标准</div>
+                  <div className="mb-1 text-[11px] font-medium text-dim">
+                    {tr("验收标准", "Acceptance criteria")}
+                  </div>
                   <ul className="space-y-0.5">
                     {(t.acceptance ?? []).map((x) => (
                       <li key={x} className="flex gap-1.5 leading-relaxed">
@@ -705,7 +791,9 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
             </section>
             {t.summary && (
               <section>
-                <div className="mb-1 text-[11px] font-medium text-dim">最近一次汇报</div>
+                <div className="mb-1 text-[11px] font-medium text-dim">
+                  {tr("最近一次汇报", "Latest report")}
+                </div>
                 <p className="whitespace-pre-wrap break-words rounded-lg bg-card px-3 py-2 text-[12px] leading-relaxed">
                   {t.summary}
                 </p>
@@ -713,7 +801,9 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
             )}
             {evidence && (
               <section>
-                <div className="mb-1 text-[11px] font-medium text-dim">核对过的证据</div>
+                <div className="mb-1 text-[11px] font-medium text-dim">
+                  {tr("核对过的证据", "Verified evidence")}
+                </div>
                 <div className="space-y-1 text-[11px]">
                   {evidence.checks.length > 0 && (
                     <div className="flex items-center gap-1.5">
@@ -725,11 +815,19 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
                             : "text-tone-orange"
                         }
                       />
-                      {checksOk}/{evidence.checks.length} 条检查通过
+                      {tr(
+                        `${checksOk}/${evidence.checks.length} 条检查通过`,
+                        `${checksOk}/${evidence.checks.length} checks passed`,
+                      )}
                     </div>
                   )}
                   {evidence.changes.length > 0 && (
-                    <div className="text-dim">改了 {evidence.changes.length} 个文件</div>
+                    <div className="text-dim">
+                      {tr(
+                        `改了 ${evidence.changes.length} 个文件`,
+                        `${evidence.changes.length} files changed`,
+                      )}
+                    </div>
                   )}
                   {evidence.note && <div className="text-dim">{evidence.note}</div>}
                 </div>
@@ -741,27 +839,37 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
                   size="sm"
                   variant="secondary"
                   className="flex-1"
-                  title={`进入这张工单的执行对话，可以直接给它交代；你说的话会同步给${name}`}
+                  title={tr(
+                    `进入这张工单的执行对话，可以直接给它交代；你说的话会同步给${name}`,
+                    `Open this ticket's execution chat and brief it directly; what you say is shared with ${name}`,
+                  )}
                   onClick={() => t.session_id && openSession(t.session_id)}
                 >
                   <MessageSquare size={12} />
-                  进执行对话（可直接交代）
+                  {tr("进执行对话（可直接交代）", "Execution chat (you can brief it)")}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setFull(true)}>
-                  全屏
+                  {tr("全屏", "Full screen")}
                 </Button>
               </div>
             )}
           </>
         ) : (
-          <div className="text-[12px] text-dim">这张工单已经被清理，只剩下工作记录。</div>
+          <div className="text-[12px] text-dim">
+            {tr(
+              "这张工单已经被清理，只剩下工作记录。",
+              "This ticket was cleaned up; only its activity record remains.",
+            )}
+          </div>
         )}
         <section>
-          <div className="mb-1.5 text-[11px] font-medium text-dim">来龙去脉</div>
+          <div className="mb-1.5 text-[11px] font-medium text-dim">
+            {tr("来龙去脉", "Background")}
+          </div>
           {!items ? (
             <Loading />
           ) : items.length === 0 ? (
-            <div className="text-[12px] text-dim">没有记录。</div>
+            <div className="text-[12px] text-dim">{tr("没有记录。", "No records.")}</div>
           ) : (
             <div className="relative space-y-1.5 border-l border-edge pl-3">
               {items.map((x) => {
@@ -802,7 +910,9 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
             <p className="whitespace-pre-wrap break-words leading-relaxed">{t.task}</p>
             {t.summary && (
               <div>
-                <div className="mb-1 text-[11px] font-medium text-dim">它报的结果</div>
+                <div className="mb-1 text-[11px] font-medium text-dim">
+                  {tr("它报的结果", "What it reported")}
+                </div>
                 <MarkdownBlock text={t.summary} />
               </div>
             )}
