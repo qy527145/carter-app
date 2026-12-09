@@ -12,6 +12,7 @@ export const VERDICT_LABEL: Record<Verdict, string> = {
   accept: tr("已接单", "Accepted"),
   would_accept: tr("本来会接", "Would accept"),
   attach: tr("送进工单", "Attached"),
+  duplicate: tr("重复上报", "Duplicate"),
   ignore: tr("不用管", "Ignored"),
   unavailable: tr("评估失败", "Evaluation failed"),
 };
@@ -24,6 +25,8 @@ export function verdictTone(v: Verdict): TicketTone | undefined {
       return "blue";
     case "attach":
       return "violet";
+    case "duplicate":
+      return "orange";
     case "unavailable":
       return "pink";
     default:
@@ -36,9 +39,9 @@ export function decisionNeedsYou(d: AssistantDecision): boolean {
   return d.verdict === "would_accept" && !d.ticket_id && !d.dismissed;
 }
 
-/** 判成忽略 / 评估失败的，可以拿同一批事件再判一次。 */
+/** 判成忽略 / 重复 / 评估失败的，可以拿同一批事件再判一次。 */
 export function decisionCanReassess(d: AssistantDecision): boolean {
-  return d.verdict === "unavailable" || d.verdict === "ignore";
+  return d.verdict === "unavailable" || d.verdict === "ignore" || d.verdict === "duplicate";
 }
 
 /** 没有启用的接单规则时的空转。`record()` 会把它写进 decisions，但不进工作流。 */
@@ -73,7 +76,7 @@ function matchesFilter(d: AssistantDecision, filter: DecisionFilter): boolean {
     case "attach":
       return d.verdict === "attach";
     case "ignore":
-      return d.verdict === "ignore" && !isIdleDecision(d);
+      return (d.verdict === "ignore" || d.verdict === "duplicate") && !isIdleDecision(d);
     case "failed":
       return d.verdict === "unavailable";
     case "idle":

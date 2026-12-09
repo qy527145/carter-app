@@ -83,20 +83,25 @@ pub fn wake_waiters(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
 /// 各自看到同一行；窗口太短挡不住，太长又会把「几分钟后再次失败」当成重复。
 pub(crate) const DEDUPE_WINDOW_MS: u64 = 30 * 60 * 1000;
 
-/// 去掉最近 [`DEDUPE_WINDOW_MS`] 内已经记过的事件行（按去掉首尾空白后的原文比）。
+/// 一行在去重里认的键：有消息 id 就按 id，否则按原文（去掉首尾空白）。
+///
+/// 观察源会把同一条消息报成两种文本（接口字段抖动），只按原文比挡不住。
+fn dedupe_key(line: &str) -> &str {
+    crate::assistant::source::identity(line).unwrap_or_else(|| line.trim())
+}
+
+/// 去掉最近 [`DEDUPE_WINDOW_MS`] 内已经记过的事件行（有消息 id 的按 id 比，其余按
+/// 去掉首尾空白后的原文比）。
 pub(crate) fn dedupe_recent(state: &State, events: Vec<String>, now: u64) -> Vec<String> {
     let recent: Vec<&str> = state
         .decisions
         .iter()
         .filter(|d| now.saturating_sub(d.at) <= DEDUPE_WINDOW_MS)
-        .flat_map(|d| d.events.iter().map(|s| s.trim()))
+        .flat_map(|d| d.events.iter().map(|s| dedupe_key(s)))
         .collect();
     events
         .into_iter()
-        .filter(|e| {
-            let t = e.trim();
-            !recent.contains(&t)
-        })
+        .filter(|e| !recent.contains(&dedupe_key(e)))
         .collect()
 }
 
@@ -135,6 +140,20 @@ pub async fn assess(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
     }
     d.events = events.clone();
 
+    // 同一条消息已经开过单：不再评估、也不再开第二张。这是**快路**：消息 id 能认出来时
+    // 不必花钱问模型。认不出来的格式交给评估模型判 duplicate（见 `eval::SYSTEM`）——
+    // 观察源的输出格式本来就不总是可控的，光靠解析去重靠不住。
+    if let Some((id, label)) = shell.assistant.read(|s| {
+        s.ticket_for_events(&events)
+            .map(|t| (t.id.clone(), t.label()))
+    }) {
+        d.verdict = Verdict::Duplicate;
+        d.reason = format!("这条消息已经由 {label} 处理过，不再重复开单");
+        d.ticket_id = Some(id);
+        record(shell, d.clone());
+        return d;
+    }
+
     let outcome = match judge(shell, &settings, &state, source, &events).await {
         Ok(o) => o,
         Err(e) => {
@@ -147,6 +166,15 @@ pub async fn assess(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
 
     match outcome {
         Outcome::Ignore { reason } => d.reason = reason,
+        Outcome::Duplicate { ticket_id, reason } => {
+            let label = shell
+                .assistant
+                .read(|s| s.ticket(&ticket_id).map(Ticket::label))
+                .unwrap_or_else(|| ticket_id.clone());
+            d.verdict = Verdict::Duplicate;
+            d.reason = format!("同一条消息已经由 {label} 处理过，不再重复开单 —— {reason}");
+            d.ticket_id = Some(ticket_id);
+        }
         Outcome::Accept {
             rule,
             title,
@@ -282,6 +310,7 @@ pub(crate) fn record(shell: &Arc<AppShell>, d: Decision) {
             Verdict::Accept => "接了",
             Verdict::WouldAccept => "本来会接",
             Verdict::Attach => "转给工单",
+            Verdict::Duplicate => "重复",
             Verdict::Ignore => "不用管",
             Verdict::Unavailable => "判断失败",
         };

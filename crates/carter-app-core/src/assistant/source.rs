@@ -19,6 +19,10 @@
 //!
 //! 存的是每行（去掉首尾空白之后）的 64 位哈希，不存原文 —— 原文可能很长，还可能带
 //! 私人内容，没必要落盘第二份。最多留 [`MAX_SEEN`] 条，按最近出现的顺序淘汰。
+//!
+//! 八段格式的行（`来源|时间|会话|发送者|摘要|消息 id|发送者 id|会话 id`）**额外按消息 id
+//! 记一份指纹**：同一个消息 id 在两次轮询里可能带着不同的字段回来（会话名掉了、正文空
+//! 了），只按原文比会把它当成两件事。见 [`identity`]。
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -48,6 +52,40 @@ pub fn fingerprint(line: &str) -> u64 {
     h.finish()
 }
 
+/// 一行的**消息身份**：八段格式里第六段那个消息 id。
+///
+/// 观察源的命令约定是「一行一件事」，盯消息的来源还会写成
+/// `来源|时间|会话|发送者|摘要|消息 id|发送者 id|会话 id`（见用户脚本的注释）。同一个
+/// 消息 id 在两次轮询里可能带着不同的字段回来 —— 会话名掉了、正文空了 —— 只按原文比
+/// 就会把它当成两件新事，各评估一次、各开一张工单。取第六段当身份就是为了挡住这种。
+///
+/// 只认「像 id」的第六段：不含空白、至少 8 个字符、同时有字母和数字。纯日期、纯数字、
+/// 中文名字、`main` 这类都落不进来；不足八段的行（普通命令输出）没有身份，退回按原文比。
+pub fn identity(line: &str) -> Option<&str> {
+    let mut parts = line.split('|');
+    let id = parts.nth(5)?.trim();
+    // 第六段后面还得有发送者 id 与会话 id 两段：不足八段的不是这种格式。
+    if parts.count() < 2 {
+        return None;
+    }
+    let alnum = id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"+/=_-".contains(&b));
+    if id.len() < 8
+        || !alnum
+        || !id.bytes().any(|b| b.is_ascii_digit())
+        || !id.bytes().any(|b| b.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    Some(id)
+}
+
+/// 消息身份在 `seen` 里的指纹。加前缀是为了不与「某一行原文恰好等于这个 id」撞上。
+fn identity_fingerprint(id: &str) -> u64 {
+    fingerprint(&format!("\u{0}id:{id}"))
+}
+
 /// 拿这一次的输出和见过的比，返回新行，并更新 `state.seen` / `baselined`。
 ///
 /// 纯函数（除了改 `state`），轮询与测试共用。
@@ -60,11 +98,18 @@ pub fn diff(state: &mut SourceState, output: &str) -> Vec<String> {
             continue;
         }
         let fp = fingerprint(line);
-        if current.contains(&fp) {
-            continue; // 同一次输出里重复的行只算一次
+        // 有消息 id 的再按 id 记一份：同一个 id 换了一种文本回来也算见过。
+        // 原文指纹照样记 —— 老版本盘上只有原文指纹，一升级就全变「新行」是不行的。
+        let id_fp = identity(line).map(identity_fingerprint);
+        if current.contains(&fp) || id_fp.is_some_and(|k| current.contains(&k)) {
+            continue; // 同一次输出里重复的行（或同一个消息 id）只算一次
         }
+        let known = state.seen.contains(&fp) || id_fp.is_some_and(|k| state.seen.contains(&k));
         current.push(fp);
-        if state.baselined && !state.seen.contains(&fp) {
+        if let Some(k) = id_fp {
+            current.push(k);
+        }
+        if state.baselined && !known {
             fresh.push(clip(line));
         }
     }
@@ -297,6 +342,68 @@ mod tests {
         // 已经见过的再出现不算新的；消失再回来也不算（还在指纹里）。
         assert!(diff(&mut st, "c\n").is_empty());
         assert!(diff(&mut st, "a\n").is_empty());
+    }
+
+    /// 同一个消息 id 换了文本回来（接口字段抖动），不能当成两件事。
+    #[test]
+    fn the_same_message_id_in_two_shapes_is_one_event() {
+        let mut st = SourceState::default();
+        diff(&mut st, "");
+        let first = "钉钉特别关注|2026-12-08 20:40|胡剑|胡剑|怎么还不下班|msg1CBZI687dz43SfXvZjhBSw==|DiSx||cid";
+        assert_eq!(diff(&mut st, first).len(), 1, "第一次见到算新行");
+        let degraded =
+            "钉钉特别关注|2026-12-08 20:40|单聊|胡剑||msg1CBZI687dz43SfXvZjhBSw==|DiSx||";
+        assert!(
+            diff(&mut st, degraded).is_empty(),
+            "同一个消息 id 换了文本回来不算新事件"
+        );
+        // 别的消息照常算新行。
+        let other =
+            "钉钉特别关注|2026-12-08 20:41|胡剑|胡剑|下班没|msgOTHER4343SfXvZjhBSw==|DiSx||";
+        assert_eq!(diff(&mut st, other).len(), 1);
+    }
+
+    /// 只有「像 id」的第六段才算身份：日期、纯数字、名字、少一段的行都退回按原文比。
+    #[test]
+    fn only_id_like_sixth_fields_count_as_identity() {
+        assert_eq!(
+            identity("钉钉|2026-12-08 20:40|胡剑|胡剑|在吗|msg1CBZI687dz43SfXvZjhBSw==|u|c"),
+            Some("msg1CBZI687dz43SfXvZjhBSw==")
+        );
+        assert_eq!(identity("a|b|c|d|e|2026-12-08|f|g"), None, "纯日期不是 id");
+        assert_eq!(identity("a|b|c|d|e|12345678|f|g"), None, "纯数字不是 id");
+        assert_eq!(identity("a|b|c|d|e|main|f|g"), None, "单词不是 id");
+        assert_eq!(identity("a|b|c|d|e||f|g"), None);
+        assert_eq!(
+            identity("a|b|c|d|e|msg1CBZI687dz43SfXvZjhBSw=="),
+            None,
+            "不足八段不是这种格式"
+        );
+        assert_eq!(identity("build failed on main"), None);
+    }
+
+    /// 老盘上只有原文指纹：升级后的第一轮不能把已经在看的行全当成新事件。
+    #[test]
+    fn an_old_baseline_still_matches_the_original_text() {
+        let line = "钉钉|2026-12-08 20:40|胡剑|胡剑|在吗|msg1CBZI687dz43SfXvZjhBSw==|u|c";
+        let mut st = SourceState {
+            seen: vec![fingerprint(line)],
+            baselined: true,
+            ..SourceState::default()
+        };
+        assert!(diff(&mut st, line).is_empty());
+        // 之后同一个 id 换了文本，也认得出是见过的。
+        st.seen = vec![
+            fingerprint(line),
+            identity_fingerprint(identity(line).unwrap()),
+        ];
+        assert!(
+            diff(
+                &mut st,
+                "钉钉|2026-12-08 20:40|单聊|胡剑||msg1CBZI687dz43SfXvZjhBSw==|u|"
+            )
+            .is_empty()
+        );
     }
 
     #[test]

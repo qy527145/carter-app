@@ -144,7 +144,7 @@ export type AssistantTriggerStatus = {
   last_error: string | null;
 };
 
-export type Verdict = "accept" | "would_accept" | "attach" | "ignore" | "unavailable";
+export type Verdict = "accept" | "would_accept" | "attach" | "duplicate" | "ignore" | "unavailable";
 
 export type AssistantDecision = {
   id: string;

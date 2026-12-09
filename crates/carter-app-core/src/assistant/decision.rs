@@ -63,6 +63,8 @@ pub const DEFAULT_MODEL: &str = "decision-model-preview";
 /// 决定的取值。与 `eval::Raw.decision` 一致，也直接作为选项的 `value`。
 const ACCEPT: &str = "accept";
 const ATTACH: &str = "attach";
+/// 同一条消息的重报：观察源换了文本 / 字段又报了一遍，不要再开单。
+const DUPLICATE: &str = "duplicate";
 const IGNORE: &str = "ignore";
 /// 「不送进工单」「没有命中规则」的选项值。
 const NONE: &str = "none";
@@ -248,6 +250,7 @@ fn request_body(cfg: &Config, ctx: &Context<'_>) -> Value {
 /// 降成忽略，而不是让应用去猜。
 fn questions(ctx: &Context<'_>) -> Vec<Value> {
     let live = eval::live_tickets(ctx.state);
+    let recent = eval::recent_tickets(ctx.state);
     let mut decisions = vec![
         json!({
             "value": ACCEPT,
@@ -267,15 +270,51 @@ fn questions(ctx: &Context<'_>) -> Vec<Value> {
             }),
         );
     }
+    if !recent.is_empty() {
+        // 放在最前：这是最容易犯的错 —— 同一件事换个文本再报一遍，又开一张单。
+        decisions.insert(
+            0,
+            json!({
+                "value": DUPLICATE,
+                "description": "重复：这批事件是「最近处理过的事件」里某一条的重报，不要再开单",
+            }),
+        );
+    }
 
     let mut out = vec![json!({
         "type": "choice",
         "name": "decision",
-        "instructions": "这批新事件应该怎么处理？先确认三件事：事件针对的确实是规则说的那种对象；\
-                        确实需要有人去做一件具体的事；要做的方向已经确定。拿不准就选「忽略」。\
-                        一批事件最多开一张工单。",
+        "instructions": "这批新事件应该怎么处理？先看「最近处理过的事件」：跟其中某一条是同一个人、\
+                        同一句话、同一个时间点的重报，就选「重复」，不要再开单。不是重复的话，\
+                        再确认三件事：事件针对的确实是规则说的那种对象；确实需要有人去做一件具体的事；\
+                        要做的方向已经确定。拿不准就选「忽略」。一批事件最多开一张工单。",
         "choices": decisions,
     })];
+
+    if !recent.is_empty() {
+        let mut choices = vec![json!({
+            "value": NONE,
+            "description": "不是重复",
+        })];
+        choices.extend(recent.iter().take(MAX_TICKET_CHOICES).map(|t| {
+            json!({
+                "value": format!("#{}", t.number),
+                "description": format!(
+                    "{}（{}）开单事件：{}",
+                    t.title,
+                    t.status.label(),
+                    t.events.first().map(String::as_str).unwrap_or("")
+                ),
+            })
+        }));
+        out.push(json!({
+            "type": "choice",
+            "name": "duplicate_of",
+            "instructions": "这批事件是某张已有工单的重报吗？是就选那张工单（哪怕观察源这次吐的\
+                            会话名、正文等字段缺了或变了）；不是就选「不是重复」。",
+            "choices": choices,
+        }));
+    }
 
     if !live.is_empty() {
         let mut choices = vec![json!({
@@ -521,6 +560,27 @@ fn raw_from_answers(answers: &[Answer], ctx: &Context<'_>) -> Raw {
                 ticket: Some(ticket.clone()),
                 task: Some(format!("跟这张工单相关的新事件：\n{events}")),
                 reason: Some(format!("Jev 判为送进已有工单 {ticket}{}", conf("decision"))),
+                ..Default::default()
+            }
+        }
+        DUPLICATE => {
+            let Some(ticket) = choice("duplicate_of").filter(|t| t != NONE) else {
+                return Raw {
+                    decision: IGNORE.into(),
+                    reason: Some(format!(
+                        "Jev 判为重复上报，但没有指名是哪一张工单{}",
+                        conf("decision")
+                    )),
+                    ..Default::default()
+                };
+            };
+            Raw {
+                decision: DUPLICATE.into(),
+                ticket: Some(ticket.clone()),
+                reason: Some(format!(
+                    "Jev 判为重复上报（{ticket}），不再开单{}",
+                    conf("decision")
+                )),
                 ..Default::default()
             }
         }
@@ -814,6 +874,59 @@ mod tests {
         assert_eq!(raw.decision, "attach");
         assert_eq!(raw.ticket, Some(format!("#{number}")));
         assert!(raw.task.unwrap().contains("CI failed on main"));
+    }
+
+    /// 同一条消息的重报：Jev 选「重复」并指出那张单，才按重复处理。
+    #[test]
+    fn a_duplicate_answer_needs_the_ticket_it_repeats() {
+        let mut st = State::default();
+        let id = st.open_ticket(
+            &crate::assistant::tests::source(),
+            "修 CI",
+            "修主干 CI",
+            "x",
+            events(),
+        );
+        let number = st.ticket(&id).unwrap().number;
+        let s = settings();
+        let ev = events();
+        let ctx = Context {
+            settings: &s,
+            state: &st,
+            source_name: "CI",
+            events: &ev,
+        };
+        let qs = questions(&ctx);
+        let decision = qs.iter().find(|q| q["name"] == "decision").unwrap();
+        assert!(
+            decision["choices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["value"] == DUPLICATE),
+            "有最近处理过的工单时，「重复」要作为选项：{decision}"
+        );
+
+        let raw = parse_reply(
+            &format!(
+                r##"{{"answers":[
+                    {{"type":"choice","name":"decision","choice":"duplicate"}},
+                    {{"type":"choice","name":"duplicate_of","choice":"#{number}"}}
+                ]}}"##
+            ),
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(raw.decision, "duplicate");
+        assert_eq!(raw.ticket, Some(format!("#{number}")));
+
+        // 说不出是哪一张就不算重复，降成忽略。
+        let vague = parse_reply(
+            r#"{"answers":[{"type":"choice","name":"decision","choice":"duplicate"}]}"#,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(vague.decision, "ignore");
     }
 
     #[test]

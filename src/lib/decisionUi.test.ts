@@ -34,13 +34,21 @@ function decision(patch: Partial<AssistantDecision> = {}): AssistantDecision {
 }
 
 describe("判定的词表", () => {
-  test("五种判定都有称呼与颜色", () => {
-    for (const v of ["accept", "would_accept", "attach", "ignore", "unavailable"] as const) {
+  test("六种判定都有称呼与颜色", () => {
+    for (const v of [
+      "accept",
+      "would_accept",
+      "attach",
+      "duplicate",
+      "ignore",
+      "unavailable",
+    ] as const) {
       expect(VERDICT_LABEL[v]).toBeTruthy();
     }
     expect(verdictTone("accept")).toBe("green");
     expect(verdictTone("would_accept")).toBe("blue");
     expect(verdictTone("attach")).toBe("violet");
+    expect(verdictTone("duplicate")).toBe("orange");
     expect(verdictTone("unavailable")).toBe("pink");
     expect(verdictTone("ignore")).toBeUndefined();
   });
@@ -56,8 +64,9 @@ describe("哪些判定要老板处理", () => {
     expect(decisionNeedsYou(decision({ verdict: "accept" }))).toBe(false);
   });
 
-  test("忽略与评估失败可以重新评估", () => {
+  test("忽略、重复与评估失败可以重新评估", () => {
     expect(decisionCanReassess(decision({ verdict: "ignore" }))).toBe(true);
+    expect(decisionCanReassess(decision({ verdict: "duplicate" }))).toBe(true);
     expect(decisionCanReassess(decision({ verdict: "unavailable" }))).toBe(true);
     expect(decisionCanReassess(decision({ verdict: "accept" }))).toBe(false);
     expect(decisionCanReassess(decision({ verdict: "attach" }))).toBe(false);

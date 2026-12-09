@@ -453,6 +453,45 @@ fn events_seen_recently_are_not_assessed_twice() {
     );
 }
 
+/// 同一条消息换了一种文本回来（接口字段抖动），窗口内也算处理过。
+#[test]
+fn the_same_message_id_in_another_shape_is_deduped_too() {
+    let now = 1_000_000;
+    let mut s = State::default();
+    s.push_decision(Decision {
+        id: "d".into(),
+        at: now - 60_000,
+        source_id: "im".into(),
+        source_name: "IM".into(),
+        events: vec![
+            "钉钉特别关注|2026-12-08 20:40|胡剑|胡剑|怎么还不下班|msg1CBZI687dz43SfXvZjhBSw==|u|cid"
+                .into(),
+        ],
+        verdict: Verdict::Accept,
+        rule: None,
+        reason: String::new(),
+        title: None,
+        task: None,
+        ticket_id: None,
+        dismissed: false,
+    });
+    let got = dedupe_recent(
+        &s,
+        vec![
+            "钉钉特别关注|2026-12-08 20:40|单聊|胡剑||msg1CBZI687dz43SfXvZjhBSw==|u|".into(),
+            "钉钉特别关注|2026-12-08 20:41|单聊|胡剑||msgOTHER54321dsfbsdfgbsdfg==|u|".into(),
+        ],
+        now,
+    );
+    assert_eq!(
+        got,
+        vec![
+            "钉钉特别关注|2026-12-08 20:41|单聊|胡剑||msgOTHER54321dsfbsdfgbsdfg==|u|".to_string()
+        ],
+        "同一个消息 id 换了文本也要挡住"
+    );
+}
+
 #[test]
 fn attention_counts_what_waits_for_a_person() {
     let mut s = State::default();

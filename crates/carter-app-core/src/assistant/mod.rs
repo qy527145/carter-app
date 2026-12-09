@@ -420,6 +420,8 @@ pub enum Verdict {
     WouldAccept,
     /// 事件送进了已有的工单。
     Attach,
+    /// 同一条消息的重报（观察源换了文本 / 字段再报了一遍），不再开新单。
+    Duplicate,
     Ignore,
     /// 评估本身失败了（模型调不通、回的不是 JSON）。不是「规则没命中」。
     Unavailable,
@@ -1063,6 +1065,22 @@ impl State {
         self.tickets.iter_mut().find(|t| t.id == id)
     }
 
+    /// 这批事件里有没有一条已经开过工单。按消息身份比（[`source::identity`]）：观察源
+    /// 会把同一条消息报成两种不同的文本，只按原文去重挡不住，同一件事就开了两张单。
+    /// 没有消息 id 的事件不比 —— 相同原文早就被 `dedupe_recent` 挡住了。
+    pub fn ticket_for_events(&self, events: &[String]) -> Option<&Ticket> {
+        let ids: Vec<&str> = events.iter().filter_map(|e| source::identity(e)).collect();
+        if ids.is_empty() {
+            return None;
+        }
+        self.tickets.iter().rev().find(|t| {
+            t.events
+                .iter()
+                .filter_map(|e| source::identity(e))
+                .any(|id| ids.contains(&id))
+        })
+    }
+
     /// 按 id 或 `#编号` 找工单 —— 模型回的多半是编号。
     pub fn find_ticket(&self, key: &str) -> Option<&Ticket> {
         let key = key.trim();
@@ -1648,6 +1666,40 @@ pub(crate) mod tests {
         let mut s2 = State::default();
         let id = s2.assign_ticket("/tmp", "修登录", "x");
         assert!(s2.ticket(&id).unwrap().cause().is_none());
+    }
+
+    /// 同一条消息已经开过单：换一种文本回来也要认出来（观察源的字段会抖）。
+    #[test]
+    fn a_message_already_in_a_ticket_is_found_by_its_id() {
+        let mut s = State::default();
+        let id = s.open_ticket(
+            &source(),
+            "重点消息跟进",
+            "重点消息跟进",
+            "x",
+            vec![
+                "钉钉特别关注|2026-12-08 20:40|胡剑|胡剑|怎么还不下班|msg1CBZI687dz43SfXvZjhBSw==|u|cid"
+                    .into(),
+            ],
+        );
+        let degraded = vec![
+            "钉钉特别关注|2026-12-08 20:40|单聊|胡剑||msg1CBZI687dz43SfXvZjhBSw==|u|".to_string(),
+        ];
+        assert_eq!(
+            s.ticket_for_events(&degraded).map(|t| t.id.clone()),
+            Some(id)
+        );
+        // 别的消息不算；没有消息 id 的行也不按原文去比（那是 `dedupe_recent` 的事）。
+        assert!(
+            s.ticket_for_events(&[
+                "钉钉特别关注|2026-12-08 20:41|单聊|胡剑||msgOTHER98765432|u|".into()
+            ])
+            .is_none()
+        );
+        assert!(
+            s.ticket_for_events(&["同一句普通命令行输出".into()])
+                .is_none()
+        );
     }
 
     /// 有人在等时不看 `next_at`：距上次轮询过了 30 秒就到点；没轮询过的也到点；停用的不到点。
