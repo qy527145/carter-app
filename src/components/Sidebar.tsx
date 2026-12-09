@@ -47,7 +47,7 @@ import { groupByProject, SessionList } from "./SessionList";
 import { Button, IconButton } from "./ui/Button";
 import { type MenuEntry, useContextMenu } from "./ui/ContextMenu";
 import { Input } from "./ui/Input";
-import { Collapse, ConfirmDialog } from "./ui/Panel";
+import { Collapse, ConfirmDialog, ConfirmMessage } from "./ui/Panel";
 
 const THEMES: { id: ThemePref; label: string; icon: typeof Sun }[] = [
   { id: "system", label: "theme.system", icon: Monitor },
@@ -125,6 +125,7 @@ function ProjectGroups({
   currentCwd: string;
   query: string;
 }) {
+  const t = useT();
   const searching = query !== "";
   const setView = useStore((s) => s.setView);
   const setTeamCwd = useStore((s) => s.setTeamCwd);
@@ -153,7 +154,7 @@ function ProjectGroups({
     const open = expanded.has(cwd);
     const entries: MenuEntry[] = [
       {
-        label: "在此目录新建对话",
+        label: t("sidebar.newChatHere"),
         icon: <Plus size={12} />,
         disabled: gone,
         onSelect: () => {
@@ -164,7 +165,7 @@ function ProjectGroups({
     ];
     if (cwd !== home && !gone) {
       entries.push({
-        label: "目标与任务",
+        label: t("sidebar.goals"),
         icon: <Target size={12} />,
         onSelect: () => {
           setTeamCwd(cwd);
@@ -175,35 +176,35 @@ function ProjectGroups({
     entries.push(
       "separator",
       {
-        label: "在访达中显示",
+        label: t("sidebar.revealInFinder"),
         icon: <FolderOpen size={12} />,
         disabled: gone,
         onSelect: () => void revealItemInDir(cwd).catch(toastError),
       },
       {
-        label: "复制路径",
+        label: t("sidebar.copyPath"),
         icon: <Copy size={12} />,
-        onSelect: () => void copyText(cwd, "已复制路径"),
+        onSelect: () => void copyText(cwd, t("sidebar.pathCopied")),
       },
       "separator",
       {
-        label: open ? "折叠" : "展开",
+        label: open ? t("sidebar.collapseGroup") : t("sidebar.expandGroup"),
         icon: <ChevronRight size={12} className={open ? "rotate-90" : ""} />,
         onSelect: () => toggle(cwd),
       },
       {
-        label: "只展开这一组",
+        label: t("sidebar.expandOnlyThis"),
         icon: <ListCollapse size={12} />,
         onSelect: () => setExpanded(new Set([cwd])),
       },
       {
-        label: "全部展开",
+        label: t("sidebar.expandAll"),
         icon: <ListTree size={12} />,
         onSelect: () => setExpanded(new Set(groups.map((g) => g.cwd))),
       },
       "separator",
       {
-        label: `删除全部 ${count} 条会话…`,
+        label: t("sidebar.deleteAllChats", { n: count }),
         icon: <Trash size={12} />,
         danger: true,
         onSelect: () => setDeleting({ cwd, count }),
@@ -237,7 +238,7 @@ function ProjectGroups({
               <button
                 onClick={() => toggle(g.cwd)}
                 aria-expanded={open}
-                title={gone ? `${g.cwd}（目录已不存在）` : g.cwd}
+                title={gone ? t("sidebar.dirGone", { path: g.cwd }) : g.cwd}
                 className={`flex min-w-0 flex-1 items-center gap-1 px-1.5 py-1 text-left text-[11px] outline-none ${
                   current ? "text-ink" : "text-dim"
                 }`}
@@ -250,11 +251,11 @@ function ProjectGroups({
                 <span
                   className={`truncate ${current ? "font-medium" : ""} ${gone ? "line-through opacity-60" : ""}`}
                 >
-                  {baseName(g.cwd) || "未知目录"}
+                  {baseName(g.cwd) || t("sidebar.unknownDir")}
                 </span>
                 {hidesActive && (
                   <span
-                    title="当前会话在这一组里"
+                    title={t("sidebar.activeInGroup")}
                     className="size-1 shrink-0 rounded-full bg-ink"
                   />
                 )}
@@ -266,8 +267,8 @@ function ProjectGroups({
               <div className="hidden items-center group-hover/project:flex group-focus-within/project:flex">
                 {g.cwd !== home && !gone && (
                   <IconButton
-                    title={`查看 ${baseName(g.cwd)} 的目标与任务`}
-                    aria-label="查看此项目的目标与任务"
+                    title={t("sidebar.viewGoals", { name: baseName(g.cwd) })}
+                    aria-label={t("sidebar.viewGoalsAria")}
                     onClick={() => {
                       setTeamCwd(g.cwd);
                       setView("team");
@@ -278,8 +279,8 @@ function ProjectGroups({
                   </IconButton>
                 )}
                 <IconButton
-                  title="更多"
-                  aria-label="项目操作"
+                  title={t("common.more")}
+                  aria-label={t("sidebar.projectMenuAria")}
                   onClick={(e) => {
                     const r = e.currentTarget.getBoundingClientRect();
                     menu.open(
@@ -295,8 +296,8 @@ function ProjectGroups({
               <IconButton
                 // 目录没了就别让点：后端也会拒，但先在这里说清楚比点完弹错误强。
                 disabled={gone}
-                title={gone ? "目录已不存在，无法在这里新建对话" : `在 ${g.cwd} 新建对话`}
-                aria-label="在此目录新建对话"
+                title={gone ? t("sidebar.dirGoneNoNew") : t("sidebar.newInDir", { path: g.cwd })}
+                aria-label={t("sidebar.newChatHere")}
                 onClick={() => {
                   setView("chat");
                   void startInDirectory(g.cwd);
@@ -323,17 +324,13 @@ function ProjectGroups({
 
       {deleting && (
         <ConfirmDialog
-          title="删除项目的全部会话"
+          title={t("sidebar.deleteProjectChats")}
           danger
-          confirmLabel={`删除 ${deleting.count} 条会话`}
+          confirmLabel={t("sidebar.deleteNChats", { n: deleting.count })}
           message={
-            <>
-              将删除 <span className="mono text-ink">{deleting.cwd}</span> 下的全部 {deleting.count}{" "}
-              条会话，包括它们的对话历史。
-              <br />
-              项目目录本身和里面的文件不受影响；会话记录会从磁盘上直接删掉，
-              <strong className="font-medium">不可恢复</strong>。
-            </>
+            <ConfirmMessage
+              text={t("sidebar.deleteProjectMessage", { name: deleting.cwd, n: deleting.count })}
+            />
           }
           onCancel={() => setDeleting(null)}
           onConfirm={() => {
@@ -732,7 +729,7 @@ export function Sidebar() {
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整侧栏宽度"
+          aria-label={t("sidebar.resizeAria")}
           onPointerDown={onDragStart}
           onPointerMove={onDragMove}
           onPointerUp={onDragEnd}
@@ -742,7 +739,7 @@ export function Sidebar() {
             setWidth(260);
             saveWidth(260);
           }}
-          title="拖动调整宽度 · 双击复位"
+          title={t("sidebar.resizeTip")}
           className="group/resize relative z-10 -ml-[3px] w-1.5 shrink-0 cursor-col-resize"
         >
           <span

@@ -103,40 +103,40 @@ export function CommandPalette() {
       {
         key: "view-chat",
         label: tr("palette.backToChat", undefined, "回到对话"),
-        hint: "主对话",
-        group: "去往",
+        hint: tr("palette.hint.mainChat", undefined, "主对话"),
+        group: tr("palette.group.go", undefined, "去往"),
         icon: MessagesSquare,
         run: () => setView("chat"),
       },
       {
         key: "view-assistant",
         label: tr("palette.assistant", undefined, "助理"),
-        hint: "秘书在工作台 / 设置",
-        group: "去往",
+        hint: tr("palette.hint.secretary", undefined, "秘书在工作台 / 设置"),
+        group: tr("palette.group.go", undefined, "去往"),
         icon: Radar,
         run: () => setView("assistant"),
       },
       {
         key: "view-team",
         label: tr("palette.team", undefined, "团队"),
-        hint: "看板与目标",
-        group: "去往",
+        hint: tr("palette.hint.team", undefined, "看板与目标"),
+        group: tr("palette.group.go", undefined, "去往"),
         icon: Users,
         run: () => setView("team"),
       },
       {
         key: "act-new",
         label: tr("palette.newChat", undefined, "新对话"),
-        hint: "当前目录",
-        group: "动作",
+        hint: tr("palette.hint.currentDir", undefined, "当前目录"),
+        group: tr("palette.group.action", undefined, "动作"),
         icon: MessageSquarePlus,
         run: () => newSession(),
       },
       {
         key: "act-secretary",
         label: tr("palette.talkToSecretary", undefined, "和秘书说话"),
-        hint: "常驻助理对话",
-        group: "动作",
+        hint: tr("palette.hint.assistantChat", undefined, "常驻助理对话"),
+        group: tr("palette.group.action", undefined, "动作"),
         icon: Radar,
         run: () => void openAssistantChat(),
       },
@@ -146,7 +146,7 @@ export function CommandPalette() {
         key: `settings-${t.id}`,
         label: tr("palette.settings", { name: tr(`settings.tab.${t.id}`, undefined, t.label) }),
         hint: tr(`settings.group.${g.key}`, undefined, g.label),
-        group: "设置",
+        group: tr("palette.group.settings", undefined, "设置"),
         icon: TAB_ICONS[t.id] ?? Plug,
         run: () => openSettings(t.id),
       })),
@@ -155,7 +155,7 @@ export function CommandPalette() {
       key: `session-${s.id}`,
       label: s.title || tr("palette.untitled", undefined, "（未命名对话）"),
       hint: s.cwd,
-      group: "会话",
+      group: tr("palette.group.sessions", undefined, "会话"),
       icon: MessagesSquare,
       run: () => openSession(s.id),
     }));
@@ -165,8 +165,8 @@ export function CommandPalette() {
       .map(({ q, i }) => ({
         key: `quick-${i}`,
         label: q.title,
-        hint: "快捷动作",
-        group: "动作",
+        hint: tr("palette.hint.quick", undefined, "快捷动作"),
+        group: tr("palette.group.action", undefined, "动作"),
         icon: Zap,
         run: () => {
           useStore.getState().setComposerDraft(q.prompt);
@@ -230,7 +230,7 @@ export function CommandPalette() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="去某处，或做点什么…"
+            placeholder={tr("palette.placeholder", undefined, "去某处，或做点什么…")}
             aria-label={tr("palette.search", undefined, "搜索命令")}
             className="min-w-0 flex-1 bg-transparent py-3 text-sm text-ink outline-none placeholder:text-dim/60"
           />
@@ -238,7 +238,9 @@ export function CommandPalette() {
         </div>
         <div className="max-h-[52vh] overflow-y-auto p-1.5">
           {items.length === 0 ? (
-            <div className="px-3 py-8 text-center text-xs text-dim">没有匹配的项</div>
+            <div className="px-3 py-8 text-center text-xs text-dim">
+              {tr("palette.noMatch", undefined, "没有匹配的项")}
+            </div>
           ) : (
             items.map((a, i) => (
               <button

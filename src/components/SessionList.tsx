@@ -17,10 +17,10 @@ import {
   Trash,
 } from "lucide-react";
 import { useRef, useState } from "react";
-
 import type { SessionRow } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { bucketOf, fmtBytes, fullTime, relTime } from "../lib/format";
+import { useT } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 import { displayName, modelTitle, useModelCatalog } from "../lib/modelLabel";
 import * as ops from "../lib/sessionOps";
@@ -28,9 +28,13 @@ import { ticketMarkTitle } from "../lib/ticketUi";
 import { useStore } from "../store";
 import { IconButton } from "./ui/Button";
 import { hasSelection, type MenuEntry, useContextMenu } from "./ui/ContextMenu";
-import { ConfirmDialog } from "./ui/Panel";
+import { ConfirmDialog, ConfirmMessage } from "./ui/Panel";
 
-const BUCKETS = ["今天", "昨天", "更早"] as const;
+const BUCKETS = [
+  { id: "今天", label: "sessions.bucket.today" },
+  { id: "昨天", label: "sessions.bucket.yesterday" },
+  { id: "更早", label: "sessions.bucket.earlier" },
+] as const;
 
 /** 行内重命名。Enter 提交、Esc 取消、失焦提交。打开时全选，直接打字就是覆盖。 */
 function InlineRename({
@@ -42,6 +46,7 @@ function InlineRename({
   onDone: (title: string) => void;
   onCancel: () => void;
 }) {
+  const t = useT();
   const [value, setValue] = useState(initial);
   // Esc 之后 input 卸载会触发一次 blur —— 不挡的话「取消」会变成「提交」。
   const settled = useRef(false);
@@ -56,7 +61,7 @@ function InlineRename({
     <input
       autoFocus
       value={value}
-      aria-label="会话名称"
+      aria-label={t("sessions.titleAria")}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setValue(e.target.value)}
       onClick={(e) => e.stopPropagation()}
@@ -127,6 +132,7 @@ function Row({
   dense: boolean;
   query?: string;
 }) {
+  const t = useT();
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const menu = useContextMenu();
@@ -136,7 +142,7 @@ function Row({
   // 这条会话是不是助理派出去的工单。按 `session_id` 认（工单上记着它的执行会话），
   // 不读标题 —— 工单对话的标题就是普通对话的标题，编号只留在面板那一侧。
   const ticket = useStore((st) => st.assistant?.tickets.find((t) => t.session_id === s.id));
-  const title = s.title || "未命名会话";
+  const title = s.title || t("sessions.untitled");
   // 会话文件里记的是模型引用（`ds/opus`）。显示成 `渠道/显示名`，悬停给出
   // 实际请求名与 meta —— 见 `lib/modelLabel.ts` 的说明。
   const models = useModelCatalog();
@@ -148,51 +154,51 @@ function Row({
     // 当前这条也给「打开」：在设置页里点它，本意就是回到对话视图，
     // 而不是去点一个没反应的行。
     {
-      label: active ? "回到对话" : "打开",
+      label: active ? t("sessions.backToChat") : t("sessions.open"),
       icon: <MessageSquare size={12} />,
       shortcut: "↵",
       onSelect: () => ops.openSession(s.id),
     },
     {
-      label: "重命名",
+      label: t("sessions.rename"),
       icon: <Pencil size={12} />,
       shortcut: "F2",
       onSelect: () => setRenaming(true),
     },
     {
-      label: "在新窗口打开",
+      label: t("sessions.openInWindow"),
       icon: <PanelsTopLeft size={12} />,
       onSelect: () => void ops.openInWindow(s.id, title),
     },
     {
-      label: "复制标题",
+      label: t("sessions.copyTitle"),
       icon: <Copy size={12} />,
-      onSelect: () => void copyText(title, "已复制标题"),
+      onSelect: () => void copyText(title, t("sessions.titleCopied")),
     },
     "separator",
     {
-      label: "复制一份",
+      label: t("sessions.fork"),
       icon: <GitBranch size={12} />,
       onSelect: () => void ops.fork(s.id),
     },
     {
-      label: "导出 Markdown",
+      label: t("sessions.exportMarkdown"),
       icon: <Share size={12} />,
       onSelect: () => void ops.export_(s.id, "markdown"),
     },
     {
-      label: "导出 JSON",
+      label: t("sessions.exportJson"),
       icon: <FileJson size={12} />,
       onSelect: () => void ops.export_(s.id, "json"),
     },
     {
-      label: "导出网页",
+      label: t("sessions.exportHtml"),
       icon: <Globe size={12} />,
       onSelect: () => void ops.export_(s.id, "html"),
     },
     "separator",
     {
-      label: "删除…",
+      label: t("sessions.deleteMenu"),
       icon: <Trash size={12} />,
       danger: true,
       shortcut: "⌫",
@@ -264,7 +270,7 @@ function Row({
                 e.preventDefault();
               }
             }}
-            title={active ? "当前会话 · 双击改名" : "打开这个会话 · 双击改名"}
+            title={active ? t("sessions.currentTip") : t("sessions.openTip")}
             aria-current={active ? "true" : undefined}
             // 右侧给悬停按钮留出位置：按钮浮在上面而不是挤占布局，
             // 鼠标划过时标题不会被突然截短一截、整行跳一下。
@@ -273,14 +279,18 @@ function Row({
             <div className="flex items-center gap-1.5">
               {running && (
                 <span
-                  title="正在生成"
+                  title={t("sessions.running")}
                   className="size-1.5 shrink-0 animate-pulse rounded-full bg-tone-blue"
                 />
               )}
               {ticket && (
                 // 工单会话的标记：一个清单图标，不占标题的位置。悬停给出状态 ——
                 // 「这条为什么自己动起来了」的答案在这儿，而不在标题里。
-                <ListChecks size={11} className="shrink-0 text-tone-violet" aria-label="工单对话">
+                <ListChecks
+                  size={11}
+                  className="shrink-0 text-tone-violet"
+                  aria-label={t("sessions.ticketChat")}
+                >
                   <title>{ticketMarkTitle(ticket.status)}</title>
                 </ListChecks>
               )}
@@ -299,7 +309,7 @@ function Row({
                 {relTime(s.updated_at)}
               </span>
               {s.forked_from && (
-                <span title="由别的会话分叉而来" className="shrink-0">
+                <span title={t("sessions.forkedFrom")} className="shrink-0">
                   <GitBranch size={10} />
                 </span>
               )}
@@ -321,7 +331,7 @@ function Row({
             }`}
           >
             <IconButton
-              title="重命名（F2）"
+              title={t("sessions.renameShortcut", { key: "F2" })}
               tabIndex={-1}
               onClick={(e) => {
                 e.stopPropagation();
@@ -331,7 +341,7 @@ function Row({
               <Pencil size={12} />
             </IconButton>
             <IconButton
-              title="更多"
+              title={t("common.more")}
               tabIndex={-1}
               onClick={(e) => {
                 e.stopPropagation();
@@ -348,16 +358,10 @@ function Row({
 
       {confirming && (
         <ConfirmDialog
-          title="删除会话"
+          title={t("sessions.deleteTitle")}
           danger
-          confirmLabel="确认删除"
-          message={
-            <>
-              将删除 <span className="text-ink">{title}</span>，包括它的全部对话历史。
-              <br />
-              这会直接删掉磁盘上的会话文件，<strong className="font-medium">不可恢复</strong>。
-            </>
-          }
+          confirmLabel={t("common.confirmDelete")}
+          message={<ConfirmMessage text={t("sessions.deleteMessage")} name={title} />}
           onCancel={() => setConfirming(false)}
           onConfirm={() => {
             setConfirming(false);
@@ -416,6 +420,7 @@ export function SessionList({
    */
   groupByTime?: boolean;
 }) {
+  const t = useT();
   if (!groupByTime) {
     return (
       <div className="flex flex-col gap-0.5">
@@ -427,8 +432,8 @@ export function SessionList({
   }
 
   const groups = BUCKETS.map((b) => ({
-    label: b,
-    items: sessions.filter((s) => bucketOf(s.updated_at) === b),
+    label: t(b.label),
+    items: sessions.filter((s) => bucketOf(s.updated_at) === b.id),
   })).filter((g) => g.items.length > 0);
 
   if (groups.length === 0) return null;

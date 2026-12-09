@@ -6,6 +6,8 @@
 import { LoaderCircle, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 
+import { tNow } from "../../lib/i18n";
+
 // ---------------------------------------------------------------------------
 // 模态
 // ---------------------------------------------------------------------------
@@ -108,7 +110,7 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="关闭"
+            aria-label={tNow("common.close")}
             className="carter-press -mr-1.5 -mt-1 shrink-0 rounded-md p-1 text-dim hover:bg-ink/5 hover:text-ink"
           >
             <X size={15} />
@@ -121,11 +123,29 @@ export function Modal({
   );
 }
 
+/**
+ * 确认框正文。
+ *
+ * 整句进词典，开头可以放正好一个 `{name}`；有 `name` 时这一项用粗体显示（目录、
+ * 标题、路径）。调用处不再把「半句 + 变量 + 半句」拆进 JSX —— 英文语序一变就对不上。
+ */
+export function ConfirmMessage({ text, name }: { text: string; name?: string }) {
+  if (name && text.startsWith("{name}")) {
+    return (
+      <>
+        <strong className="font-medium text-ink">{name}</strong>
+        {text.slice("{name}".length)}
+      </>
+    );
+  }
+  return <>{text}</>;
+}
+
 /** 小号确认框。用于不可恢复的动作 —— 一句话 + 两个按钮。 */
 export function ConfirmDialog({
   title,
   message,
-  confirmLabel = "确认",
+  confirmLabel = tNow("common.confirm"),
   danger = false,
   busy = false,
   onConfirm,
@@ -149,7 +169,7 @@ export function ConfirmDialog({
           data-autofocus={danger ? true : undefined}
           className="carter-press rounded-md bg-ink/5 px-3 py-1.5 text-sm text-dim outline-none hover:bg-ink/10 hover:text-ink"
         >
-          取消
+          {tNow("common.cancel")}
         </button>
         <button
           onClick={onConfirm}
@@ -385,7 +405,7 @@ export function Banner({
       {onClose && (
         <button
           onClick={onClose}
-          aria-label="关闭"
+          aria-label={tNow("common.close")}
           className="shrink-0 rounded p-0.5 text-dim transition-colors hover:text-ink"
         >
           <X size={13} />
