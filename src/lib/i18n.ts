@@ -1275,6 +1275,11 @@ const DICT: Record<string, readonly [string, string]> = {
     "「精简」把思考与每一次工具调用折成一行摘要，只留正文 —— 读对话时不必一路划过十几张命令卡片。折起来的过程点一下就能展开，失败的调用会自动展开。两种模式只差界面：工具照常执行、结果照常回灌给模型，发给上游的请求完全一样。",
     "“Compact” folds thinking and each tool call into a one-line summary, leaving only the prose — no need to scroll past a dozen command cards. Folded steps expand on click; failed calls expand automatically. Only the interface differs: tools run as usual, results flow back to the model, and upstream requests are identical.",
   ],
+  "appearance.progressNudge": ["提醒模型汇报进展", "Nudge the model to report progress"],
+  "appearance.progressNudgeHint": [
+    "连续 10 次只调工具、一句话都不说时，在下一轮请求末尾补一句提醒，让它一边做一边讲清现在到哪了。提醒不要求它停下，长任务照常往下跑。关掉它通常是模型的原因：有的模型不支持同一条响应里既有正文又有工具调用，收到提醒只能二选一 —— 停下来说完，或者干脆无视。",
+    "After 10 consecutive tool calls with no prose, a short reminder is appended to the next request asking the model to narrate progress while it keeps working — it does not ask it to stop. Switch this off for models that cannot emit prose and a tool call in the same response: they would either stop to talk, or ignore the reminder entirely.",
+  ],
   "appearance.sidebar": ["侧栏", "Sidebar"],
   "appearance.width": ["宽度", "Width"],
   "appearance.widthHint": [

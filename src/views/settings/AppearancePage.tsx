@@ -95,6 +95,23 @@ export function AppearancePage() {
           <div className="mt-3 text-[11px] leading-relaxed text-dim">
             {t("appearance.densityHint")}
           </div>
+          <div className="mt-3 flex items-start gap-3 border-t border-edge pt-3">
+            <div className="flex-1">
+              <div className="text-sm text-ink">{t("appearance.progressNudge")}</div>
+              <div className="mt-0.5 text-[11px] leading-relaxed text-dim">
+                {t("appearance.progressNudgeHint")}
+              </div>
+            </div>
+            <Switch
+              label={t("appearance.progressNudge")}
+              checked={settings.progress_nudge ?? true}
+              onChange={(v) => {
+                const next = { ...settings, progress_nudge: v };
+                setSettings(next);
+                setAppSettings(next).catch(toastError);
+              }}
+            />
+          </div>
         </Card>
       </Section>
 

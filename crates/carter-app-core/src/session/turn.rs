@@ -546,6 +546,7 @@ impl Runner {
                 // 每轮新建：连续沉默计数不该跨用户输入累计。
                 silent_rounds: Arc::new(std::sync::atomic::AtomicU32::new(0)),
                 nudge_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                nudge_enabled: self.ctx.settings.progress_nudge,
             };
             // 包一层收件箱：这一轮里每次工具返回都顺手把新到的信送进去。
             let turn = crate::peers::scope(

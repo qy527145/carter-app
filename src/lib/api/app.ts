@@ -29,6 +29,13 @@ export type AppSettings = {
   /** 对话主区的呈现密度。随时可切，来回切不碰会话历史。 */
   conversation_mode: ConversationMode;
   /**
+   * 连续多轮只调工具时，往下一次请求里补一句「说说进展」的提醒。默认开。
+   *
+   * 关掉它通常是模型的原因：有的模型不支持同一条响应里既有正文又有工具调用，
+   * 收到提醒只能二选一 —— 停下来说完（任务被打断）或者干脆无视。
+   */
+  progress_nudge: boolean;
+  /**
    * 额外的技能扫描父目录（规范化后的绝对路径）。技能从当前项目的 `.carter/skills`、
    * `~/.carter/skills` 与这些目录**取并集**，项目优先、然后用户、再往后是这里。
    * 改动请走 `addSkillRoot` / `removeSkillRoot` ——

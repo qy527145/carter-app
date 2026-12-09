@@ -33,6 +33,15 @@ pub struct AppSettings {
     /// 只影响界面，不改变发给模型的东西 —— 精简模式下工具照常执行，只是中间过程
     /// 在对话里折成一条可展开的摘要。随时可切，来回切不碰历史。
     pub conversation_mode: String,
+    /// 连续多轮只调工具、没有正文时，往下一次请求里补一句「说说进展」的提醒。
+    /// 默认开。
+    ///
+    /// 关它的理由通常是模型而不是偏好：有的模型不支持同一条响应里既有正文又有
+    /// 工具调用，收到这句只能二选一 —— 要么停下来先说完（任务被打断），要么干脆
+    /// 无视。这两种结果都比没有提醒更糟，所以必须让用户能关掉。
+    ///
+    /// 关闭之后连**计数**也不做：不注入、不弹提示，行为与这个功能不存在时一致。
+    pub progress_nudge: bool,
     /// 额外的技能扫描**父目录**（规范化后的绝对路径）。
     ///
     /// 技能从 `~/.carter/skills` 与这些目录**取并集**，本地优先。加进来的典型是
@@ -128,6 +137,7 @@ impl Default for AppSettings {
             disabled_tools: Vec::new(),
             sidebar_width: 260,
             conversation_mode: "detailed".into(),
+            progress_nudge: true,
             skill_roots: Vec::new(),
             ignored_skills: Vec::new(),
             changes_ignore: Vec::new(),
@@ -278,6 +288,7 @@ mod tests {
         assert!(s.disabled_tools.is_empty());
         assert!(s.skill_roots.is_empty(), "新增的扫描路径字段要能缺省");
         assert!(s.ignored_skills.is_empty());
+        assert!(s.progress_nudge, "老设置文件里没有这条，默认开");
     }
 
     /// 忽略名单按**目标状态**写，重复调用幂等 —— 界面重复点、或者别的页面
@@ -328,6 +339,7 @@ mod tests {
             disabled_tools: vec!["bash".into()],
             sidebar_width: 300,
             conversation_mode: "compact".into(),
+            progress_nudge: false,
             skill_roots: vec!["C:\\scans\\claude".into()],
             ignored_skills: vec!["pdf".into()],
             changes_ignore: vec!["*.snap".into()],

@@ -126,6 +126,8 @@ pub(super) struct ContextTap {
     pub(super) silent_rounds: Arc<std::sync::atomic::AtomicU32>,
     /// 已经攒够次数、下一次请求该把提醒塞进去。
     pub(super) nudge_pending: Arc<std::sync::atomic::AtomicBool>,
+    /// 设置里的「提醒模型汇报进展」。关掉之后不计沉默轮数、也不注入。
+    pub(super) nudge_enabled: bool,
 }
 
 /// 连续多少轮「只调工具、没有正文」之后提醒模型汇报。
@@ -137,10 +139,18 @@ pub(super) const SILENT_ROUNDS_TO_NUDGE: u32 = 10;
 
 /// 注入到下一次请求末尾的提醒。作为最后一条 user 消息里的一个 text 块追加，
 /// 排在 tool_result 之后 —— 不新增消息角色，也不破坏工具往返的结构。
-pub(super) const NUDGE_TEXT: &str = "\
-（系统提醒：你已经连续多轮只调用工具、没有向用户说明进展。\
-先停下来，用一两句话讲清现在做到哪了、下一步做什么；如果已经完成，直接给出结论。\
-不要只用工具动作代替回答。）";
+///
+/// 措辞刻意**不要求模型先停下来**。原来那句「先停下来，用一两句话讲清…」在长任务
+/// 里会被当成中断指令：模型写完一段进展就不往下做了。这里要的是「边说边做」——
+/// 继续跑，同时在回复里带上进展。
+pub(super) fn nudge_text() -> String {
+    format!(
+        "（系统提醒：你已经连续 {SILENT_ROUNDS_TO_NUDGE} 轮只调用工具、没有文字说明，\
+用户看不到你在做什么。这不是让你停下的信号 —— 任务没做完就照常做下去，\
+只要在后面的回复里顺带用一两句话讲清现在做到哪了、下一步是什么；\
+已经做完了就直接给出结论，别让工具调用代替回答。）"
+    )
+}
 
 /// 一次请求收尾之后，「连续沉默轮数」该变成多少、要不要提醒。
 ///
@@ -176,11 +186,13 @@ impl carter::provider::LlmProvider for ContextTap {
         if req.wire.meta.purpose != RequestPurpose::MainTurn {
             return self.inner.stream(req).await;
         }
-        if self
-            .nudge_pending
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        if self.nudge_enabled
+            && self
+                .nudge_pending
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            let block = carter::provider::Block::text(NUDGE_TEXT);
+            let text = nudge_text();
+            let block = carter::provider::Block::text(text.clone());
             match req.wire.messages.last_mut() {
                 // 工具往返的最后一根消息是 user（里面是 tool_result），
                 // text 追加在它后面；不新起一条 user 消息。
@@ -188,19 +200,20 @@ impl carter::provider::LlmProvider for ContextTap {
                 _ => req
                     .wire
                     .messages
-                    .push(carter::provider::WireMessage::user_text(NUDGE_TEXT)),
+                    .push(carter::provider::WireMessage::user_text(text)),
             }
             emit(
                 &self.shell,
                 &self.session_id,
                 SessionEvent::Notice {
                     message: format!(
-                        "已经连续 {SILENT_ROUNDS_TO_NUDGE} 轮只调工具没有说明进展，提醒它先汇报"
+                        "已经连续 {SILENT_ROUNDS_TO_NUDGE} 轮只调工具没有说明进展，提醒它顺便汇报"
                     ),
                 },
             );
             tracing::info!(session = %self.session_id, "注入「汇报进展」提醒");
         }
+        let nudge_enabled = self.nudge_enabled;
         let stream = self.inner.stream(req.clone()).await?;
         let shell = self.shell.clone();
         let session_id = self.session_id.clone();
@@ -218,7 +231,9 @@ impl carter::provider::LlmProvider for ContextTap {
                 Ok(StreamChunk::TextDelta { text, .. }) if !text.is_empty() => saw_text = true,
                 Ok(StreamChunk::ToolCallDelta { .. }) => saw_tool = true,
                 // 一次请求收尾：按「有没有说过话、有没有调工具」更新计数。
-                Ok(StreamChunk::Finish { .. }) => {
+                // 关掉提醒时连计数也跳过 —— 重新打开开关应该从头数起，
+                // 而不是接手一份看不见的旧状态。
+                Ok(StreamChunk::Finish { .. }) if nudge_enabled => {
                     let (next, nudged) = silent_round_after(
                         silent.load(std::sync::atomic::Ordering::Relaxed),
                         saw_text,
@@ -342,5 +357,129 @@ mod tests {
     #[test]
     fn an_empty_round_does_not_move_the_counter() {
         assert_eq!(silent_round_after(5, false, false), (5, false));
+    }
+}
+
+/// 开关真的管用：关掉之后十轮沉默也一个字都不注进去。
+#[cfg(test)]
+mod nudge_switch {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    use carter::provider::{
+        ChatRequest, EventStream, FinishReason, LlmProvider, RequestPurpose, StreamChunk,
+    };
+
+    /// 只发工具增量、从不说话 —— 正是要触发提醒的那种模型。
+    struct Silent {
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl LlmProvider for Silent {
+        async fn stream(&self, req: ChatRequest) -> carter::Result<EventStream> {
+            let last = req
+                .wire
+                .messages
+                .last()
+                .map(|m| m.concat_text())
+                .unwrap_or_default();
+            self.seen.lock().unwrap().push(last);
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(StreamChunk::ToolCallDelta {
+                    index: 0,
+                    id: "call".into(),
+                    name_delta: Some("bash".into()),
+                    arguments_delta: Some("{}".into()),
+                }),
+                Ok(StreamChunk::Finish {
+                    reason: FinishReason::ToolCall,
+                }),
+            ])))
+        }
+    }
+
+    fn tap(enabled: bool, seen: Arc<Mutex<Vec<String>>>) -> ContextTap {
+        ContextTap {
+            inner: Arc::new(Silent { seen }),
+            shell: AppShell::new(carter::config::Config::default()),
+            session_id: "nudge-switch-test".into(),
+            window: 100_000,
+            reported: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            silent_rounds: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            nudge_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            nudge_enabled: enabled,
+        }
+    }
+
+    fn request() -> ChatRequest {
+        let mut wire = carter::provider::WireRequest::new("test-model");
+        wire.messages
+            .push(carter::provider::WireMessage::user_text("hi"));
+        wire.meta.purpose = RequestPurpose::MainTurn;
+        ChatRequest {
+            protocol: None,
+            wire,
+        }
+    }
+
+    /// 跑 `rounds` 次，每次都把流读干 —— 计数与注入都在流里发生。
+    async fn drive(tap: &ContextTap, rounds: usize) {
+        use futures::StreamExt;
+        for _ in 0..rounds {
+            let mut s = tap.stream(request()).await.unwrap();
+            while s.next().await.is_some() {}
+        }
+    }
+
+    #[tokio::test]
+    async fn enabled_injects_once_at_the_threshold() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let tap = tap(true, seen.clone());
+        // 计数在每次请求**收尾**时累加，所以提醒落在第 11 次请求上：
+        // 前十次是沉默本身，第 n+1 次才带着提醒出发。
+        let rounds = SILENT_ROUNDS_TO_NUDGE as usize + 1;
+        drive(&tap, rounds).await;
+
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), rounds);
+        for (i, text) in seen.iter().enumerate() {
+            let has = text.contains("只调用工具");
+            assert_eq!(
+                has,
+                i + 1 == rounds,
+                "第 {} 次请求：{}",
+                i + 1,
+                if has {
+                    "不该提前注入"
+                } else {
+                    "该注入"
+                }
+            );
+        }
+        // 提醒不要求模型停下 —— 那是原有措辞最要命的一处。
+        assert!(!seen.last().unwrap().contains("先停下来"));
+        // 提醒发生在第 10 次收尾，把计数清零；第 11 次自己仍是沉默的，
+        // 于是新一轮计数从 1 开始 —— 模型要是一直不理，还得再攒十轮。
+        assert_eq!(
+            tap.silent_rounds.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "提醒过之后重新计数"
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_never_injects_and_never_counts() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let tap = tap(false, seen.clone());
+        // 多跑几轮：关掉之后连「攒够次数」都不该发生。
+        drive(&tap, 3 * SILENT_ROUNDS_TO_NUDGE as usize).await;
+
+        let seen = seen.lock().unwrap();
+        assert!(seen.iter().all(|t| !t.contains("只调用工具")));
+        assert_eq!(
+            tap.silent_rounds.load(std::sync::atomic::Ordering::Relaxed),
+            0
+        );
     }
 }
