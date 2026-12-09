@@ -9,7 +9,6 @@
 // 解不开时不白屏：把原因顶出来并指向「原始」页。
 
 import { Lock } from "lucide-react";
-
 import type {
   BlockView,
   InspectedExchange,
@@ -19,6 +18,7 @@ import type {
   UsageView,
 } from "../../lib/api";
 import { fmtMs, fmtNumber } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { BlockList, MessageCard, ToolCard } from "./blocks";
 import { EventStream } from "./EventStream";
 import {
@@ -39,36 +39,46 @@ import {
 function RequestBlocks({ req }: { req: InspectedRequest }) {
   return (
     <div className="space-y-2">
-      <Section title="请求参数" count={`${req.params.length} 项`}>
+      <Section
+        title={tr("请求参数", "Request parameters")}
+        count={tr(`${req.params.length} 项`, `${req.params.length}`)}
+      >
         <Chips items={req.params} />
       </Section>
 
       {req.system && (
         <Section
-          title="系统提示词"
-          count={`${fmtNumber(req.system.length)} 字`}
+          title={tr("系统提示词", "System prompt")}
+          count={tr(`${fmtNumber(req.system.length)} 字`, `${fmtNumber(req.system.length)} chars`)}
           defaultOpen={false}
-          action={<CopyButton text={req.system} title="复制系统提示词" />}
+          action={
+            <CopyButton text={req.system} title={tr("复制系统提示词", "Copy system prompt")} />
+          }
         >
           <LongText text={req.system} limit={2000} />
         </Section>
       )}
 
       <Section
-        title="工具"
-        count={`${req.tools.length} 个`}
+        title={tr("工具", "Tools")}
+        count={tr(`${req.tools.length} 个`, `${req.tools.length}`)}
         defaultOpen={req.tools.length > 0 && req.tools.length <= 8}
       >
         {req.tools.length === 0 ? (
-          <div className="text-xs text-dim">这次请求没带工具（模型调用不了任何工具）。</div>
+          <div className="text-xs text-dim">
+            {tr(
+              "这次请求没带工具（模型调用不了任何工具）。",
+              "No tools in this request, so the model cannot call any.",
+            )}
+          </div>
         ) : (
           req.tools.map((t) => <ToolCard key={t.name} tool={t} />)
         )}
       </Section>
 
       <Section
-        title="对话上下文"
-        count={`${req.messages.length} 条`}
+        title={tr("对话上下文", "Conversation context")}
+        count={tr(`${req.messages.length} 条`, `${req.messages.length}`)}
         // 上下文往往是整个请求里最长的一段；默认收起时至少给个头尾。
         defaultOpen={req.messages.length <= 6}
       >
@@ -82,8 +92,11 @@ function RequestBlocks({ req }: { req: InspectedRequest }) {
 
       {req.extra_keys.length > 0 && (
         <Section
-          title="其它字段"
-          count={`${req.extra_keys.length} 个（协议原生、未建模）`}
+          title={tr("其它字段", "Other fields")}
+          count={tr(
+            `${req.extra_keys.length} 个（协议原生、未建模）`,
+            `${req.extra_keys.length} (native to the protocol, not modelled)`,
+          )}
           defaultOpen={false}
         >
           <div className="flex flex-wrap gap-1.5">
@@ -111,11 +124,15 @@ function UsagePanel({ usage }: { usage: UsageView }) {
   const totalIn = usage.input_tokens + usage.cache_read_tokens;
   const hitRate = totalIn > 0 ? usage.cache_read_tokens / totalIn : 0;
   const rows: [string, number, string?][] = [
-    ["输入（未命中缓存）", usage.input_tokens],
-    ["输入（缓存命中）", usage.cache_read_tokens, "按更低的倍率计费"],
-    ["缓存写入", usage.cache_write_tokens],
-    ["输出", usage.output_tokens],
-    ["思考", usage.thinking_tokens, "含在输出里"],
+    [tr("输入（未命中缓存）", "Input (cache miss)"), usage.input_tokens],
+    [
+      tr("输入（缓存命中）", "Input (cache hit)"),
+      usage.cache_read_tokens,
+      tr("按更低的倍率计费", "Billed at a lower rate"),
+    ],
+    [tr("缓存写入", "Cache write"), usage.cache_write_tokens],
+    [tr("输出", "Output"), usage.output_tokens],
+    [tr("思考", "Thinking"), usage.thinking_tokens, tr("含在输出里", "Included in output")],
   ];
   return (
     <div className="space-y-2">
@@ -132,7 +149,7 @@ function UsagePanel({ usage }: { usage: UsageView }) {
       {totalIn > 0 && (
         <div className="space-y-1">
           <div className="flex justify-between text-[11px] text-dim">
-            <span>输入里命中缓存的比例</span>
+            <span>{tr("输入里命中缓存的比例", "Share of input from cache")}</span>
             <span className="tabular-nums">
               {usage.cache_read_tokens} / {totalIn}（{(hitRate * 100).toFixed(1)}%）
             </span>
@@ -156,11 +173,21 @@ function UsagePanel({ usage }: { usage: UsageView }) {
  * 这一行存在的意义是回答「上游吐了多少次」，那是判断"卡不卡"的线索之一。
  */
 function StreamSummary({ stats }: { stats: StreamStats }) {
-  if (!stats.streaming) return <div className="text-[11px] text-dim">非流式响应。</div>;
+  if (!stats.streaming)
+    return (
+      <div className="text-[11px] text-dim">{tr("非流式响应。", "Non-streaming response.")}</div>
+    );
   return (
     <div className="flex flex-wrap items-center gap-2 text-[11px] text-dim">
-      <span className="tabular-nums">{fmtNumber(stats.events)} 个 SSE 事件</span>
-      <span className="tabular-nums">· {fmtNumber(stats.frames)} 个网络字节块</span>
+      <span className="tabular-nums">
+        {tr(`${fmtNumber(stats.events)} 个 SSE 事件`, `${fmtNumber(stats.events)} SSE events`)}
+      </span>
+      <span className="tabular-nums">
+        {tr(
+          `· ${fmtNumber(stats.frames)} 个网络字节块`,
+          `· ${fmtNumber(stats.frames)} network chunks`,
+        )}
+      </span>
       {stats.event_kinds.slice(0, 4).map((k) => (
         <span key={k.name} className="rounded bg-bubble px-1 mono">
           {k.name} × {fmtNumber(k.count)}
@@ -190,19 +217,25 @@ function ResponseBlocks({
   return (
     <div className="space-y-2">
       <Section
-        title="响应内容"
+        title={tr("响应内容", "Response content")}
         count={resp?.finish ?? undefined}
-        action={answer ? <CopyButton text={answer} title="复制回答正文" /> : undefined}
+        action={
+          answer ? (
+            <CopyButton text={answer} title={tr("复制回答正文", "Copy the answer")} />
+          ) : undefined
+        }
       >
         {resp ? (
           <BlockList blocks={resp.blocks} />
         ) : (
-          <div className="text-xs text-dim">（没有解析出内容）</div>
+          <div className="text-xs text-dim">{tr("（没有解析出内容）", "(no content parsed)")}</div>
         )}
         <StreamSummary stats={stats} />
         {resp?.usage && (
           <div className="rounded bg-base p-2">
-            <div className="mb-1.5 text-[11px] font-medium text-dim">Token 消耗</div>
+            <div className="mb-1.5 text-[11px] font-medium text-dim">
+              {tr("Token 消耗", "Token usage")}
+            </div>
             <UsagePanel usage={resp.usage} />
           </div>
         )}
@@ -210,13 +243,19 @@ function ResponseBlocks({
 
       {raw && (
         <Section
-          title="事件流"
-          count={`${fmtNumber(stats.events)} 个事件（按需查看）`}
+          title={tr("事件流", "Event stream")}
+          count={tr(
+            `${fmtNumber(stats.events)} 个事件（按需查看）`,
+            `${fmtNumber(stats.events)} events (on demand)`,
+          )}
           defaultOpen={false}
         >
           <div className="flex items-center gap-1.5 text-[11px] text-dim">
             <Lock size={11} />
-            上游真正发出的每一个事件。左边挑一个，右边看它发了什么 —— 正常看报文不必展开。
+            {tr(
+              "上游真正发出的每一个事件。左边挑一个，右边看它发了什么 —— 正常看报文不必展开。",
+              "Every event the provider actually sent. Pick one on the left to see what it carried — usually you need not expand this.",
+            )}
           </div>
           <EventStream raw={raw} live={live} />
         </Section>
@@ -267,7 +306,7 @@ export function VisualView({
           <span />
           <span />
         </span>
-        正在解读报文…
+        {tr("正在解读报文…", "Decoding the capture…")}
       </div>
     );
   }
@@ -284,7 +323,10 @@ export function VisualView({
       <div className="rounded-md border border-[var(--warn-border)] bg-[var(--warn-bg)] px-2 py-1.5 text-xs text-tone-orange">
         {inspected.decode_error}
         <div className="mt-1 text-[11px] text-dim">
-          完整字节在「原始」页 —— 那里不做任何解释，能看到上游实际发了什么。
+          {tr(
+            "完整字节在「原始」页 —— 那里不做任何解释，能看到上游实际发了什么。",
+            "The raw bytes are on the Raw tab, which explains nothing and shows exactly what the provider sent.",
+          )}
         </div>
       </div>
     ) : null;
@@ -294,25 +336,42 @@ export function VisualView({
       <div className="space-y-3">
         {decodeError(!inspected.request)}
         <Direction
-          label="请求"
+          label={tr("请求", "Request")}
           // URL 已经在详情页顶部一行里了，这里不重复，换成「有多大」。
-          headline={`${fmtNumber(requestBody.length)} 字符`}
+          headline={tr(
+            `${fmtNumber(requestBody.length)} 字符`,
+            `${fmtNumber(requestBody.length)} chars`,
+          )}
           copy={requestBody}
           meta={
             <>
-              <Pill>{inspected.protocol || "未知协议"}</Pill>
-              {inspected.protocol_guessed && <Pill tone="warn">协议按 URL 猜的</Pill>}
+              <Pill>{inspected.protocol || tr("未知协议", "Unknown protocol")}</Pill>
+              {inspected.protocol_guessed && (
+                <Pill tone="warn">{tr("协议按 URL 猜的", "Protocol guessed from URL")}</Pill>
+              )}
               {inspected.request && <Pill>{inspected.request.model}</Pill>}
-              {inspected.request && <Pill>{inspected.request.stream ? "流式" : "非流式"}</Pill>}
+              {inspected.request && (
+                <Pill>
+                  {inspected.request.stream
+                    ? tr("流式", "Streaming")
+                    : tr("非流式", "Non-streaming")}
+                </Pill>
+              )}
             </>
           }
         >
           {inspected.request ? (
             <RequestBlocks req={inspected.request} />
           ) : (
-            <div className="text-xs text-dim">（请求体没解出来）</div>
+            <div className="text-xs text-dim">
+              {tr("（请求体没解出来）", "(request body could not be decoded)")}
+            </div>
           )}
-          <Section title="请求头" count={`${headers.request.length} 个`} defaultOpen={false}>
+          <Section
+            title={tr("请求头", "Request headers")}
+            count={tr(`${headers.request.length} 个`, `${headers.request.length}`)}
+            defaultOpen={false}
+          >
             <HeadersTable headers={headers.request} />
           </Section>
         </Direction>
@@ -326,23 +385,33 @@ export function VisualView({
       {!live && decodeError(!inspected.response)}
       {streamError && (
         <div className="rounded-md border border-[var(--error-border)] bg-[var(--error-bg)] px-2 py-1.5 text-xs text-[var(--danger)]">
-          流内错误：{streamError}
+          {tr("流内错误：", "In-stream error: ")}
+          {streamError}
         </div>
       )}
 
       <Direction
-        label="响应"
+        label={tr("响应", "Response")}
         headline={
           respRaw
-            ? `${fmtNumber(respRaw.length)} 字符${streamText ? "（流式）" : ""}`
-            : "还没有响应"
+            ? tr(
+                `${fmtNumber(respRaw.length)} 字符${streamText ? "（流式）" : ""}`,
+                `${fmtNumber(respRaw.length)} chars${streamText ? " (streaming)" : ""}`,
+              )
+            : tr("还没有响应", "No response yet")
         }
         copy={respRaw || undefined}
         meta={
           <>
             {status !== null && <Pill tone={statusTone}>{status}</Pill>}
-            {ttfbMs !== null && <Pill>首字节 {fmtMs(ttfbMs)}</Pill>}
-            <Pill>{totalMs !== null ? `总耗时 ${fmtMs(totalMs)}` : "进行中"}</Pill>
+            {ttfbMs !== null && (
+              <Pill>{tr(`首字节 ${fmtMs(ttfbMs)}`, `TTFB ${fmtMs(ttfbMs)}`)}</Pill>
+            )}
+            <Pill>
+              {totalMs !== null
+                ? tr(`总耗时 ${fmtMs(totalMs)}`, `Total ${fmtMs(totalMs)}`)
+                : tr("进行中", "In flight")}
+            </Pill>
           </>
         }
       >
@@ -353,7 +422,11 @@ export function VisualView({
           live={live}
         />
         {headers.response.length > 0 && (
-          <Section title="响应头" count={`${headers.response.length} 个`} defaultOpen={false}>
+          <Section
+            title={tr("响应头", "Response headers")}
+            count={tr(`${headers.response.length} 个`, `${headers.response.length}`)}
+            defaultOpen={false}
+          >
             <HeadersTable headers={headers.response} />
           </Section>
         )}

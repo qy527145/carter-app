@@ -14,6 +14,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 
 import { fmtNumber } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 
 /** 长字符串（base64 图片、整段文件内容）先折起来，否则一行能把页面撑爆。 */
 const STRING_PREVIEW = 160;
@@ -42,7 +43,12 @@ function Primitive({ value }: { value: unknown }) {
             className="ml-1 text-[11px] text-dim underline hover:text-ink"
             onClick={() => setExpanded((v) => !v)}
           >
-            {expanded ? "收起" : `展开（${fmtNumber(value.length)} 字符）`}
+            {expanded
+              ? tr("收起", "Collapse")
+              : tr(
+                  `展开（${fmtNumber(value.length)} 字符）`,
+                  `Expand (${fmtNumber(value.length)} chars)`,
+                )}
           </button>
         )}
       </span>
@@ -57,9 +63,11 @@ function Primitive({ value }: { value: unknown }) {
 
 /** 收起状态下括号中间那段摘要。 */
 function summarize(value: Record<string, unknown> | unknown[], keys: string[]): string {
-  if (Array.isArray(value)) return `${value.length} 项`;
+  if (Array.isArray(value)) return tr(`${value.length} 项`, `${value.length} items`);
   const shown = keys.slice(0, 3).join(", ");
-  return keys.length > 3 ? `${shown}, … ${keys.length} 个键` : shown;
+  return keys.length > 3
+    ? tr(`${shown}, … ${keys.length} 个键`, `${shown}, … ${keys.length} keys`)
+    : shown;
 }
 
 /**
@@ -197,9 +205,9 @@ export function JsonTree({
         <div className="flex gap-1">
           {(
             [
-              [1, "展开一层"],
-              [2, "展开两层"],
-              [Infinity, "全部展开"],
+              [1, tr("展开一层", "Expand one level")],
+              [2, tr("展开两层", "Expand two levels")],
+              [Infinity, tr("全部展开", "Expand all")],
             ] as const
           ).map(([d, label]) => (
             <button

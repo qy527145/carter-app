@@ -13,6 +13,7 @@
 import { ChevronRight, Globe, Send, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useT } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 import { displayName, modelTitle, useModelCatalog } from "../lib/modelLabel";
 import * as ops from "../lib/sessionOps";
@@ -22,6 +23,7 @@ import { IconButton } from "./ui/Button";
 import { Collapse } from "./ui/Panel";
 
 export function SidePanel() {
+  const t = useT();
   const side = useStore((s) => s.side);
   const addSideUserTurn = useStore((s) => s.addSideUserTurn);
   const [text, setText] = useState("");
@@ -65,19 +67,15 @@ export function SidePanel() {
     <div className="carter-drawer fixed inset-y-0 right-0 z-30 flex w-[min(30rem,46vw)] flex-col border-l border-edge bg-sidebar shadow-2xl">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-edge px-3">
         <Globe size={14} className="shrink-0 text-tone-violet" />
-        <span className="text-sm text-ink">侧边聊天</span>
+        <span className="text-sm text-ink">{t("side.title")}</span>
         <span className="truncate text-[11px] text-dim">
-          继承主对话上下文 ·{" "}
+          {t("side.inheritsBefore")}{" "}
           <span className="mono" title={modelTitle(side.modelRef, models)}>
             {displayName(side.modelRef, models)}
           </span>{" "}
-          · 关掉即丢
+          {t("side.inheritsAfter")}
         </span>
-        <IconButton
-          className="ml-auto"
-          title="关闭（这条对话不会留下）"
-          onClick={ops.closeSideChat}
-        >
+        <IconButton className="ml-auto" title={t("side.close")} onClick={ops.closeSideChat}>
           <X size={14} />
         </IconButton>
       </div>
@@ -110,7 +108,7 @@ export function SidePanel() {
                 className={`shrink-0 transition-transform ${inheritedOpen ? "rotate-90" : ""}`}
               />
               <span className="min-w-0 flex-1">
-                打开时主对话的上下文（{side.inheritedTurns.length} 条）· 提问时会读最新进展
+                {t("side.inherited", { n: side.inheritedTurns.length })}
               </span>
             </button>
             <Collapse open={inheritedOpen}>
@@ -127,7 +125,7 @@ export function SidePanel() {
         )}
 
         {side.turns.length === 0 && side.streaming && (
-          <div className="text-sm text-dim">正在生成…</div>
+          <div className="text-sm text-dim">{t("turn.generatingEllipsis")}</div>
         )}
         <TurnList
           turns={side.turns}
@@ -164,28 +162,26 @@ export function SidePanel() {
               }
               if (e.key === "Escape") ops.closeSideChat();
             }}
-            placeholder="随手问一句，不影响主对话"
+            placeholder={t("side.placeholder")}
             className="max-h-32 min-h-11 w-full resize-none bg-transparent px-3 py-2.5 text-sm leading-relaxed text-ink outline-none placeholder:text-dim"
           />
           <div className="flex items-center gap-2 px-2.5 pb-2">
-            <span className="text-[11px] text-dim">
-              只读参考主对话的历史；不连 MCP、不派生子 agent
-            </span>
+            <span className="text-[11px] text-dim">{t("side.note")}</span>
             <span className="flex-1" />
             {side.streaming ? (
               <button
                 onClick={cancel}
-                title="中断这一轮"
+                title={t("side.interrupt")}
                 className="inline-flex items-center gap-1.5 rounded-full bg-bubble px-2.5 py-1 text-[11px] text-dim transition-colors hover:text-[var(--danger)]"
               >
                 <Square size={10} />
-                停止
+                {t("side.stop")}
               </button>
             ) : (
               <button
                 onClick={send}
                 disabled={!text.trim()}
-                title="发送"
+                title={t("composer.send")}
                 className="rounded-full bg-accent p-1.5 text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-30"
               >
                 <Send size={12} />

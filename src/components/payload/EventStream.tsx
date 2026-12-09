@@ -19,8 +19,8 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowDownToLine, Lock, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-
 import { fmtNumber } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { IconButton } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { isPlainObject, JsonTree } from "./JsonTree";
@@ -78,7 +78,12 @@ export function EventStream({ raw, live }: { raw: string; live: boolean }) {
 
   if (events.length === 0) {
     // 切不出事件（上游吐的不是 SSE，或者只吐了半截）：原样给，别谎称"没有内容"。
-    return <JsonOrRaw text={raw} label="正文切不出 SSE 事件，原样显示" />;
+    return (
+      <JsonOrRaw
+        text={raw}
+        label={tr("正文切不出 SSE 事件，原样显示", "No SSE events in the body; shown as-is")}
+      />
+    );
   }
 
   return (
@@ -92,13 +97,13 @@ export function EventStream({ raw, live }: { raw: string; live: boolean }) {
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜事件名 / 内容"
+            placeholder={tr("搜事件名 / 内容", "Search event name / content")}
             className="h-7 py-0 pl-7 text-[11px]"
             mono
           />
         </div>
         <KindChip active={kind === "all"} onClick={() => setKind("all")} count={events.length}>
-          全部
+          {tr("全部", "All")}
         </KindChip>
         {kinds.map((k) => (
           <KindChip
@@ -114,21 +119,24 @@ export function EventStream({ raw, live }: { raw: string; live: boolean }) {
         <button
           type="button"
           onClick={() => setOnlyContent((v) => !v)}
-          title="只列有新增正文 / 思考 / 参数分片的事件"
+          title={tr(
+            "只列有新增正文 / 思考 / 参数分片的事件",
+            "Only events carrying new text / thinking / argument fragments",
+          )}
           className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${
             onlyContent ? "bg-ink/10 text-ink" : "text-dim hover:bg-ink/5 hover:text-ink"
           }`}
         >
-          只看含内容
+          {tr("只看含内容", "Content only")}
         </button>
         {live && (
           <span className="rounded bg-tone-blue-soft px-1.5 py-0.5 text-[10px] text-tone-blue">
-            进行中
+            {tr("进行中", "In flight")}
           </span>
         )}
         <IconButton
           className="ml-auto"
-          title="跳到最后一个事件"
+          title={tr("跳到最后一个事件", "Jump to the last event")}
           onClick={jumpToLatest}
           disabled={filtered.length === 0}
         >
@@ -138,9 +146,16 @@ export function EventStream({ raw, live }: { raw: string; live: boolean }) {
 
       <div className="text-[11px] text-dim">
         {filtered.length === events.length
-          ? `${fmtNumber(events.length)} 个事件`
-          : `筛出 ${fmtNumber(filtered.length)} / ${fmtNumber(events.length)} 个事件`}
-        {emptyBlocks > 0 && `，另有 ${fmtNumber(emptyBlocks)} 个无 data 的保活块未列出`}
+          ? tr(`${fmtNumber(events.length)} 个事件`, `${fmtNumber(events.length)} events`)
+          : tr(
+              `筛出 ${fmtNumber(filtered.length)} / ${fmtNumber(events.length)} 个事件`,
+              `${fmtNumber(filtered.length)} of ${fmtNumber(events.length)} events`,
+            )}
+        {emptyBlocks > 0 &&
+          tr(
+            `，另有 ${fmtNumber(emptyBlocks)} 个无 data 的保活块未列出`,
+            `, plus ${fmtNumber(emptyBlocks)} keep-alive blocks without data`,
+          )}
       </div>
 
       <div className="grid gap-2 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
@@ -148,12 +163,14 @@ export function EventStream({ raw, live }: { raw: string; live: boolean }) {
         <div className="overflow-hidden rounded border border-edge-strong/60">
           <div className="flex items-center gap-2 border-b border-edge bg-base px-2 py-1 text-[10px] text-dim">
             <span className="w-7 shrink-0 text-right">#</span>
-            <span className="w-24 shrink-0">事件</span>
-            <span className="min-w-0 flex-1">这一片新增</span>
+            <span className="w-24 shrink-0">{tr("事件", "Event")}</span>
+            <span className="min-w-0 flex-1">{tr("这一片新增", "New in this chunk")}</span>
           </div>
           <div ref={scrollRef} className="h-[40vh] min-h-40 overflow-y-auto overscroll-contain">
             {filtered.length === 0 ? (
-              <div className="px-2 py-4 text-[11px] text-dim">没有匹配的事件。</div>
+              <div className="px-2 py-4 text-[11px] text-dim">
+                {tr("没有匹配的事件。", "No matching events.")}
+              </div>
             ) : (
               <div style={{ height: virt.getTotalSize(), position: "relative" }}>
                 {virt.getVirtualItems().map((v) => {
@@ -217,7 +234,7 @@ function KindChip({
     <button
       type="button"
       onClick={onClick}
-      title={`只看 ${children} 事件`}
+      title={tr(`只看 ${children} 事件`, `Only ${children} events`)}
       className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors ${
         active ? "bg-ink/10 text-ink" : "text-dim hover:bg-ink/5 hover:text-ink"
       }`}
@@ -232,7 +249,10 @@ function EventDetail({ ev }: { ev: SseEvent | null }) {
   if (!ev) {
     return (
       <div className="flex h-full min-h-32 items-center justify-center px-6 text-center text-[11px] leading-relaxed text-dim">
-        点左边任意一个事件，这里显示它到底发了什么。
+        {tr(
+          "点左边任意一个事件，这里显示它到底发了什么。",
+          "Pick an event on the left to see what it sent.",
+        )}
       </div>
     );
   }
@@ -243,17 +263,19 @@ function EventDetail({ ev }: { ev: SseEvent | null }) {
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded bg-bubble px-1.5 py-0.5 text-[10px] text-dim">
-          第 {ev.seq + 1} 个
+          {tr(`第 ${ev.seq + 1} 个`, `#${ev.seq + 1}`)}
         </span>
         <span className="mono text-xs text-tone-blue">{ev.name}</span>
         <span className="ml-auto">
-          <CopyButton text={ev.data} title="复制这个事件的 data" />
+          <CopyButton text={ev.data} title={tr("复制这个事件的 data", "Copy this event data")} />
         </span>
       </div>
 
       {ev.fragment && (
         <div className="space-y-1">
-          <div className="text-[10px] text-dim">这一片新增的内容</div>
+          <div className="text-[10px] text-dim">
+            {tr("这一片新增的内容", "New content in this chunk")}
+          </div>
           <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-card p-2 mono text-[11px] leading-relaxed text-ink">
             {ev.fragment}
           </pre>
@@ -261,7 +283,9 @@ function EventDetail({ ev }: { ev: SseEvent | null }) {
       )}
 
       <div className="space-y-1">
-        <div className="text-[10px] text-dim">data 解出来的 JSON</div>
+        <div className="text-[10px] text-dim">
+          {tr("data 解出来的 JSON", "data parsed as JSON")}
+        </div>
         {parsed === undefined ? (
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-card p-2 mono text-[11px] text-ink">
             {ev.data}
@@ -278,10 +302,10 @@ function EventDetail({ ev }: { ev: SseEvent | null }) {
       <details>
         <summary className="flex cursor-pointer list-none items-center gap-1 text-[10px] text-dim transition-colors hover:text-ink">
           <Lock size={10} />
-          原始事件块（含 event: / data: 行）
+          {tr("原始事件块（含 event: / data: 行）", "Raw event block (with event: / data: lines)")}
         </summary>
         <div className="mt-1 flex justify-end">
-          <CopyButton text={ev.raw} title="复制原始块" />
+          <CopyButton text={ev.raw} title={tr("复制原始块", "Copy raw block")} />
         </div>
         <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-all rounded bg-card p-2 mono text-[11px] text-ink">
           {ev.raw}

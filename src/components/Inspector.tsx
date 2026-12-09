@@ -45,6 +45,8 @@ import {
   purposeLabel,
 } from "../lib/api";
 import { fmtMs, fmtNumber } from "../lib/format";
+import { tNow, useT } from "../lib/i18n";
+import { activeLocale } from "../lib/i18nContext";
 import { useStore } from "../store";
 import { FormattedView, RawView } from "./payload/formatted";
 import type { Side } from "./payload/kit";
@@ -55,13 +57,9 @@ import { Input } from "./ui/Input";
 type View = "visual" | "formatted" | "raw";
 
 const VIEW_TABS: { id: View; label: string; hint: string }[] = [
-  {
-    id: "visual",
-    label: "可视化",
-    hint: "按语义拆开：请求参数、系统提示词、工具、上下文、回答、思考、token",
-  },
-  { id: "formatted", label: "格式化", hint: "把请求体或响应体排成可折叠的 JSON 树" },
-  { id: "raw", label: "原始", hint: "未经任何加工的字节，用来和上游逐字节对照" },
+  { id: "visual", label: "inspector.view.visual", hint: "inspector.view.visualHint" },
+  { id: "formatted", label: "inspector.view.formatted", hint: "inspector.view.formattedHint" },
+  { id: "raw", label: "inspector.view.raw", hint: "inspector.view.rawHint" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -69,18 +67,19 @@ const VIEW_TABS: { id: View; label: string; hint: string }[] = [
 // ---------------------------------------------------------------------------
 
 function ViewTabs({ value, onChange }: { value: View; onChange: (v: View) => void }) {
+  const t = useT();
   return (
     <div className="inline-flex rounded-md bg-base p-0.5 text-xs">
-      {VIEW_TABS.map((t) => (
+      {VIEW_TABS.map((v) => (
         <button
-          key={t.id}
-          onClick={() => onChange(t.id)}
-          title={t.hint}
+          key={v.id}
+          onClick={() => onChange(v.id)}
+          title={t(v.hint)}
           className={`rounded px-2.5 py-1 transition-colors ${
-            value === t.id ? "bg-card text-ink" : "text-dim hover:text-ink"
+            value === v.id ? "bg-card text-ink" : "text-dim hover:text-ink"
           }`}
         >
-          {t.label}
+          {t(v.label)}
         </button>
       ))}
     </div>
@@ -102,9 +101,10 @@ function SideTabs({
   onChange: (s: Side) => void;
   live: boolean;
 }) {
+  const t = useT();
   const tabs: { id: Side; label: string }[] = [
-    { id: "request", label: "请求" },
-    { id: "response", label: "响应" },
+    { id: "request", label: t("inspector.request") },
+    { id: "response", label: t("inspector.response") },
   ];
   return (
     <div className="inline-flex rounded-md bg-base p-0.5 text-xs">
@@ -169,6 +169,7 @@ function ExchangeRow({
   active: boolean;
   onClick: () => void;
 }) {
+  const t = useT();
   const label = purposeLabel(s.purpose);
   const ref = useRef<HTMLButtonElement>(null);
   // 选中的那条（尤其是从回答上点进来自动选中的）要在列表里看得见。
@@ -186,7 +187,10 @@ function ExchangeRow({
     >
       <div className="flex items-center gap-2">
         <span className={`text-xs ${active ? "text-ink" : "text-ink/90"}`}>
-          第 {s.turn ?? "?"} 轮 · 第 {s.round ?? "?"} 次
+          {t("inspector.turnRound", {
+            turn: s.turn ?? "?",
+            round: s.round ?? "?",
+          })}
         </span>
         {label && (
           <span className="rounded bg-tone-violet-soft px-1 py-0.5 text-[10px] text-tone-violet">
@@ -197,7 +201,7 @@ function ExchangeRow({
           {s.in_flight ? (
             <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-tone-blue">
               <Spinner />
-              进行中
+              {t("inspector.inFlight")}
             </span>
           ) : (
             <StatusBadge status={s.status} />
@@ -205,14 +209,23 @@ function ExchangeRow({
         </span>
       </div>
 
-      <div className="mt-1 flex items-center gap-2 text-[11px] text-dim" title="首字节 / 总耗时">
+      <div
+        className="mt-1 flex items-center gap-2 text-[11px] text-dim"
+        title={t("inspector.ttfbTitle")}
+      >
         <Clock size={11} className="shrink-0" />
         <span className="tabular-nums">
-          {s.ttfb_ms !== null ? fmtMs(s.ttfb_ms) : s.in_flight ? "等待首字节" : "—"} /{" "}
-          {s.in_flight ? "进行中" : fmtMs(s.total_ms)}
+          {s.ttfb_ms !== null
+            ? fmtMs(s.ttfb_ms)
+            : s.in_flight
+              ? t("inspector.waitingFirstByte")
+              : "—"}{" "}
+          / {s.in_flight ? t("inspector.inFlight") : fmtMs(s.total_ms)}
         </span>
         {s.frame_count > 0 && (
-          <span className="rounded bg-bubble px-1 text-dim">{fmtNumber(s.frame_count)} 帧</span>
+          <span className="rounded bg-bubble px-1 text-dim">
+            {t("inspector.frames", { n: fmtNumber(s.frame_count) })}
+          </span>
         )}
       </div>
 
@@ -220,7 +233,10 @@ function ExchangeRow({
       {(s.channel || s.model) && (
         <div className="mt-0.5 flex items-center gap-1.5 text-[10px]">
           {s.channel && (
-            <span className="rounded bg-tone-blue-soft px-1 py-0.5 text-tone-blue" title="上游渠道">
+            <span
+              className="rounded bg-tone-blue-soft px-1 py-0.5 text-tone-blue"
+              title={t("inspector.channel")}
+            >
               {s.channel}
             </span>
           )}
@@ -294,6 +310,7 @@ function Detail({
 // ---------------------------------------------------------------------------
 
 export function Inspector() {
+  const t = useT();
   const open = useStore((s) => s.inspectorOpen);
   const turn = useStore((s) => s.inspectorTurn);
   const sessionId = useStore((s) => s.sessionId);
@@ -390,7 +407,7 @@ export function Inspector() {
         if (cancelled) return;
         setRecord(r);
         // 记录没了（被清理 / 换了会话）时用提示条说明，而不是给个空白面板。
-        if (r === null) setNotice("该报文已不存在（可能已被清理）");
+        if (r === null) setNotice(tNow("inspector.gone"));
       })
       .catch((e) => {
         if (!cancelled) {
@@ -518,21 +535,22 @@ export function Inspector() {
     <div className="carter-drawer fixed inset-y-0 right-0 z-40 flex w-[min(78rem,92vw)] flex-col border-l border-edge bg-sidebar shadow-2xl">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-edge px-3">
         <FileSearch size={15} className="text-dim" />
-        <span className="text-sm font-semibold">报文</span>
+        <span className="text-sm font-semibold">{t("inspector.title")}</span>
         <span className="text-[11px] text-dim">
-          本次会话的全部请求
-          {list ? ` · ${fmtNumber(list.length)} 条` : ""}
+          {t("inspector.allRequests")}
+          {list ? t("inspector.count", { n: fmtNumber(list.length) }) : ""}
         </span>
         {turn !== null && (
           <button
             onClick={() => setInspectorTurn(null)}
-            title="清除筛选"
+            title={t("inspector.clearFilter")}
             className="inline-flex items-center gap-1 rounded-full bg-bubble px-2 py-0.5 text-[11px] text-dim transition-colors hover:text-ink"
           >
-            <X size={11} />第 {turn} 轮
+            <X size={11} />
+            {t("inspector.turn", { n: turn })}
           </button>
         )}
-        <IconButton className="ml-auto" title="关闭（Esc）" onClick={closeInspector}>
+        <IconButton className="ml-auto" title={t("inspector.close")} onClick={closeInspector}>
           <X size={16} />
         </IconButton>
       </div>
@@ -548,7 +566,7 @@ export function Inspector() {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜 URL / 模型 / 渠道"
+              placeholder={t("inspector.search")}
               className="h-7 py-0 pl-7 text-[11px]"
             />
           </div>
@@ -556,40 +574,37 @@ export function Inspector() {
             {list === null && (
               <div className="flex items-center gap-2 px-3 py-4 text-xs text-dim">
                 <Spinner />
-                加载中…
+                {t("inspector.loading")}
               </div>
             )}
             {listError && (
               <div className="m-2 rounded-md border border-[var(--error-border)] bg-[var(--error-bg)] px-2 py-2 text-xs">
                 <div className="flex items-center gap-1.5 font-medium">
                   <CircleAlert size={13} />
-                  读取报文失败
+                  {t("inspector.listFailed")}
                 </div>
                 <div className="mt-1 break-all text-dim">{listError}</div>
               </div>
             )}
             {list !== null && groups.length === 0 && !listError && (
               <div className="m-2 rounded-md border border-dashed border-edge px-2 py-3 text-xs leading-relaxed text-dim">
-                {list.length > 0 ? (
-                  <>没有匹配的请求。</>
-                ) : turn !== null ? (
-                  <>这一轮没有抓到请求。</>
-                ) : (
-                  <>
-                    还没有抓到报文。
-                    <br />
-                    抓包只记录<strong className="font-medium text-ink">本应用运行期间</strong>
-                    发出的请求 —— 启动前的历史不会补录，也不包含其它程序发出的流量。
-                  </>
-                )}
+                {list.length > 0
+                  ? t("inspector.noMatch")
+                  : turn !== null
+                    ? t("inspector.noTurnCaptures")
+                    : t("inspector.empty")}
               </div>
             )}
             {groups.map((g, gi) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: 分组按轮次顺序生成，轮次可能为 null（未标注），序号最稳
               <div key={gi}>
                 <div className="sticky top-0 z-10 bg-sidebar px-3 py-1 text-[11px] font-medium text-dim">
-                  {g.turn === null ? "未标注轮次" : `第 ${g.turn} 轮`}
-                  <span className="ml-1 text-dim/60">· {g.items.length} 次</span>
+                  {g.turn === null
+                    ? t("inspector.noTurnLabel")
+                    : t("inspector.turn", { n: g.turn })}
+                  <span className="ml-1 text-dim/60">
+                    · {t("inspector.times", { n: g.items.length })}
+                  </span>
                 </div>
                 {g.items.map((s) => (
                   <ExchangeRow
@@ -609,32 +624,36 @@ export function Inspector() {
           {!selected && (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-dim">
               <Inbox size={22} />
-              从左侧选择一条请求
-              <span className="text-[11px] text-dim/70">↑ ↓ 可以在请求之间翻</span>
+              {t("inspector.pick")}
+              <span className="text-[11px] text-dim/70">{t("inspector.arrowHint")}</span>
             </div>
           )}
           {selected && record === undefined && (
             <div className="flex items-center gap-2 p-4 text-xs text-dim">
               <Spinner />
-              加载中…
+              {t("inspector.loading")}
             </div>
           )}
           {selected && record === null && (
-            <div className="p-4 text-sm text-dim">该报文已不存在（可能已被清理）。</div>
+            <div className="p-4 text-sm text-dim">{t("inspector.gone")}</div>
           )}
           {record && (
             <div className="space-y-2 p-3">
               {/* 第一行：这条请求是什么（翻页、时间、渠道、模型）。 */}
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex items-center gap-0.5">
-                  <IconButton title="上一条请求（↑）" disabled={index <= 0} onClick={() => go(-1)}>
+                  <IconButton
+                    title={t("inspector.prev")}
+                    disabled={index <= 0}
+                    onClick={() => go(-1)}
+                  >
                     <ChevronLeft size={14} />
                   </IconButton>
                   <span className="min-w-14 text-center text-[11px] tabular-nums text-dim">
                     {index >= 0 ? `${index + 1} / ${order.length}` : "—"}
                   </span>
                   <IconButton
-                    title="下一条请求（↓）"
+                    title={t("inspector.next")}
                     disabled={index < 0 || index >= order.length - 1}
                     onClick={() => go(1)}
                   >
@@ -649,26 +668,29 @@ export function Inspector() {
                   {record.method} {record.url}
                 </span>
                 <span className="shrink-0 text-[11px] tabular-nums text-dim">
-                  {new Date(record.ts).toLocaleString("zh-CN")}
+                  {new Date(record.ts).toLocaleString(activeLocale() === "en" ? "en-US" : "zh-CN")}
                 </span>
                 {/* 上游渠道与模型引用：同一个模型可能配在多个渠道上，详情里也要写明。 */}
                 {record.channel && (
                   <span
                     className="shrink-0 rounded bg-tone-blue-soft px-1.5 py-0.5 text-[11px] text-tone-blue"
-                    title="上游渠道"
+                    title={t("inspector.channel")}
                   >
                     {record.channel}
                   </span>
                 )}
                 {record.model && (
-                  <span className="shrink-0 mono text-[11px] text-dim" title="模型引用">
+                  <span
+                    className="shrink-0 mono text-[11px] text-dim"
+                    title={t("inspector.modelRef")}
+                  >
                     {record.model}
                   </span>
                 )}
                 {live && (
                   <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-tone-blue">
                     <Spinner />
-                    进行中
+                    {t("inspector.inFlight")}
                   </span>
                 )}
               </div>
@@ -677,7 +699,9 @@ export function Inspector() {
               <div className="flex flex-wrap items-center gap-2">
                 <SideTabs value={side} onChange={setSide} live={live} />
                 <span className="text-[11px] text-dim">
-                  {side === "request" ? "上游收到的请求" : "上游发出的响应"}
+                  {side === "request"
+                    ? t("inspector.upstreamRequest")
+                    : t("inspector.upstreamResponse")}
                 </span>
                 <div className="ml-auto">
                   <ViewTabs value={view} onChange={setView} />

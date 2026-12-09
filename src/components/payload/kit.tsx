@@ -11,6 +11,7 @@ import { type ReactNode, useState } from "react";
 
 import { copyText } from "../../lib/clipboard";
 import { fmtNumber } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { TOAST_MS } from "../../lib/toast";
 import { IconButton } from "../ui/Button";
 
@@ -32,12 +33,13 @@ export function parseJson(text: string): unknown {
 // ---------------------------------------------------------------------------
 
 /** 复制一条文本。成功后图标变成对勾，和 toast 用同一个时长自己复位。 */
-export function CopyButton({ text, title = "复制" }: { text: string; title?: string }) {
+export function CopyButton({ text, title }: { text: string; title?: string }) {
   const [done, setDone] = useState(false);
+  const label = title ?? tr("复制", "Copy");
   return (
     <IconButton
-      title={done ? "已复制" : title}
-      aria-label={title}
+      title={done ? tr("已复制", "Copied") : label}
+      aria-label={label}
       onClick={async () => {
         if (!(await copyText(text))) return;
         setDone(true);
@@ -104,7 +106,12 @@ export function Direction({
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-1.5">{meta}</div>
-        {copy !== undefined && <CopyButton text={copy} title={`复制${label}体`} />}
+        {copy !== undefined && (
+          <CopyButton
+            text={copy}
+            title={tr(`复制${label}体`, `Copy the ${label.toLowerCase()} body`)}
+          />
+        )}
       </div>
       {open && <div className="space-y-2 px-2.5 pb-2.5">{children}</div>}
     </section>
@@ -194,7 +201,12 @@ export function LongText({
           onClick={() => setExpanded((v) => !v)}
           className="text-[11px] text-dim underline transition-colors hover:text-ink"
         >
-          {expanded ? "收起" : `展开全部（共 ${fmtNumber(text.length)} 字）`}
+          {expanded
+            ? tr("收起", "Collapse")
+            : tr(
+                `展开全部（共 ${fmtNumber(text.length)} 字）`,
+                `Show all (${fmtNumber(text.length)} chars)`,
+              )}
         </button>
       )}
     </div>
@@ -219,7 +231,7 @@ export function JsonOrRaw({ text, label }: { text: string; label?: string }) {
     <div className="space-y-1">
       {!pretty && label && <div className="text-[11px] text-dim">{label}</div>}
       <pre className="max-h-[50vh] overflow-auto whitespace-break-spaces rounded bg-base p-2 mono text-[11px] leading-relaxed text-ink">
-        {pretty ?? (text.trim() ? text : "（空）")}
+        {pretty ?? (text.trim() ? text : tr("（空）", "(empty)"))}
       </pre>
     </div>
   );
@@ -227,7 +239,7 @@ export function JsonOrRaw({ text, label }: { text: string; label?: string }) {
 
 /** 键少值短的信息：一行一个胶囊，比表格省地方。 */
 export function Chips({ items }: { items: { key: string; value: string }[] }) {
-  if (items.length === 0) return <div className="text-xs text-dim">（无）</div>;
+  if (items.length === 0) return <div className="text-xs text-dim">{tr("（无）", "(none)")}</div>;
   return (
     <div className="flex flex-wrap gap-1.5">
       {items.map(({ key, value }) => (
@@ -250,12 +262,12 @@ export function Chips({ items }: { items: { key: string; value: string }[] }) {
  * 只给一份可复制的整表 —— 逐条复制头很少是想要的，要拷就是拷一整块。
  */
 export function HeadersTable({ headers }: { headers: [string, string][] }) {
-  if (headers.length === 0) return <div className="text-xs text-dim">（无）</div>;
+  if (headers.length === 0) return <div className="text-xs text-dim">{tr("（无）", "(none)")}</div>;
   const text = headers.map(([k, v]) => `${k}: ${v}`).join("\n");
   return (
     <div className="space-y-1">
       <div className="flex justify-end">
-        <CopyButton text={text} title="复制全部请求头 / 响应头" />
+        <CopyButton text={text} title={tr("复制全部请求头 / 响应头", "Copy all headers")} />
       </div>
       <div className="overflow-hidden rounded border border-edge-strong/60">
         <table className="w-full border-collapse text-xs">

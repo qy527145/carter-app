@@ -11,6 +11,7 @@ import { ChevronDown, ChevronRight, FileText, Wrench } from "lucide-react";
 import { useState } from "react";
 
 import type { BlockView, InspectedTool, MessageView } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 import { LongText } from "./kit";
 
 const ROLE_STYLE: Record<string, string> = {
@@ -33,7 +34,7 @@ function ToolCallBlock({ name, args }: { name: string; args: string }) {
       <div className="mb-1 flex items-center gap-1.5">
         <Wrench size={12} className="shrink-0 text-tone-blue" />
         <span className="mono text-xs text-ink">{name}</span>
-        <span className="text-[11px] text-dim">调用参数</span>
+        <span className="text-[11px] text-dim">{tr("调用参数", "Arguments")}</span>
       </div>
       <LongText text={body} limit={400} />
     </div>
@@ -56,12 +57,17 @@ function BlockRenderer({ block }: { block: BlockView }) {
       return (
         <div className="border-l-2 border-dashed border-edge pl-2">
           <div className="mb-1 text-[11px] text-dim">
-            思考内容{block.has_signature ? "（带签名）" : ""}
+            {tr(
+              `思考内容${block.has_signature ? "（带签名）" : ""}`,
+              `Thinking${block.has_signature ? " (signed)" : ""}`,
+            )}
           </div>
           {block.text.trim() ? (
             <LongText text={block.text} limit={400} className="italic" />
           ) : (
-            <div className="text-[11px] text-dim">只有签名，内容未公开</div>
+            <div className="text-[11px] text-dim">
+              {tr("只有签名，内容未公开", "Signature only; content withheld")}
+            </div>
           )}
         </div>
       );
@@ -73,10 +79,12 @@ function BlockRenderer({ block }: { block: BlockView }) {
       return (
         <div className="rounded bg-card p-2">
           <div className="mb-1 flex items-center gap-1.5 text-[11px]">
-            <span className="mono text-dim">结果 → {block.tool_use_id}</span>
+            <span className="mono text-dim">
+              {tr("结果", "Result")} → {block.tool_use_id}
+            </span>
             {block.is_error && (
               <span className="rounded bg-[var(--error-bg)] px-1 text-[10px] text-[var(--danger)]">
-                出错
+                {tr("出错", "Error")}
               </span>
             )}
           </div>
@@ -89,7 +97,9 @@ function BlockRenderer({ block }: { block: BlockView }) {
         <div className="rounded border border-dashed border-edge bg-ink/[0.03] p-2">
           <div className="flex items-center gap-1.5">
             <span className="mono text-[11px] text-ink">{block.raw_type}</span>
-            <span className="rounded bg-bubble px-1 text-[10px] text-dim">服务端活动</span>
+            <span className="rounded bg-bubble px-1 text-[10px] text-dim">
+              {tr("服务端活动", "Server activity")}
+            </span>
           </div>
           {block.summary && <div className="mt-1 text-[11px] text-dim">{block.summary}</div>}
         </div>
@@ -109,7 +119,11 @@ function BlockRenderer({ block }: { block: BlockView }) {
 /** 一段内容块的列表。响应里的块按**事件流顺序**排：想 → 答 → 决定调工具。 */
 export function BlockList({ blocks }: { blocks: BlockView[] }) {
   if (blocks.length === 0) {
-    return <div className="text-xs text-dim">（这一轮没有输出任何内容块）</div>;
+    return (
+      <div className="text-xs text-dim">
+        {tr("（这一轮没有输出任何内容块）", "(this turn produced no content blocks)")}
+      </div>
+    );
   }
   return (
     <div className="space-y-2">
@@ -132,16 +146,16 @@ function summarize(msg: MessageView): string {
   if (text) return text.slice(0, 120);
 
   const counts: string[] = [];
-  const n = (kind: BlockView["kind"], label: string) => {
+  const n = (kind: BlockView["kind"], zh: string, en: string) => {
     const c = msg.blocks.filter((b) => b.kind === kind).length;
-    if (c > 0) counts.push(`${c} ${label}`);
+    if (c > 0) counts.push(tr(`${c} ${zh}`, `${c} ${en}`));
   };
-  n("thinking", "思考");
-  n("tool_call", "工具调用");
-  n("tool_result", "工具结果");
-  n("server_activity", "服务端活动");
-  n("image", "图片");
-  return counts.join("、") || "（空消息）";
+  n("thinking", "思考", "thinking");
+  n("tool_call", "工具调用", "tool calls");
+  n("tool_result", "工具结果", "tool results");
+  n("server_activity", "服务端活动", "server activity");
+  n("image", "图片", "images");
+  return counts.join(tr("、", ", ")) || tr("（空消息）", "(empty message)");
 }
 
 /**
@@ -207,7 +221,9 @@ export function ToolCard({ tool }: { tool: InspectedTool }) {
         <Wrench size={12} className="shrink-0 text-tone-blue" />
         <span className="mono text-xs text-ink">{tool.name}</span>
         {tool.server_side && (
-          <span className="rounded bg-bubble px-1 text-[10px] text-dim">厂商执行</span>
+          <span className="rounded bg-bubble px-1 text-[10px] text-dim">
+            {tr("厂商执行", "Provider-run")}
+          </span>
         )}
         {!open && tool.description && (
           <span className="min-w-0 flex-1 truncate text-[11px] text-dim">{tool.description}</span>
