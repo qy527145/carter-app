@@ -7,6 +7,9 @@
 //!    暴露**本应用真的做得到**的那些 —— 列表里出现一个点了没反应的命令，比不显示
 //!    它更糟。`/compact`、`/rewind` 这类需要 carter 内部状态的，直接不出现在菜单里。
 //!
+//! 说明里的 `\u{1}` 是「中文 / English」的分隔符：界面按语言挑一半显示。自定义命令
+//! 是用户自己写的 Markdown，原样给出，不做这个约定。
+//!
 //! 2. **自定义命令**：`~/.carter/commands/*.md` 与 `.carter/commands/*.md`，
 //!    带 frontmatter 的 Markdown。carter 的 `commands::discover` 找出来、
 //!    `commands::expand` 把正文展开成一段 prompt（会注入 `@文件` 内容与 `!shell`
