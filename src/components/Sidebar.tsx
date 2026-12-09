@@ -662,11 +662,11 @@ export function Sidebar() {
           <div className="space-y-1.5 border-t border-edge p-2">
             <button
               onClick={() => setView("settings")}
-              title={`设置（${MOD},）`}
+              title={`${t("sidebar.settings")} (${MOD},)`}
               className={`${NAV_ITEM} ${navState(view === "settings")}`}
             >
               <SettingsIcon size={14} />
-              设置
+              {t("sidebar.settings")}
             </button>
             <ThemeToggle />
           </div>

@@ -9,19 +9,21 @@
 import { Brain, Check, X } from "lucide-react";
 import type { MemoryCandidate } from "../lib/api";
 import * as api from "../lib/api";
+import { useT } from "../lib/i18n";
 import { toastError, toastOk } from "../lib/toast";
 import { useStore } from "../store";
 import { IconButton } from "./ui/Button";
 
-/** 记的是哪一类、在哪儿生效 —— 用户要知道这条记住之后会影响什么。 */
-function where(c: MemoryCandidate): string {
-  if (c.kind === "pitfall") return "本项目的坑";
-  if (c.kind === "fact") return "项目事实";
-  return c.scope === "user" ? "个人偏好" : "本项目偏好";
-}
-
 export function MemorySuggestBar() {
+  const t = useT();
   const items = useStore((s) => s.memorySuggestions);
+
+  /** 记的是哪一类、在哪儿生效 —— 用户要知道这条记住之后会影响什么。 */
+  const where = (c: MemoryCandidate): string => {
+    if (c.kind === "pitfall") return t("memsug.pitfall");
+    if (c.kind === "fact") return t("memsug.fact");
+    return t(c.scope === "user" ? "memsug.preferUser" : "memsug.preferProject");
+  };
   const cwd = useStore((s) => s.cwd);
   const drop = useStore((s) => s.dropMemorySuggestion);
 
@@ -41,8 +43,8 @@ export function MemorySuggestBar() {
       <div className="mx-auto max-w-3xl rounded-xl bg-tone-blue-soft px-3 py-2">
         <div className="flex items-center gap-2 text-[11px] text-dim">
           <Brain size={13} className="icon-optical shrink-0 text-tone-blue" />
-          <span className="text-tone-blue">要记住吗？</span>
-          <span>记住后，之后的对话都会照着做</span>
+          <span className="text-tone-blue">{t("memsug.title")}</span>
+          <span>{t("memsug.subtitle")}</span>
         </div>
         {items.map((c) => (
           <div key={c.content} className="mt-1 flex items-start gap-2">
@@ -53,10 +55,10 @@ export function MemorySuggestBar() {
               {c.content}
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
-              <IconButton title="记住" onClick={() => void accept(c)}>
+              <IconButton title={t("memsug.accept")} onClick={() => void accept(c)}>
                 <Check size={13} />
               </IconButton>
-              <IconButton title="不用了" onClick={() => drop(c.content)}>
+              <IconButton title={t("memsug.dismiss")} onClick={() => drop(c.content)}>
                 <X size={12} />
               </IconButton>
             </div>

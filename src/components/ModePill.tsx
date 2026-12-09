@@ -11,6 +11,7 @@ import { ListTree, Rows3 } from "lucide-react";
 
 import type { ConversationMode } from "../lib/api";
 import { setConversationMode, useConversationMode } from "../lib/conversationMode";
+import { useT } from "../lib/i18n";
 
 const MODES: {
   id: ConversationMode;
@@ -20,24 +21,25 @@ const MODES: {
 }[] = [
   {
     id: "detailed",
-    label: "详细",
+    label: "mode.detailed",
     icon: ListTree,
-    hint: "每一次工具调用各占一张卡片，过程全部摊开",
+    hint: "mode.detailedHint",
   },
   {
     id: "compact",
-    label: "精简",
+    label: "mode.compact",
     icon: Rows3,
-    hint: "思考与工具调用折成一行摘要，只留正文（工具照常执行）",
+    hint: "mode.compactHint",
   },
 ];
 
 export function ModePill({ className = "" }: { className?: string }) {
+  const t = useT();
   const mode = useConversationMode();
   return (
     <div
       role="group"
-      aria-label="对话呈现密度"
+      aria-label={t("mode.group")}
       className={`inline-flex shrink-0 items-center rounded-full bg-ink/[0.06] p-0.5 ${className}`}
     >
       {MODES.map((m) => {
@@ -48,7 +50,7 @@ export function ModePill({ className = "" }: { className?: string }) {
             key={m.id}
             type="button"
             aria-pressed={active}
-            title={`${m.hint}（${active ? "当前模式" : "点一下切过去"}）`}
+            title={`${t(m.hint)}（${t(active ? "mode.current" : "mode.switch")}）`}
             onClick={() => setConversationMode(m.id)}
             className={`inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[11px] transition-colors ${
               // 选中段用「比轨道亮一档」而不是描边：轨道本身已经是比页面深的一层，
@@ -61,7 +63,7 @@ export function ModePill({ className = "" }: { className?: string }) {
             }`}
           >
             <Icon size={11} />
-            {m.label}
+            {t(m.label)}
           </button>
         );
       })}

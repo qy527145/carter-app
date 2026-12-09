@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { useSecretaryName } from "../../lib/secretaryName";
 import {
@@ -210,6 +211,7 @@ function NoticeBanner() {
  * 找到那一行再右键。还没落盘的新对话（列表里没有这一条）不给改 —— 后端没有文件可写。
  */
 function ChatHeader() {
+  const t = useT();
   const sessionId = useStore((s) => s.sessionId);
   const sessions = useStore((s) => s.sessions);
   const openInspector = useStore((s) => s.openInspector);
@@ -319,11 +321,11 @@ function ChatHeader() {
         <button
           onClick={startEdit}
           disabled={!row}
-          title={row ? "点击重命名" : "发出第一句话后可以重命名"}
+          title={t(row ? "session.renameTip" : "session.renameLater")}
           className="group/title -ml-1.5 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left outline-none enabled:hover:bg-ink/[0.045]"
         >
           <span className={`truncate text-sm ${title ? "font-medium text-ink" : "text-dim"}`}>
-            {title || "新对话"}
+            {title || t("session.newChat")}
           </span>
           {row && (
             <Pencil
