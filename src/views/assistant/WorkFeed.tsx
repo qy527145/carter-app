@@ -10,6 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState, Loading } from "../../components/ui/Panel";
 import { type FeedItem, type FeedKind, getAssistantFeed } from "../../lib/api";
 import { fullTime } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { useSecretaryName } from "../../lib/secretaryName";
 import { openSecretaryChat, refreshAssistant } from "../../lib/sessionOps";
 import { toastError } from "../../lib/toast";
@@ -167,7 +168,7 @@ export function WorkFeed() {
           {!loaded ? (
             <Loading />
           ) : shown.length === 0 ? (
-            <EmptyState icon={<Bot size={20} />} title="这里还空着">
+            <EmptyState icon={<Bot size={20} />} title={tr("这里还空着", "Nothing here yet")}>
               在「和{name}说话」里交代一件事，或者配好观察源；它开始干活后，每一步都会落到这里。
             </EmptyState>
           ) : (
@@ -293,9 +294,9 @@ function Entry({
               type="button"
               onClick={() => x.ticket && onTicket(x.ticket)}
               className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-ink/5 hover:text-ink"
-              title="看这张工单的来龙去脉"
+              title={tr("看这张工单的来龙去脉", "See the background of this ticket")}
             >
-              {x.ticket_label?.split(" ")[0] || "工单"} ›
+              {x.ticket_label?.split(" ")[0] || tr("工单", "Ticket")} ›
             </button>
           )}
         </div>
@@ -314,7 +315,7 @@ function Entry({
             onClick={() => setOpen((o) => !o)}
             className="mt-0.5 text-[11px] text-dim hover:text-ink"
           >
-            {open ? "收起" : "展开全部"}
+            {open ? tr("收起", "Collapse") : tr("展开全部", "Expand all")}
           </button>
         )}
         {asked && x.escalation && <EscalationHint id={x.escalation} />}
@@ -330,7 +331,9 @@ function EscalationHint({ id }: { id: string }) {
   if (e.status !== "open") {
     return (
       <div className="mt-1 text-[11px] text-dim">
-        {e.status === "answered" ? "你已经拍板了" : "已不再等待"}
+        {e.status === "answered"
+          ? tr("你已经拍板了", "You have decided")
+          : tr("已不再等待", "No longer waiting")}
       </div>
     );
   }

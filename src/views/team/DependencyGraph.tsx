@@ -35,8 +35,8 @@
 // 位置是全确定的（层号 × 行号），同一份数据任何一次打开都长得一模一样。
 
 import { useMemo, useState } from "react";
-
 import type { TeamGoal, TeamTask } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 import {
   layerize,
   orderByBarycenter,
@@ -276,7 +276,7 @@ export function DependencyGraph({
             className="absolute top-0 text-[10px] uppercase tracking-wider text-dim"
             style={{ left: i * (NODE_W + COL_GAP) + 2 }}
           >
-            {i === 0 ? "起点" : `第 ${i} 层`}
+            {i === 0 ? tr("起点", "Start") : tr(`第 ${i} 层`, `Layer ${i}`)}
             <span className="ml-1 opacity-50 tabular-nums">{col.length}</span>
           </div>
         ))}
@@ -387,8 +387,10 @@ function GraphNode({
         onClick={onOpen}
         onFocus={() => onHover(task.id)}
         onBlur={() => onHover(null)}
-        aria-label={`打开任务：${task.title}`}
-        title={`${task.title}\n${task.id}${task.blocked_reason ? `\n受阻：${task.blocked_reason}` : ""}`}
+        aria-label={tr(`打开任务：${task.title}`, `Open task: ${task.title}`)}
+        title={`${task.title}\n${task.id}${
+          task.blocked_reason ? `\n${tr("受阻：", "Blocked: ")}${task.blocked_reason}` : ""
+        }`}
         className="absolute inset-0 z-0 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-edge-strong"
       />
 
@@ -403,7 +405,9 @@ function GraphNode({
           <span className="text-[10px]" style={{ color: priorityTone(task.priority).fg }}>
             {task.priority}
           </span>
-          {task.ready && <span className="text-[10px] text-tone-green">可开工</span>}
+          {task.ready && (
+            <span className="text-[10px] text-tone-green">{tr("可开工", "Ready")}</span>
+          )}
           <span className="ml-auto flex items-center gap-1">
             {task.assignee ? (
               <>

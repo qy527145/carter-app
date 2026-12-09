@@ -29,6 +29,7 @@
 
 import { Sparkles } from "lucide-react";
 import type { MouseEvent } from "react";
+import { tr } from "../../lib/i18nContext";
 
 /**
  * 交办按钮。
@@ -39,7 +40,7 @@ import type { MouseEvent } from "react";
 export function HandoffButton({
   onClick,
   variant = "quiet",
-  hint = "开一条新对话，把这件事交给卡特",
+  hint = tr("开一条新对话，把这件事交给卡特", "Start a new chat and hand this to Carter"),
   shortcut,
   className = "",
 }: {
@@ -65,7 +66,7 @@ export function HandoffButton({
         className={`carter-press flex w-full items-center justify-center gap-1.5 rounded-lg bg-ink py-2 text-xs font-medium text-[var(--accent-contrast)] transition-opacity hover:opacity-90 ${className}`}
       >
         <Sparkles size={12} />
-        交给卡特去做
+        {tr("交给卡特去做", "Hand to Carter")}
         {shortcut && (
           <span className="ml-1 rounded bg-white/15 px-1 py-px font-mono text-[9px] tracking-tight opacity-80">
             {shortcut}
@@ -80,7 +81,7 @@ export function HandoffButton({
       type="button"
       onClick={fire}
       title={hint}
-      aria-label="交给卡特"
+      aria-label={tr("交给卡特", "Hand to Carter")}
       // `relative z-10`：卡片上压着一层铺满的透明按钮（负责「整块可点」），
       // 不抬起来这一下会被它接走，点「交给卡特」变成打开抽屉。
       // `pointer-events-auto`：它多半长在 `pointer-events-none` 的文字层里，
@@ -89,7 +90,7 @@ export function HandoffButton({
     >
       <Sparkles size={11} className="shrink-0" />
       <span className="inline-block max-w-0 overflow-hidden whitespace-nowrap text-[10px] font-medium opacity-0 transition-[max-width,opacity,margin] duration-200 ease-out group-hover/hand:ml-1 group-hover/hand:max-w-[5rem] group-hover/hand:opacity-100 group-focus-visible/hand:ml-1 group-focus-visible/hand:max-w-[5rem] group-focus-visible/hand:opacity-100">
-        交给卡特
+        {tr("交给卡特", "Hand to Carter")}
       </span>
     </button>
   );

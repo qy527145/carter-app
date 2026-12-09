@@ -4,6 +4,7 @@
 
 import { Activity, Sparkles, TriangleAlert } from "lucide-react";
 import type { TeamHealth } from "../../lib/api/team";
+import { tr } from "../../lib/i18nContext";
 import { healthSummary } from "./teamHealthUi";
 
 export function Empty({
@@ -108,10 +109,10 @@ export function HealthChip({
   const n = summary?.attention ?? 0;
   const label = summary?.label ?? "";
   const tip = onJoining
-    ? "团队就绪状态"
+    ? tr("团队就绪状态", "Team health")
     : n > 0
-      ? `${label}：点开看看哪里没在工作`
-      : "团队就绪状态：都正常";
+      ? tr(`${label}：点开看看哪里没在工作`, `${label}: open to see what is not working`)
+      : tr("团队就绪状态：都正常", "Team health: all good");
 
   if (n > 0) {
     return (

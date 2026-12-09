@@ -5,7 +5,6 @@
 
 import { Play, RotateCcw, X } from "lucide-react";
 import { useState } from "react";
-
 import { Button, IconButton } from "../../components/ui/Button";
 import {
   type AssistantDecision,
@@ -14,6 +13,7 @@ import {
   reassessAssistantDecision,
 } from "../../lib/api";
 import { decisionCanReassess, decisionNeedsYou, VERDICT_LABEL } from "../../lib/decisionUi";
+import { tr } from "../../lib/i18nContext";
 import { refreshAssistant } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
 
@@ -34,7 +34,7 @@ export function DecisionActions({
     setBusy(true);
     approveAssistantDecision(d.id)
       .then((id) => {
-        toastOk("已开工");
+        toastOk(tr("已开工", "Started"));
         if (onOpenTicket) onOpenTicket(id);
         else void refreshAssistant();
       })
@@ -54,7 +54,9 @@ export function DecisionActions({
     setBusy(true);
     reassessAssistantDecision(d.id)
       .then((r) => {
-        toastOk(`重新评估：${VERDICT_LABEL[r.verdict]}`);
+        toastOk(
+          tr(`重新评估：${VERDICT_LABEL[r.verdict]}`, `Re-evaluated: ${VERDICT_LABEL[r.verdict]}`),
+        );
         void refreshAssistant();
       })
       .catch(toastError)
@@ -67,15 +69,25 @@ export function DecisionActions({
         <>
           <Button size="sm" variant="primary" disabled={busy} onClick={approve}>
             <Play size={12} />
-            开工
+            {tr("开工", "Start")}
           </Button>
-          <IconButton title="不用" aria-label="不用" disabled={busy} onClick={dismiss}>
+          <IconButton
+            title={tr("不用", "Dismiss")}
+            aria-label={tr("不用", "Dismiss")}
+            disabled={busy}
+            onClick={dismiss}
+          >
             <X size={12} />
           </IconButton>
         </>
       )}
       {reassess && (
-        <IconButton title="重新评估" aria-label="重新评估" disabled={busy} onClick={again}>
+        <IconButton
+          title={tr("重新评估", "Re-evaluate")}
+          aria-label={tr("重新评估", "Re-evaluate")}
+          disabled={busy}
+          onClick={again}
+        >
           <RotateCcw size={12} />
         </IconButton>
       )}
