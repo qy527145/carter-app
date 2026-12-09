@@ -14,6 +14,7 @@ import { AtSign, Send, Sparkles, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { type TeamEvent, type TeamGoal, type TeamTask, teamAct } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 import { isImeComposing } from "../../lib/ime";
 import {
   eventSender,
@@ -124,7 +125,7 @@ export function TaskDrawer({
                 {task.status_label}
               </span>
               <span style={{ color: priorityTone(task.priority).fg }}>{task.priority}</span>
-              {task.ready && <span className="text-tone-green">可开工</span>}
+              {task.ready && <span className="text-tone-green">{tr("可开工", "Ready")}</span>}
               <span className="truncate text-dim">· {goal.title}</span>
             </div>
             <h3 className="text-sm font-semibold leading-snug">{task.title}</h3>
@@ -132,7 +133,7 @@ export function TaskDrawer({
           </div>
           <button
             onClick={onClose}
-            title="关闭（Esc）"
+            title={tr("关闭（Esc）", "Close (Esc)")}
             className="rounded-md p-1 text-dim transition-colors hover:bg-ink/5 hover:text-ink"
           >
             <X size={14} />
@@ -143,7 +144,7 @@ export function TaskDrawer({
           {/* 负责人：这一页最常改的东西，放在最上面。 */}
           <section className="mb-4">
             <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-dim">
-              负责人
+              {tr("负责人", "Owner")}
             </div>
             <div className="flex items-center gap-2">
               {task.assignee ? (
@@ -151,11 +152,11 @@ export function TaskDrawer({
                   <PersonAvatar person={task.assignee} size={20} />
                   {personName(people, task.assignee)}
                   {people?.me && task.assignee === people.me && (
-                    <span className="text-[10px] text-dim">（我）</span>
+                    <span className="text-[10px] text-dim">{tr("（我）", "(me)")}</span>
                   )}
                 </span>
               ) : (
-                <span className="text-xs text-dim">还没人负责</span>
+                <span className="text-xs text-dim">{tr("还没人负责", "Nobody assigned")}</span>
               )}
               {!closed && (
                 <button
@@ -166,7 +167,7 @@ export function TaskDrawer({
                   className="ml-auto flex items-center gap-1 rounded-md bg-ink/5 px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/10 hover:text-ink"
                 >
                   <UserRound size={11} />
-                  {task.assignee ? "换人" : "指派"}
+                  {task.assignee ? tr("换人", "Reassign") : tr("指派", "Assign")}
                 </button>
               )}
               {!closed && task.assignee && people?.me === task.assignee && (
@@ -174,7 +175,7 @@ export function TaskDrawer({
                   onClick={() => void act({ action: "task_release", task_id: task.id })}
                   className="rounded-md px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
                 >
-                  放手
+                  {tr("放手", "Release")}
                 </button>
               )}
             </div>
@@ -193,13 +194,17 @@ export function TaskDrawer({
 
           {task.blocked_reason && (
             <section className="mb-4 rounded-lg bg-tone-orange-soft px-2.5 py-2 text-[11px] text-tone-orange">
-              受阻：{task.blocked_reason}
+              {tr("受阻：", "Blocked: ")}
+              {task.blocked_reason}
             </section>
           )}
 
           {task.waiting_on.length > 0 && (
             <section className="mb-4 text-[11px] text-dim">
-              还在等 {task.waiting_on.length} 个前置任务完成。
+              {tr(
+                `还在等 ${task.waiting_on.length} 个前置任务完成。`,
+                `Waiting for ${task.waiting_on.length} prerequisite tasks.`,
+              )}
             </section>
           )}
 
@@ -210,11 +215,11 @@ export function TaskDrawer({
 
           <section>
             <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-dim">
-              讨论 · {thread.length}
+              {tr(`讨论 · ${thread.length}`, `Discussion · ${thread.length}`)}
             </div>
             {thread.length === 0 && (
               <div className="rounded-lg bg-card px-3 py-4 text-center text-[11px] text-dim">
-                还没有人在这件事上说过话。
+                {tr("还没有人在这件事上说过话。", "Nobody has said anything on this task yet.")}
               </div>
             )}
             <div className="space-y-2.5">
@@ -228,8 +233,14 @@ export function TaskDrawer({
         <Composer
           placeholder={
             task.assignee && task.assignee !== people?.me
-              ? `对 ${personName(people, task.assignee)} 说点什么，@ 提到别人`
-              : "在这件事上说点什么，@ 提到别人"
+              ? tr(
+                  `对 ${personName(people, task.assignee)} 说点什么，@ 提到别人`,
+                  `Say something to ${personName(people, task.assignee)}; use @ to mention others`,
+                )
+              : tr(
+                  "在这件事上说点什么，@ 提到别人",
+                  "Say something on this task; use @ to mention others",
+                )
           }
           onSend={async (text, to) => {
             if (!people?.me) {
@@ -269,11 +280,13 @@ function ThreadItem({ event: e }: { event: TeamEvent }) {
       <PersonAvatar person={who} size={20} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-1.5 text-[11px]">
-          <span className="font-medium">{personName(people, who) || "有人"}</span>
+          <span className="font-medium">{personName(people, who) || tr("有人", "Someone")}</span>
           {e.via === "carter" && <ViaCarter />}
           {e.kind !== "comment" && <span className="text-dim">{eventVerb(e.kind)}</span>}
           {(e.kind === "assign" || e.kind === "handoff") && e.to[0] && (
-            <span className="text-dim">给 {personName(people, e.to[0])}</span>
+            <span className="text-dim">
+              {tr(`给 ${personName(people, e.to[0])}`, `To ${personName(people, e.to[0])}`)}
+            </span>
           )}
           <span className="ml-auto text-[10px] text-dim">{since(e.at)}</span>
         </div>
@@ -291,11 +304,11 @@ function ThreadItem({ event: e }: { event: TeamEvent }) {
 export function ViaCarter() {
   return (
     <span
-      title="由卡特代发"
+      title={tr("由卡特代发", "Posted by Carter")}
       className="flex items-center gap-0.5 rounded bg-tone-violet-soft px-1 text-[9px] text-tone-violet"
     >
       <Sparkles size={8} />
-      经卡特
+      {tr("经卡特", "via Carter")}
     </span>
   );
 }
@@ -336,7 +349,7 @@ export function Composer({
   placeholder,
   onSend,
   autoFocus = false,
-  sendLabel = "发送",
+  sendLabel,
 }: {
   placeholder: string;
   onSend: (text: string, to: string[]) => Promise<boolean>;
@@ -454,14 +467,14 @@ export function Composer({
       />
       <div className="mt-1.5 flex items-center gap-2 text-[10px] text-dim">
         <AtSign size={10} />
-        输入 @ 提到成员 · ⌘↵ 发送
+        {tr("输入 @ 提到成员 · ⌘↵ 发送", "Type @ to mention · ⌘↵ to send")}
         <button
           onClick={() => void send()}
           disabled={busy || !text.trim()}
           className="ml-auto flex items-center gap-1 rounded-md bg-ink px-2.5 py-1 text-[11px] font-medium text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           <Send size={10} />
-          {sendLabel}
+          {sendLabel ?? tr("发送", "Send")}
         </button>
       </div>
     </div>

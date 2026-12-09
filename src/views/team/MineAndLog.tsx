@@ -25,6 +25,7 @@ import {
   teamAct,
   teamInbox,
 } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 import {
   eventSender,
   eventVerb,
@@ -82,10 +83,10 @@ function subjectTitle(subject: string): string | null {
 }
 
 const REASON: Record<TeamInboxItem["reason"], string> = {
-  mention: "@我",
-  broadcast: "广播",
-  assigned: "派给我",
-  my_task: "我的任务",
+  mention: tr("@我", "@me"),
+  broadcast: tr("广播", "Broadcast"),
+  assigned: tr("派给我", "Assigned to me"),
+  my_task: tr("我的任务", "My task"),
 };
 
 // ---------------------------------------------------------------------------
@@ -149,15 +150,18 @@ export function MineTab({
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-24 text-center text-sm text-dim">
         <Users size={20} />
-        <div className="text-ink">先加入这个团队</div>
+        <div className="text-ink">{tr("先加入这个团队", "Join this team first")}</div>
         <div className="max-w-sm text-xs leading-relaxed">
-          加入之后，别人才能把任务派给你、在讨论里 @ 你；这里会列出你名下的任务和找你的消息。
+          {tr(
+            "加入之后，别人才能把任务派给你、在讨论里 @ 你；这里会列出你名下的任务和找你的消息。",
+            "Once you join, others can assign you tasks and @ you in discussions; your tasks and messages addressed to you show up here.",
+          )}
         </div>
         <button
           onClick={onJoin}
           className="mt-2 rounded-lg bg-ink px-3 py-1.5 text-xs font-medium text-[var(--accent-contrast)] transition-opacity hover:opacity-90"
         >
-          加入团队
+          {tr("加入团队", "Join team")}
         </button>
       </div>
     );
@@ -173,8 +177,8 @@ export function MineTab({
       <div className="min-w-0 space-y-5">
         <Group
           icon={<ListChecks size={12} />}
-          title="现在能做的"
-          empty="手上没有能开工的任务。"
+          title={tr("现在能做的", "Ready to start")}
+          empty={tr("手上没有能开工的任务。", "No tasks you can start right now.")}
           items={ready}
           onOpen={onOpenTask}
           onHandoff={onHandoff}
@@ -182,7 +186,7 @@ export function MineTab({
         {waiting.length > 0 && (
           <Group
             icon={<ListChecks size={12} />}
-            title="等前置完成"
+            title={tr("等前置完成", "Waiting on prerequisites")}
             items={waiting}
             onOpen={onOpenTask}
             onHandoff={onHandoff}
@@ -191,7 +195,7 @@ export function MineTab({
         {blocked.length > 0 && (
           <Group
             icon={<CircleAlert size={12} />}
-            title="受阻"
+            title={tr("受阻", "Blocked")}
             items={blocked}
             onOpen={onOpenTask}
             onHandoff={onHandoff}
@@ -200,7 +204,7 @@ export function MineTab({
         {mine.length === 0 && pool.length > 0 && (
           <Group
             icon={<ListChecks size={12} />}
-            title="没人负责、可以直接领的"
+            title={tr("没人负责、可以直接领的", "Unassigned and claimable")}
             items={pool}
             onOpen={onOpenTask}
             onHandoff={onHandoff}
@@ -211,12 +215,16 @@ export function MineTab({
       <div className="min-w-0">
         <div className="mb-2 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-dim">
           <Bell size={11} />
-          找我的
-          {fresh.length > 0 && <span className="text-tone-orange">· {fresh.length} 条新</span>}
+          {tr("找我的", "For me")}
+          {fresh.length > 0 && (
+            <span className="text-tone-orange">
+              {tr(`· ${fresh.length} 条新`, `· ${fresh.length} new`)}
+            </span>
+          )}
         </div>
         {inbox.length === 0 ? (
           <div className="rounded-xl bg-card px-3 py-5 text-center text-[11px] text-dim">
-            还没有人找你。
+            {tr("还没有人找你。", "Nobody has messaged you yet.")}
           </div>
         ) : (
           <div className="space-y-1">
@@ -280,7 +288,7 @@ function Group({
                 <button
                   type="button"
                   onClick={() => onOpen(goal, task)}
-                  aria-label={`打开任务：${task.title}`}
+                  aria-label={tr(`打开任务：${task.title}`, `Open task: ${task.title}`)}
                   className="absolute inset-0 z-0 cursor-pointer rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-edge-strong"
                 />
                 <span
@@ -298,14 +306,19 @@ function Group({
                   <span className="block truncate text-[10px] text-dim">
                     {goal.title}
                     {task.blocked_reason ? ` · ${task.blocked_reason}` : ""}
-                    {task.waiting_on.length > 0 ? ` · 等 ${task.waiting_on.length} 个前置` : ""}
+                    {task.waiting_on.length > 0
+                      ? tr(
+                          ` · 等 ${task.waiting_on.length} 个前置`,
+                          ` · waiting on ${task.waiting_on.length}`,
+                        )
+                      : ""}
                   </span>
                 </span>
                 <span
                   className="shrink-0 rounded px-1.5 py-[1px] text-[10px]"
                   style={{ background: tone.bg, color: tone.fg }}
                 >
-                  {task.ready ? "可开工" : task.status_label}
+                  {task.ready ? tr("可开工", "Ready") : task.status_label}
                 </span>
                 <HandoffButton className="-my-1 -mr-2" onClick={() => onHandoff(goal, task)} />
               </div>
@@ -351,11 +364,14 @@ export function LogTab({
       <div className="mb-4 overflow-hidden rounded-xl bg-card shadow-soft">
         <div className="flex items-center gap-1.5 px-3 pt-2.5 text-[11px] font-medium text-dim">
           <Megaphone size={12} />
-          对全员说
+          {tr("对全员说", "Say to everyone")}
         </div>
         <Composer
-          placeholder="比如：main 冻结到周五，合并请先找我。@ 可以特别提到某人"
-          sendLabel="广播"
+          placeholder={tr(
+            "比如：main 冻结到周五，合并请先找我。@ 可以特别提到某人",
+            "e.g. main is frozen until Friday; ping me before merging. Use @ to mention someone",
+          )}
+          sendLabel={tr("广播", "Broadcast")}
           onSend={async (text, to) => {
             if (!people?.me) {
               onNeedJoin();
@@ -381,8 +397,8 @@ export function LogTab({
       >
         {(
           [
-            ["mine", "跟我有关", inbox.length],
-            ["all", "全部", data.events.length],
+            ["mine", tr("跟我有关", "About me"), inbox.length],
+            ["all", tr("全部", "All"), data.events.length],
           ] as const
         ).map(([id, label, n]) => (
           <button
@@ -403,9 +419,14 @@ export function LogTab({
       {list.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-2 py-16 text-center text-sm text-dim">
           <Inbox size={20} />
-          {shown === "mine" ? "还没有人找你。" : "还没有团队动态。"}
+          {shown === "mine"
+            ? tr("还没有人找你。", "Nobody has messaged you yet.")
+            : tr("还没有团队动态。", "No team activity yet.")}
           <div className="max-w-sm text-xs">
-            指派、认领、评论、@、广播都会在这里留下一条带作者与时间的记录。
+            {tr(
+              "指派、认领、评论、@、广播都会在这里留下一条带作者与时间的记录。",
+              "Assignments, claims, comments, @mentions and broadcasts each leave a timestamped record here.",
+            )}
           </div>
         </div>
       ) : (
@@ -464,10 +485,10 @@ function EventRow({
       <PersonAvatar person={who} size={compact ? 18 : 20} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-1.5 text-[11px]">
-          <span className="font-medium">{personName(people, who) || "有人"}</span>
+          <span className="font-medium">{personName(people, who) || tr("有人", "Someone")}</span>
           {e.via === "carter" && <ViaCarter />}
           <span className="text-dim">{eventVerb(e.kind)}</span>
-          {toWhom.length > 0 && <span className="text-dim">{toWhom.join("、")}</span>}
+          {toWhom.length > 0 && <span className="text-dim">{toWhom.join(tr("、", ", "))}</span>}
           {target && (
             <button
               onClick={() => target.task && onOpenTask(target.goal, target.task)}
