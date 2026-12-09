@@ -30,11 +30,12 @@ import {
 } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { fmtBytes, relTime } from "../lib/format";
+import { tNow, useT } from "../lib/i18n";
 import { TOAST_MS, toastError, toastOk } from "../lib/toast";
 import { HtmlFrame, isHtmlFile, isSvgPath, SvgCanvas } from "./Media";
 import { Button } from "./ui/Button";
 import { Segmented } from "./ui/Input";
-import { ConfirmDialog, Modal } from "./ui/Panel";
+import { ConfirmDialog, ConfirmMessage, Modal } from "./ui/Panel";
 
 /** 路径的末段，用作弹窗标题。 */
 function baseName(path: string): string {
@@ -44,7 +45,10 @@ function baseName(path: string): string {
 function Meta({ preview }: { preview: Preview }) {
   const bytes = "bytes" in preview ? preview.bytes : null;
   const mtime = "mtime" in preview ? preview.mtime : null;
-  const bits = [bytes === null ? null : fmtBytes(bytes), mtime ? `修改于 ${relTime(mtime)}` : null];
+  const bits = [
+    bytes === null ? null : fmtBytes(bytes),
+    mtime ? tNow("preview.modifiedAt").replace("{time}", relTime(mtime)) : null,
+  ];
   const text = bits.filter(Boolean).join(" · ");
   if (!text) return null;
   return <div className="mb-2 text-[11px] text-dim">{text}</div>;
@@ -134,6 +138,7 @@ export function FilePreviewModal({
   since: number;
   onClose: () => void;
 }) {
+  const t = useT();
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [diff, setDiff] = useState<FileDiff | null>(null);
@@ -229,7 +234,7 @@ export function FilePreviewModal({
               size="sm"
               onClick={async () => {
                 // 成功才打勾；失败时 copyText 自己会 toast。
-                if (await copyText(copyable, "已复制")) setCopied(true);
+                if (await copyText(copyable, t("common.copied"))) setCopied(true);
               }}
             >
               {copied ? (
@@ -237,33 +242,29 @@ export function FilePreviewModal({
               ) : (
                 <Copy size={12} />
               )}
-              {copied ? "已复制" : "复制内容"}
+              {copied ? t("common.copied") : t("preview.copyContent")}
             </Button>
           )}
           {exists && (
             <Button size="sm" onClick={() => revealItemInDir(absolute).catch(toastError)}>
               <FolderOpen size={12} />
-              在文件夹中显示
+              {t("preview.reveal")}
             </Button>
           )}
           {exists && (
             <Button size="sm" onClick={() => openPath(absolute).catch(toastError)}>
               <ExternalLink size={12} />
-              用默认应用打开
+              {t("preview.openDefault")}
             </Button>
           )}
           {diffUsable && (
-            <Button
-              size="sm"
-              title="把这个文件恢复到统计起点那一轮开始之前"
-              onClick={() => setConfirmRevert(true)}
-            >
+            <Button size="sm" title={t("preview.revertTip")} onClick={() => setConfirmRevert(true)}>
               <RotateCcw size={12} />
-              撤回改动
+              {t("preview.revert")}
             </Button>
           )}
           <Button size="sm" variant="primary" onClick={onClose}>
-            关闭
+            {t("common.close")}
           </Button>
         </>
       }
@@ -276,8 +277,8 @@ export function FilePreviewModal({
             value={tab}
             onChange={setTab}
             options={[
-              { id: "diff", label: "改动" },
-              { id: "file", label: "当前内容" },
+              { id: "diff", label: t("preview.tabDiff") },
+              { id: "file", label: t("preview.tabCurrent") },
             ]}
           />
         </div>
@@ -285,7 +286,9 @@ export function FilePreviewModal({
 
       {/* 不可用时在「当前内容」上方说明原因，而不是让用户以为它没动过。 */}
       {diff?.kind === "unavailable" && (
-        <div className="mb-2 text-[11px] text-dim">改动：{diff.reason}</div>
+        <div className="mb-2 text-[11px] text-dim">
+          {t("preview.diffReason", { reason: diff.reason })}
+        </div>
       )}
 
       {error && <Notice kind="error">{error}</Notice>}
@@ -293,27 +296,27 @@ export function FilePreviewModal({
       {!preview && !error && (
         <div className="flex items-center gap-2 py-8 text-sm text-dim">
           <LoaderCircle size={14} className="animate-spin" />
-          正在读取…
+          {t("preview.loading")}
         </div>
       )}
 
       {tab === "diff" && diff === null && (
         <div className="flex items-center gap-2 py-8 text-sm text-dim">
           <LoaderCircle size={14} className="animate-spin" />
-          正在计算改动…
+          {t("preview.diffing")}
         </div>
       )}
 
       {tab === "diff" && diff?.kind === "diff" && (
         <>
-          {diff.truncated && <Notice>改动较大，这里只显示前面一部分。</Notice>}
+          {diff.truncated && <Notice>{t("preview.diffTruncated")}</Notice>}
           <DiffCode text={diff.text} />
         </>
       )}
 
       {tab === "diff" && diff?.kind === "empty" && (
         <div className="flex items-center gap-2 rounded-lg bg-card px-3 py-4 text-sm text-dim">
-          相对统计起点没有差异（可能改完又改回去了）。
+          {t("preview.noDiff")}
         </div>
       )}
 
@@ -322,7 +325,7 @@ export function FilePreviewModal({
           {preview?.kind === "text" && (
             <>
               <Meta preview={preview} />
-              {preview.truncated && <Notice>文件较大，这里只显示开头 256 KB。</Notice>}
+              {preview.truncated && <Notice>{t("preview.fileTruncated")}</Notice>}
               {/* 网页文件默认给渲染后的样子 —— 点开一个 `.html` 想看的通常不是源码。
                   源码仍然要能翻，所以是两个页签而不是二选一。 */}
               {isHtmlFile(path) ? (
@@ -331,8 +334,8 @@ export function FilePreviewModal({
                     value={htmlTab}
                     onChange={setHtmlTab}
                     options={[
-                      { id: "render", label: "预览" },
-                      { id: "source", label: "源码" },
+                      { id: "render", label: t("preview.tabRender") },
+                      { id: "source", label: t("preview.tabSource") },
                     ]}
                   />
                 </div>
@@ -374,7 +377,7 @@ export function FilePreviewModal({
               <Meta preview={preview} />
               <div className="flex items-center gap-2 rounded-lg bg-card px-3 py-4 text-sm text-dim">
                 <FileText size={15} />
-                这是二进制文件，没法在这里预览。
+                {t("preview.binary")}
               </div>
             </>
           )}
@@ -382,39 +385,31 @@ export function FilePreviewModal({
           {preview?.kind === "dir" && (
             <div className="flex items-center gap-2 rounded-lg bg-card px-3 py-4 text-sm text-dim">
               <FolderOpen size={15} />
-              这是一个目录。
+              {t("preview.dir")}
             </div>
           )}
 
-          {preview?.kind === "missing" && (
-            <Notice kind="warn">文件已经不存在了 —— 可能已被删除 / 移走。</Notice>
-          )}
+          {preview?.kind === "missing" && <Notice kind="warn">{t("preview.missing")}</Notice>}
 
           {preview?.kind === "error" && (
-            <Notice kind="error">读不了这个文件：{preview.message}</Notice>
+            <Notice kind="error">{t("preview.readError", { message: preview.message })}</Notice>
           )}
         </>
       )}
 
       {confirmRevert && (
         <ConfirmDialog
-          title="撤回这个文件的改动"
+          title={t("preview.revertTitle")}
           danger
           busy={reverting}
-          confirmLabel="撤回"
-          message={
-            <>
-              把 <span className="mono text-ink">{path}</span> 恢复到统计起点那一轮开始之前的样子 ——
-              起点以来对它做的修改都会被覆盖；这一轮才新建的文件会直接被删掉。 这一步不经过
-              git，无法撤销。
-            </>
-          }
+          confirmLabel={t("preview.revert")}
+          message={<ConfirmMessage text={t("preview.revertMessage")} name={path} />}
           onCancel={() => setConfirmRevert(false)}
           onConfirm={async () => {
             setReverting(true);
             try {
               const outcome = await revertFile(sessionId, since, cwd, path);
-              toastOk(outcome === "removed" ? "已删除（本轮新建的文件）" : "已恢复到本轮开始前");
+              toastOk(outcome === "removed" ? t("preview.revertedRemoved") : t("preview.reverted"));
               setConfirmRevert(false);
               setReload((n) => n + 1);
             } catch (e) {
