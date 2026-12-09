@@ -8,6 +8,7 @@ import { type DeskView, useStore, withCurrent } from "../store";
 import type { GoalCommand } from "./api";
 import * as api from "./api";
 import { landFlight } from "./flight";
+import { tr } from "./i18nContext";
 import { toastError, toastOk } from "./toast";
 
 /**
@@ -107,7 +108,11 @@ async function replaceSession(
     // 按 id 打开时，后端找不到该 id 不会报错，而是**静默新建** —— 返回值会是
     // 另一个 id。据此提示，免得「点了个旧会话却得到一个空白会话」被当成成功。
     if (args.resumeId && created.session_id !== args.resumeId) {
-      useStore.getState().setNotice("该会话已不存在，已新建会话");
+      useStore
+        .getState()
+        .setNotice(
+          tr("该会话已不存在，已新建会话", "That chat no longer exists; started a new one"),
+        );
     }
     // 卡片已经摆进去了，新会话到的时候别再清一遍 —— 那会把刚落地的卡片抹掉。
     useStore.getState().beginSession(created, { keepComposer: early });
@@ -329,10 +334,16 @@ export async function fork(id: string, keepBefore?: number, draft?: string): Pro
     if (draft !== undefined) useStore.getState().setComposerDraft(draft);
     toastOk(
       keepBefore === undefined
-        ? "已 fork 出一条新会话"
+        ? tr("已 fork 出一条新会话", "Forked into a new chat")
         : draft !== undefined
-          ? "已分叉出一条新会话，原话已放进输入框"
-          : `已从第 ${keepBefore} 轮分叉出一条新会话`,
+          ? tr(
+              "已分叉出一条新会话，原话已放进输入框",
+              "Forked into a new chat; the original text is in the composer",
+            )
+          : tr(
+              `已从第 ${keepBefore} 轮分叉出一条新会话`,
+              `Forked into a new chat from turn ${keepBefore}`,
+            ),
     );
   } catch (e) {
     toastError(e);
@@ -356,7 +367,14 @@ export async function remove(id: string): Promise<void> {
         /* 会话可能已经自己结束了 */
       }
       useStore.getState().resetSession();
-      useStore.getState().setNotice("当前会话已删除，请点「新对话」继续。");
+      useStore
+        .getState()
+        .setNotice(
+          tr(
+            "当前会话已删除，请点「新对话」继续。",
+            "This chat was deleted; start a new chat to continue.",
+          ),
+        );
     }
     await refreshSessions();
   } catch (e) {
@@ -376,10 +394,17 @@ export async function removeProject(cwd: string): Promise<void> {
     if (store.cwd === cwd && store.sessionId) {
       // 后端已经关掉了它，这里只收拾界面。
       useStore.getState().resetSession();
-      useStore.getState().setNotice("当前会话所在的项目已删除，请点「新对话」继续。");
+      useStore
+        .getState()
+        .setNotice(
+          tr(
+            "当前会话所在的项目已删除，请点「新对话」继续。",
+            "This chat's project was deleted; start a new chat to continue.",
+          ),
+        );
     }
     await refreshSessions();
-    toastOk(`已删除 ${n} 条会话`);
+    toastOk(tr(`已删除 ${n} 条会话`, `Deleted ${n} chats`));
   } catch (e) {
     toastError(e);
     // 删到一半失败时列表已经变了，照样刷新。
@@ -391,7 +416,7 @@ export async function removeProject(cwd: string): Promise<void> {
 export async function export_(id: string, format: "markdown" | "json" | "html"): Promise<void> {
   try {
     const path = await api.exportSession(id, format);
-    toastOk(`已导出到 ${path}`);
+    toastOk(tr(`已导出到 ${path}`, `Exported to ${path}`));
   } catch (e) {
     toastError(e);
   }
@@ -412,7 +437,7 @@ export async function startInDirectory(cwd: string): Promise<void> {
     await closeUnlessChat(prev);
     store.beginSession(created);
     await refreshSessions();
-    toastOk(`已在 ${cwd} 新开会话`);
+    toastOk(tr(`已在 ${cwd} 新开会话`, `New chat opened in ${cwd}`));
   } catch (e) {
     toastError(e);
   }
@@ -488,7 +513,12 @@ export async function openSideChat(text?: string): Promise<void> {
   const store = useStore.getState();
   const parent = store.sessionId;
   if (!parent) {
-    toastError("会话还没就绪 —— 点「新对话」开一条再试");
+    toastError(
+      tr(
+        "会话还没就绪 —— 点「新对话」开一条再试",
+        "Chat not ready — start a new chat and try again",
+      ),
+    );
     return;
   }
   const ask = text?.trim();
@@ -643,7 +673,12 @@ async function recoverSession(sessionId: string): Promise<string | null> {
           interject: false,
         });
       }
-      s.setNotice("会话任务已退出，已按历史重建，排队中的消息重新投递了。");
+      s.setNotice(
+        tr(
+          "会话任务已退出，已按历史重建，排队中的消息重新投递了。",
+          "The chat task exited; it was rebuilt from history and queued messages were re-sent.",
+        ),
+      );
       return null;
     } catch (e) {
       // 排队**不清**：那些消息还在用户眼前（排队条里），下一次发送会再触发一次
@@ -652,7 +687,10 @@ async function recoverSession(sessionId: string): Promise<string | null> {
       s.clearStreaming();
       // 不会有 `turn_started` 来接走了：直发的那条也退回排队条，别让气泡一直转下去。
       s.restoreQueued(s.queued.map((q) => ({ ...q, direct: false })));
-      return `会话已结束，自动重建也失败了：${e}`;
+      return tr(
+        `会话已结束，自动重建也失败了：${e}`,
+        `The chat ended and automatic rebuild also failed: ${e}`,
+      );
     } finally {
       recovering = null;
     }

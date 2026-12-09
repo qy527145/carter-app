@@ -9,6 +9,8 @@
 // 本来就该一起说。早期实现只认第一块标签（`/…/` 不带 `g`），于是界面上只能挂一张卡，
 // 多选被悄悄折成单选。现在解析、格式化、摘要都按数组走，界面上的卡片也排成一列。
 
+import { tr } from "./i18nContext";
+
 export type PromptContextKind = "task" | "goal" | "board";
 
 export type PromptContext = {
@@ -39,9 +41,9 @@ const ATTR = (attrs: string, name: string): string | null => {
 };
 
 export const CONTEXT_LABEL: Record<PromptContextKind, string> = {
-  task: "任务",
-  goal: "目标",
-  board: "看板",
+  task: tr("任务", "Task"),
+  goal: tr("目标", "Goal"),
+  board: tr("看板", "Board"),
 };
 
 /**

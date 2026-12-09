@@ -8,6 +8,7 @@
 // 返回 `boolean` 而不是抛异常：调用方要用它决定「按钮就地变成对勾」还是
 // 「什么都不变」——失败时已经统一 toast 过了，抛出去反而每处都得再包一层。
 
+import { tr } from "./i18nContext";
 import { toastError, toastOk } from "./toast";
 
 function legacyCopy(text: string): boolean {
@@ -27,7 +28,7 @@ function legacyCopy(text: string): boolean {
 
 export async function copyText(
   text: string,
-  okMessage: string | null = "已复制",
+  okMessage: string | null = tr("已复制", "Copied"),
 ): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -35,10 +36,10 @@ export async function copyText(
         await navigator.clipboard.writeText(text);
       } catch {
         // 权限/焦点问题 → 回退到 execCommand，还是不行才算失败。
-        if (!legacyCopy(text)) throw new Error("复制失败");
+        if (!legacyCopy(text)) throw new Error(tr("复制失败", "Copy failed"));
       }
     } else if (!legacyCopy(text)) {
-      throw new Error("复制失败");
+      throw new Error(tr("复制失败", "Copy failed"));
     }
     // `null` = 调用方自己在按钮上给了反馈（变成对勾），不用再弹一条 toast。
     if (okMessage !== null) toastOk(okMessage);

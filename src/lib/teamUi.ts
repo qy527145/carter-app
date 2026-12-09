@@ -5,6 +5,7 @@
 // 在列表里是橙色、在抽屉里是蓝色」—— 那不叫设计，那叫没设计。
 
 import type { TeamEvent, TeamGoal, TeamMember, TeamPeople, TeamTask, TeamTodo } from "./api";
+import { tr } from "./i18nContext";
 import { formatContext, type PromptContext } from "./promptContext";
 
 /**
@@ -24,15 +25,24 @@ export function taskCard(
     // 身份用任务 id，不用正文：正文里有「当前状态」，任务一推进就会变。
     ref: t.id,
     title: t.title,
-    body:
+    body: tr(
       `接着做这个任务：\n\n` +
-      `- 任务：${t.title}\n` +
-      `- 任务 id：${t.id}\n` +
-      `- 所属目标：${t.goal_title}（${t.goal_id}）\n` +
-      `- 当前状态：${t.status_label}\n` +
-      (t.blocked_reason ? `- 受阻原因：${t.blocked_reason}\n` : "") +
-      (t.waiting_on > 0 ? `- 还有 ${t.waiting_on} 个前置没完成\n` : "") +
-      `\n先看一眼任务的具体要求（acceptance 里写了验收标准），再动手。`,
+        `- 任务：${t.title}\n` +
+        `- 任务 id：${t.id}\n` +
+        `- 所属目标：${t.goal_title}（${t.goal_id}）\n` +
+        `- 当前状态：${t.status_label}\n` +
+        (t.blocked_reason ? `- 受阻原因：${t.blocked_reason}\n` : "") +
+        (t.waiting_on > 0 ? `- 还有 ${t.waiting_on} 个前置没完成\n` : "") +
+        `\n先看一眼任务的具体要求（acceptance 里写了验收标准），再动手。`,
+      `Continue with this task:\n\n` +
+        `- Task: ${t.title}\n` +
+        `- Task id: ${t.id}\n` +
+        `- Goal: ${t.goal_title} (${t.goal_id})\n` +
+        `- Status: ${t.status_label}\n` +
+        (t.blocked_reason ? `- Blocked: ${t.blocked_reason}\n` : "") +
+        (t.waiting_on > 0 ? `- ${t.waiting_on} prerequisites not done yet\n` : "") +
+        `\nRead the task's requirements first (acceptance holds the acceptance criteria), then start.`,
+    ),
   };
 }
 
@@ -58,17 +68,29 @@ export function taskHandoff(goal: TeamGoal, task: TeamTask): string {
 export function newBoardHandoff(boards: { title: string }[]): string {
   return formatContext({
     kind: "board",
-    title: "新建看板",
-    body:
+    title: tr("新建看板", "New board"),
+    body: tr(
       `帮我建一块看板。\n\n` +
-      (boards.length > 0
-        ? `目前已经有 ${boards.length} 块：${boards
-            .slice(0, 5)
-            .map((b) => `「${b.title}」`)
-            .join("、")}${boards.length > 5 ? " 等" : ""}，新建的要和它们不重复。\n`
-        : "") +
-      `\n先用 board_list 看一眼现有的，再想清楚这一块要回答什么问题，然后 board_new 建出来。` +
-      `\n内容我在这条消息里补：要回顾哪一段、想看清什么。`,
+        (boards.length > 0
+          ? `目前已经有 ${boards.length} 块：${boards
+              .slice(0, 5)
+              .map((b) => `「${b.title}」`)
+              .join("、")}${boards.length > 5 ? " 等" : ""}，新建的要和它们不重复。\n`
+          : "") +
+        `\n先用 board_list 看一眼现有的，再想清楚这一块要回答什么问题，然后 board_new 建出来。` +
+        `\n内容我在这条消息里补：要回顾哪一段、想看清什么。`,
+      `Create a board for me.\n\n` +
+        (boards.length > 0
+          ? `There are already ${boards.length}: ${boards
+              .slice(0, 5)
+              .map((b) => `“${b.title}”`)
+              .join(
+                ", ",
+              )}${boards.length > 5 ? " and more" : ""}; the new one should not overlap.\n`
+          : "") +
+        `\nLook at the existing ones with board_list first, decide what question this board answers, then create it with board_new.` +
+        `\nI will fill in the content in this message: which period to review, what I want to see clearly.`,
+    ),
   });
 }
 
@@ -76,11 +98,15 @@ export function newBoardHandoff(boards: { title: string }[]): string {
 export function newGoalHandoff(): string {
   return formatContext({
     kind: "goal",
-    title: "新建目标",
-    body:
+    title: tr("新建目标", "New goal"),
+    body: tr(
       `帮我在团队目录里建一个目标。\n\n` +
-      `先把要做成什么说清楚（我在这条消息里补），再拆成任务、理好依赖。` +
-      `\n任务要具体到「谁做完算完」，验收标准写进 acceptance。`,
+        `先把要做成什么说清楚（我在这条消息里补），再拆成任务、理好依赖。` +
+        `\n任务要具体到「谁做完算完」，验收标准写进 acceptance。`,
+      `Create a goal in the team directory for me.\n\n` +
+        `First spell out what "done" looks like (I will fill it in this message), then break it into tasks and wire up dependencies.` +
+        `\nTasks must be specific about who finishing means done; put acceptance criteria in acceptance.`,
+    ),
   });
 }
 
@@ -93,19 +119,31 @@ export function statusTone(status: string): {
   switch (status) {
     case "doing":
     case "active":
-      return { fg: "var(--tone-blue)", bg: "var(--tone-blue-soft)", label: "进行中" };
+      return {
+        fg: "var(--tone-blue)",
+        bg: "var(--tone-blue-soft)",
+        label: tr("进行中", "In progress"),
+      };
     case "blocked":
-      return { fg: "var(--tone-orange)", bg: "var(--tone-orange-soft)", label: "受阻" };
+      return {
+        fg: "var(--tone-orange)",
+        bg: "var(--tone-orange-soft)",
+        label: tr("受阻", "Blocked"),
+      };
     case "done":
-      return { fg: "var(--tone-green)", bg: "var(--tone-green-soft)", label: "已完成" };
+      return { fg: "var(--tone-green)", bg: "var(--tone-green-soft)", label: tr("已完成", "Done") };
     case "dropped":
-      return { fg: "var(--text-dim)", bg: "var(--bubble)", label: "已放弃" };
+      return { fg: "var(--text-dim)", bg: "var(--bubble)", label: tr("已放弃", "Dropped") };
     case "archived":
-      return { fg: "var(--text-dim)", bg: "var(--bubble)", label: "已归档" };
+      return { fg: "var(--text-dim)", bg: "var(--bubble)", label: tr("已归档", "Archived") };
     case "paused":
-      return { fg: "var(--tone-violet)", bg: "var(--tone-violet-soft)", label: "搁置" };
+      return {
+        fg: "var(--tone-violet)",
+        bg: "var(--tone-violet-soft)",
+        label: tr("搁置", "On hold"),
+      };
     default:
-      return { fg: "var(--text-dim)", bg: "var(--bubble)", label: "待办" };
+      return { fg: "var(--text-dim)", bg: "var(--bubble)", label: tr("待办", "To do") };
   }
 }
 
@@ -160,17 +198,17 @@ export function avatarHue(identity: string | null | undefined): number {
 export function since(ms: number | null | undefined, now = Date.now()): string {
   if (!ms) return "";
   const d = now - ms;
-  if (d < 0) return "刚刚";
+  if (d < 0) return tr("刚刚", "just now");
   const min = Math.floor(d / 60_000);
-  if (min < 1) return "刚刚";
-  if (min < 60) return `${min} 分钟前`;
+  if (min < 1) return tr("刚刚", "just now");
+  if (min < 60) return tr(`${min} 分钟前`, `${min} min ago`);
   const h = Math.floor(min / 60);
-  if (h < 24) return `${h} 小时前`;
+  if (h < 24) return tr(`${h} 小时前`, `${h} h ago`);
   const days = Math.floor(h / 24);
-  if (days < 30) return `${days} 天前`;
+  if (days < 30) return tr(`${days} 天前`, `${days} d ago`);
   const months = Math.floor(days / 30);
-  if (months < 12) return `${months} 个月前`;
-  return `${Math.floor(months / 12)} 年前`;
+  if (months < 12) return tr(`${months} 个月前`, `${months} mo ago`);
+  return tr(`${Math.floor(months / 12)} 年前`, `${Math.floor(months / 12)} y ago`);
 }
 
 /**
@@ -378,17 +416,17 @@ export function eventVerb(kind: string): string {
   return (
     (
       {
-        comment: "评论",
-        mention: "提到",
-        broadcast: "广播",
-        request: "请求",
-        assign: "指派",
-        handoff: "转交",
-        claim: "认领",
-        release: "释放",
-        join: "加入了团队",
-        note: "更新进展",
-        sync: "同步",
+        comment: tr("评论", "commented"),
+        mention: tr("提到", "mentioned"),
+        broadcast: tr("广播", "broadcast"),
+        request: tr("请求", "requested"),
+        assign: tr("指派", "assigned"),
+        handoff: tr("转交", "handed off"),
+        claim: tr("认领", "claimed"),
+        release: tr("释放", "released"),
+        join: tr("加入了团队", "joined the team"),
+        note: tr("更新进展", "updated progress"),
+        sync: tr("同步", "synced"),
       } as Record<string, string>
     )[kind] ?? kind
   );

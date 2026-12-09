@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+
+import { tr } from "../i18nContext";
 import type { BlockView, MessageView, UsageView } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -57,15 +59,15 @@ export type ExchangeRecord = {
   total_ms: number | null;
 };
 
-/** 用途的中文标签；主对话不显示标签（默认情形，标出来只是噪声）。 */
+/** 用途的界面标签；主对话不显示标签（默认情形，标出来只是噪声）。 */
 export function purposeLabel(raw: string | null | undefined): string | null {
   switch (raw) {
     case "compaction":
-      return "压缩";
+      return tr("压缩", "Compaction");
     case "title":
-      return "标题";
+      return tr("标题", "Title");
     case "subagent":
-      return "子 agent";
+      return tr("子 agent", "Subagent");
     default:
       return null;
   }

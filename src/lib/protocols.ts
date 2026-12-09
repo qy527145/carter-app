@@ -86,7 +86,7 @@ export const KIND_ALIASES: ProtocolPreset[] = [
   },
   {
     kind: "gemini",
-    label: "Google Gemini（OpenAI 兼容端点）",
+    label: tr("Google Gemini（OpenAI 兼容端点）", "Google Gemini (OpenAI-compatible endpoint)"),
     protocol: "openai_chat",
     defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     serverTools: [],
@@ -110,7 +110,7 @@ export const KIND_ALIASES: ProtocolPreset[] = [
   },
   {
     kind: "ollama",
-    label: "Ollama（本地）",
+    label: tr("Ollama（本地）", "Ollama (local)"),
     protocol: "openai_chat",
     defaultBaseUrl: "http://localhost:11434/v1",
     serverTools: [],
@@ -118,13 +118,17 @@ export const KIND_ALIASES: ProtocolPreset[] = [
   },
 ];
 
+import { tr } from "./i18nContext";
+
 export function presetFor(kind: string): ProtocolPreset | undefined {
   return PROTOCOLS.find((p) => p.kind === kind) ?? KIND_ALIASES.find((p) => p.kind === kind);
 }
 
 /** 用户填的 kind 不认识时的兜底说明。 */
-export const UNKNOWN_PROTOCOL_HINT =
-  "carter 不认识这个 Kind，会按 OpenAI Chat Completions 处理，并且必须自己填 Base URL。";
+export const UNKNOWN_PROTOCOL_HINT = tr(
+  "carter 不认识这个 Kind，会按 OpenAI Chat Completions 处理，并且必须自己填 Base URL。",
+  "carter does not recognise this kind; it falls back to OpenAI Chat Completions and you must set the Base URL yourself.",
+);
 
 /**
  * `default_reasoning` 在配置里可以是裸字符串（`"medium"`），也可以是
@@ -141,7 +145,7 @@ export function reasoningIsCustom(v: unknown): boolean {
 }
 
 export function reasoningDisplay(v: unknown): string {
-  if (v == null) return "（未指定）";
+  if (v == null) return tr("（未指定）", "(not set)");
   if (typeof v === "string") return v;
   return JSON.stringify(v);
 }

@@ -5,14 +5,15 @@
 // `assistant/decision.rs::Config::endpoint` 保持一致；摘要只读设置，不调接口。
 
 import type { AppSettings, AssistantSettings, JudgeEngine, ModelRow } from "./api";
+import { tr } from "./i18nContext";
 import { displayName } from "./modelLabel";
 
 /** Jev 的默认模型名，与 core 的 `decision::DEFAULT_MODEL` 一致。 */
 export const DECISION_MODEL_DEFAULT = "decision-model-preview";
 
 export const ENGINE_LABEL: Record<JudgeEngine, string> = {
-  llm: "大语言模型",
-  jev: "Jev 决策模型",
+  llm: tr("大语言模型", "LLM"),
+  jev: tr("Jev 决策模型", "Jev decision model"),
 };
 
 /**
@@ -40,9 +41,9 @@ export function llmChoiceLabel(
   models: ModelRow[],
 ): string {
   const raw = settings.eval_model?.trim() ?? "";
-  if (!raw) return "默认（副模型）";
-  if (raw === "@main") return "主模型";
-  if (raw === "@fast") return "副模型";
+  if (!raw) return tr("默认（副模型）", "Default (fast model)");
+  if (raw === "@main") return tr("主模型", "Main model");
+  if (raw === "@fast") return tr("副模型", "Fast model");
   return displayName(raw, models);
 }
 
@@ -67,7 +68,7 @@ export function engineState(
     return { blocked: false, text: llmChoiceLabel(settings, models) };
   }
   if (!jevConfigured(app)) {
-    return { blocked: true, text: "还没填接口地址" };
+    return { blocked: true, text: tr("还没填接口地址", "No endpoint set yet") };
   }
   return {
     blocked: false,

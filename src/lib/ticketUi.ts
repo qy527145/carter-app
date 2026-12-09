@@ -9,22 +9,23 @@
 // 编号只留在面板那一侧。
 
 import type { TicketStatus } from "./api";
+import { tr } from "./i18nContext";
 
 export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
-  queued: "排队中",
-  working: "进行中",
-  verifying: "验证中",
-  rework: "需补证据",
-  ready: "待查看",
-  blocked: "受阻",
-  failed: "失败",
-  needs_decision: "待值守判断",
-  needs_user: "等你拍板",
-  unreported: "跑完未汇报",
-  waiting: "等回复",
-  dropped: "无需处理",
-  done: "已完成",
-  stopped: "已叫停",
+  queued: tr("排队中", "Queued"),
+  working: tr("进行中", "In progress"),
+  verifying: tr("验证中", "Verifying"),
+  rework: tr("需补证据", "More evidence needed"),
+  ready: tr("待查看", "Ready to review"),
+  blocked: tr("受阻", "Blocked"),
+  failed: tr("失败", "Failed"),
+  needs_decision: tr("待值守判断", "Awaiting judgement"),
+  needs_user: tr("等你拍板", "Waiting on you"),
+  unreported: tr("跑完未汇报", "Ran without reporting"),
+  waiting: tr("等回复", "Awaiting reply"),
+  dropped: tr("无需处理", "No action needed"),
+  done: tr("已完成", "Done"),
+  stopped: tr("已叫停", "Stopped"),
 };
 
 export type TicketTone = "blue" | "green" | "orange" | "violet" | "pink";
@@ -72,5 +73,8 @@ export function ticketLive(status: TicketStatus): boolean {
 
 /** 侧栏与对话头部那枚标记上的一句话。 */
 export function ticketMarkTitle(status: TicketStatus): string {
-  return `工单对话 · ${TICKET_STATUS_LABEL[status]}`;
+  return tr(
+    `工单对话 · ${TICKET_STATUS_LABEL[status]}`,
+    `Ticket chat · ${TICKET_STATUS_LABEL[status]}`,
+  );
 }

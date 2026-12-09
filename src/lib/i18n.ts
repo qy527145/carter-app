@@ -25,9 +25,10 @@
 
 import { useCallback } from "react";
 import { useStore } from "../store";
+import { bindLocale, type Locale } from "./i18nContext";
 
 export const LOCALES = ["zh", "en"] as const;
-export type Locale = (typeof LOCALES)[number];
+export type { Locale };
 
 /** `[中文, English]`。key 用点号分段，按界面区域分组。 */
 const DICT: Record<string, readonly [string, string]> = {
@@ -1396,9 +1397,10 @@ export function t(
   );
 }
 
-/** 组件里用：跟随设置变化重新渲染。 */
+/** 组件里用：跟随设置变化重新渲染。同时把语言同步给 `lib/` 底下的纯函数。 */
 export function useT() {
   const locale = useStore((s) => currentLocale(s.settings));
+
   return useCallback(
     (key: string, vars?: Record<string, string | number>, fallback?: string) =>
       t(locale, key, vars, fallback),
@@ -1410,3 +1412,6 @@ export function useT() {
 export function tNow(key: string, fallback?: string): string {
   return t(currentLocale(useStore.getState().settings), key, undefined, fallback);
 }
+
+// `lib/` 底下的纯函数取语言用（见 `i18nContext.ts`）。
+bindLocale(() => currentLocale(useStore.getState().settings));

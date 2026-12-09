@@ -6,6 +6,8 @@
 
 import { create } from "zustand";
 
+import { tr } from "./i18nContext";
+
 export type ToastKind = "info" | "warn" | "error";
 
 export type Toast = {
@@ -105,7 +107,7 @@ export const useToastStore = create<ToastStore>((set, get) => ({
 /** 命令里最常用的那个：把 `unknown` 错误转成一句人话推出去。 */
 export function toastError(e: unknown): void {
   const message = typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-  useToastStore.getState().push(message || "操作失败", "error");
+  useToastStore.getState().push(message || tr("操作失败", "Something went wrong"), "error");
 }
 
 export function toastOk(message: string): void {

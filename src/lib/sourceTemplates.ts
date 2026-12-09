@@ -7,6 +7,8 @@
 //
 // 与「交给卡特」同一套飞入动效：卡片从按下的地方飞进输入框，人知道东西到哪儿去了。
 
+import { activeLocale } from "./i18nContext";
+
 export type SourceTemplate = {
   id: string;
   name: string;
@@ -16,7 +18,15 @@ export type SourceTemplate = {
   prompt: string;
 };
 
-export const SOURCE_TEMPLATES: SourceTemplate[] = [
+/**
+ * 模板文案。
+ *
+ * 提示词是**摆进输入框给模型看的话**，所以也跟着界面语言走：英文界面里写中文，
+ * 用户先得在框里翻译一遍才能改。工具名（board_new、assistant_source_save）与
+ * 命令不动 —— 那些是协议的一部分。
+ */
+
+const ZH_TEMPLATES: SourceTemplate[] = [
   {
     id: "dingtalk",
     name: "钉钉重要消息",
@@ -58,3 +68,49 @@ export const SOURCE_TEMPLATES: SourceTemplate[] = [
 名字用「待我评审的 PR」，每 15 分钟检查一次。先给我看命令和几行真实输出，我确认后再用 assistant_source_save 存下来。`,
   },
 ];
+
+const EN_TEMPLATES: SourceTemplate[] = [
+  {
+    id: "dingtalk",
+    name: "Important DingTalk messages",
+    blurb: "@mentions, urgent, private chats awaiting a reply, todos assigned to me",
+    prompt: `Add an observation source that watches DingTalk for important messages.
+
+First use dws to look at the groups I am in and my recent chats, and decide which messages count as "needs my attention": @mentions, urgent / DING, private chats waiting on my reply, and todos assigned to me. Then turn that into a command that can run repeatedly and prints one item per line (group / sender / summary / time).
+
+Name it "Important DingTalk messages" and check every 5 minutes. Show me the command and a few lines of real output first; once I confirm, save it with assistant_source_save.`,
+  },
+  {
+    id: "github",
+    name: "GitHub notifications",
+    blurb: "Mentions, review requests, assignments, CI failures",
+    prompt: `Add an observation source that watches GitHub for notifications addressed to me.
+
+First run gh api notifications to see what the output looks like, then turn it into a command that prints one item per line (repo, type, title, reason, time), keeping only what needs my action (mention / review_requested / assigned / ci_activity).
+
+Name it "GitHub notifications" and check every 5 minutes. Show me the command and a few lines of real output first; once I confirm, save it with assistant_source_save.`,
+  },
+  {
+    id: "ci",
+    name: "Main branch CI failures",
+    blurb: "The latest failed pipeline on the main branch",
+    prompt: `Add an observation source that watches for CI failures on the main branch.
+
+Use gh run list to find recent failures on main and print one item per line (run id, failed workflow, title, time). Only failures — do not report successes or in-progress runs.
+
+Name it "Main branch CI failures" and check every 10 minutes. Show me the command and a few lines of real output first; once I confirm, save it with assistant_source_save.`,
+  },
+  {
+    id: "review",
+    name: "PRs awaiting my review",
+    blurb: "Open PRs with a review request pointing at me",
+    prompt: `Add an observation source that watches for PRs awaiting my review.
+
+Use gh search prs --review-requested=@me to find the open ones and print one item per line (repo#number, title, updated time). Do not report PRs I already reviewed or that were merged.
+
+Name it "PRs awaiting my review" and check every 15 minutes. Show me the command and a few lines of real output first; once I confirm, save it with assistant_source_save.`,
+  },
+];
+
+export const SOURCE_TEMPLATES: SourceTemplate[] =
+  activeLocale() === "zh" ? ZH_TEMPLATES : EN_TEMPLATES;

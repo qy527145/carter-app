@@ -16,6 +16,7 @@
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
 import { listModels, type ModelRow } from "./api";
+import { tr } from "./i18nContext";
 
 /** 引用拆成渠道与块名。没有 `/` 时整串当块名（老配置里可能是裸名字）。 */
 export function splitRef(reference: string): { channel: string; name: string } {
@@ -59,10 +60,11 @@ export function displayName(reference: string, models: ModelRow[]): string {
 export function modelTitle(reference: string, models: ModelRow[]): string {
   const display = displayName(reference, models);
   const row = rowOf(models, reference);
-  const lines = [row ? `模型引用：${reference}` : display];
+  const refLabel = tr("模型引用", "Reference");
+  const lines = [row ? `${refLabel}：${reference}` : display];
   const api = row?.api_name ?? splitRef(reference).name;
-  if (api && api !== display) lines.push(`实际请求：${api}`);
-  if (row?.meta) lines.push(`元数据：${row.meta}`);
+  if (api && api !== display) lines.push(`${tr("实际请求", "Upstream")}：${api}`);
+  if (row?.meta) lines.push(`${tr("元数据", "Metadata")}：${row.meta}`);
   return lines.join("\n");
 }
 

@@ -7,6 +7,7 @@
 // `ScriptProcessorNode` 已不推荐，但各 WebView 都还支持，省掉单独一个 worklet
 // 文件；真被移除时再换 `AudioWorklet`。
 
+import { tr } from "../i18nContext";
 import { toWav } from "./audio";
 import { Segmenter } from "./segmenter";
 
@@ -37,7 +38,12 @@ export type Recorder = {
  */
 export async function startRecording(opts: RecorderOptions = {}): Promise<Recorder> {
   if (!navigator.mediaDevices?.getUserMedia) {
-    throw new Error("这个环境不支持录音（没有麦克风接口）");
+    throw new Error(
+      tr(
+        "这个环境不支持录音（没有麦克风接口）",
+        "Recording is not supported here (no microphone API)",
+      ),
+    );
   }
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {

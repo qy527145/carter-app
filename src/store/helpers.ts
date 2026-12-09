@@ -13,6 +13,7 @@ import type {
   TurnTime,
   UsageView,
 } from "../lib/api";
+import { tr } from "../lib/i18nContext";
 import type { Conv, Item, ToolItem, Turn } from "../store";
 
 /** 单条工具输出在界面上最多保留的字符数 —— 一条刷屏的构建日志不该把对话卡死。 */
@@ -393,7 +394,9 @@ export function reduceConv(c: Conv, e: SessionEvent, sessionId?: string): Partia
       //
       // 摘要那条消息由 `historyToTurns` 标出来（续接时同样要认得出），这里只补一句
       // 前后对比放进提示条。
-      const what = e.auto ? "上下文接近上限，已自动压缩" : "上下文已压缩";
+      const what = e.auto
+        ? tr("上下文接近上限，已自动压缩", "Context near limit; auto-compacted")
+        : tr("上下文已压缩", "Context compacted");
       return {
         turns: historyToTurns(e.history, e.prompts),
         changed: changedRecord(e.changes),
@@ -401,7 +404,10 @@ export function reduceConv(c: Conv, e: SessionEvent, sessionId?: string): Partia
         changesSkip: 0,
         times: timesRecord(e.times),
         compacting: false,
-        notice: `${what}（${e.tier} 摘要）：历史约 ${e.before.toLocaleString()} → ${e.after.toLocaleString()} tokens`,
+        notice: tr(
+          `${what}（${e.tier} 摘要）：历史约 ${e.before.toLocaleString()} → ${e.after.toLocaleString()} tokens`,
+          `${what} (${e.tier} summary): history about ${e.before.toLocaleString()} → ${e.after.toLocaleString()} tokens`,
+        ),
       };
     }
     case "notice":
@@ -564,7 +570,10 @@ export function historyToTurns(history: MessageView[], prompts: TurnPrompt[] = [
       items.unshift({
         kind: "note",
         cursor: true,
-        text: "较早的对话已压缩成下面这段摘要，模型从这里看起",
+        text: tr(
+          "较早的对话已压缩成下面这段摘要，模型从这里看起",
+          "Earlier turns were compacted into the summary below; the model reads from here",
+        ),
       });
     }
     if (items.length) {

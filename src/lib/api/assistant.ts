@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+
+import { activeLocale, tr } from "../i18nContext";
 import type { MessageView } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -65,8 +67,15 @@ export type AssistantSettings = {
   daily_cost_usd: number;
 };
 
-/** 秘书的默认名字，与 core 的 `assistant::DEFAULT_NAME` 一致。 */
-export const DEFAULT_SECRETARY_NAME = "卡特";
+/**
+ * 秘书的默认名字，与 core 的 `assistant::DEFAULT_NAME` 一致。
+ *
+ * 只有中文名叫「卡特」—— 英文界面里叫「Carter」。用户改过名字就按改过的来，
+ * 这只是没改过时的回退（见 `lib/secretaryName.ts`）。
+ */
+export function defaultSecretaryName(): string {
+  return activeLocale() === "en" ? "Carter" : "卡特";
+}
 
 /** 秘书工作流里的一条。与 `assistant/feed.rs` 一一对应。 */
 export type FeedKind =
@@ -246,21 +255,22 @@ export type ActionClass =
   | "delete_files"
   | "spend_money";
 
+/** 动作类 → 界面称呼。取一次放在常量里，切换语言后重新载入即跟着变。 */
 export const ACTION_CLASS_LABEL: Record<ActionClass, string> = {
-  edit_code: "改代码",
-  run_checks: "跑检查",
-  retry: "重试",
-  adjust_plan: "调整方案",
-  inspect: "查看",
-  add_dependency: "加依赖",
-  change_public_api: "改公共接口",
-  config_write: "改配置",
-  push: "推送",
-  open_pr: "开 PR",
-  comment_external: "对外评论",
-  send_message: "对外发消息",
-  delete_files: "删除文件",
-  spend_money: "花钱",
+  edit_code: tr("改代码", "Edit code"),
+  run_checks: tr("跑检查", "Run checks"),
+  retry: tr("重试", "Retry"),
+  adjust_plan: tr("调整方案", "Adjust plan"),
+  inspect: tr("查看", "Inspect"),
+  add_dependency: tr("加依赖", "Add dependency"),
+  change_public_api: tr("改公共接口", "Change public API"),
+  config_write: tr("改配置", "Write config"),
+  push: tr("推送", "Push"),
+  open_pr: tr("开 PR", "Open PR"),
+  comment_external: tr("对外评论", "Comment externally"),
+  send_message: tr("对外发消息", "Send external message"),
+  delete_files: tr("删除文件", "Delete files"),
+  spend_money: tr("花钱", "Spend money"),
 };
 
 /**

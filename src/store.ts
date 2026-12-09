@@ -48,6 +48,7 @@ import type {
   TurnTime,
   UsageView,
 } from "./lib/api";
+import { tr } from "./lib/i18nContext";
 import { contextKey, type PromptContext } from "./lib/promptContext";
 
 export {
@@ -582,7 +583,7 @@ export function withCurrent(
     {
       id: cur.id,
       // 与顶部标题一致地显示成「新对话」（真名由第一轮的自动标题补上）。
-      title: "新对话",
+      title: tr("新对话", "New chat"),
       model: cur.model,
       cwd: cur.cwd,
       created_at: Date.now(),

@@ -5,14 +5,15 @@
 // 与 `ticketUi.ts` 同一个理由，只放显示逻辑，不碰调接口。
 
 import type { AssistantDecision, Verdict } from "./api";
+import { tr } from "./i18nContext";
 import type { TicketTone } from "./ticketUi";
 
 export const VERDICT_LABEL: Record<Verdict, string> = {
-  accept: "已接单",
-  would_accept: "本来会接",
-  attach: "送进工单",
-  ignore: "不用管",
-  unavailable: "评估失败",
+  accept: tr("已接单", "Accepted"),
+  would_accept: tr("本来会接", "Would accept"),
+  attach: tr("送进工单", "Attached"),
+  ignore: tr("不用管", "Ignored"),
+  unavailable: tr("评估失败", "Evaluation failed"),
 };
 
 export function verdictTone(v: Verdict): TicketTone | undefined {
@@ -50,15 +51,18 @@ export function isIdleDecision(d: AssistantDecision): boolean {
 export type DecisionFilter = "all" | "accept" | "attach" | "ignore" | "failed" | "idle";
 
 export const DECISION_FILTERS: { id: DecisionFilter; label: string }[] = [
-  { id: "all", label: "全部" },
-  { id: "accept", label: "接单" },
-  { id: "attach", label: "转给工单" },
-  { id: "ignore", label: "不用管" },
-  { id: "failed", label: "判断失败" },
+  { id: "all", label: tr("全部", "All") },
+  { id: "accept", label: tr("接单", "Accept") },
+  { id: "attach", label: tr("转给工单", "To ticket") },
+  { id: "ignore", label: tr("不用管", "Ignored") },
+  { id: "failed", label: tr("判断失败", "Failed") },
 ];
 
 /** 空转单独一档：默认不混进「全部」，首次使用不会被几十条「没有规则」刷屏。 */
-export const IDLE_FILTER: { id: DecisionFilter; label: string } = { id: "idle", label: "空转" };
+export const IDLE_FILTER: { id: DecisionFilter; label: string } = {
+  id: "idle",
+  label: tr("空转", "Idle"),
+};
 
 function matchesFilter(d: AssistantDecision, filter: DecisionFilter): boolean {
   switch (filter) {
