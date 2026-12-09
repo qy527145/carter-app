@@ -1,5 +1,6 @@
 import { ChevronRight, Eraser, FileText, Pencil } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useT } from "../../lib/i18n";
 import { clearChanges } from "../../lib/sessionOps";
 import type { Item, Turn } from "../../store";
 import { FilePreviewModal } from "../FilePreview";
@@ -138,6 +139,7 @@ export function ChangesPanel({
   skip: number;
   cwd: string;
 }) {
+  const t = useT();
   // 点开的是**现在磁盘上的内容**与「起点以来的 diff」，不是某一轮的历史快照。
   const [preview, setPreview] = useState<string | null>(null);
   // 默认折叠：长任务可能一次改几十上百个文件，整张清单常驻底栏会把输入框顶走。
@@ -148,9 +150,9 @@ export function ChangesPanel({
   );
   if (!sessionId || files.length === 0) return null;
   const label: Record<ChangedFile["kind"], string> = {
-    write: "写入",
-    edit: "修改",
-    other: "变更",
+    write: t("changes.kind.write"),
+    edit: t("changes.kind.edit"),
+    other: t("changes.kind.other"),
   };
   return (
     <div className="shrink-0 px-4 pt-2">
@@ -158,14 +160,14 @@ export function ChangesPanel({
         <div className="flex items-center gap-2">
           <button
             onClick={() => setExpanded((o) => !o)}
-            title={expanded ? "折叠变更" : "展开变更"}
+            title={expanded ? t("changes.collapse") : t("changes.expand")}
             className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left text-xs text-dim transition-colors hover:text-ink"
           >
             <ChevronRight
               size={12}
               className={`shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
             />
-            <span className="shrink-0 tabular-nums">变更 {files.length} 个文件</span>
+            <span className="shrink-0 tabular-nums">{t("changes.count", { n: files.length })}</span>
             {/* 折起来时这一行要能说明里头是什么，否则只有个数等于什么都没说。 */}
             {!expanded && (
               <span className="mono min-w-0 flex-1 truncate text-dim/70">
@@ -178,7 +180,7 @@ export function ChangesPanel({
             )}
           </button>
           <IconButton
-            title="清空：从现在起重新统计变更（不动文件）"
+            title={t("changes.clearTip")}
             onClick={() => {
               setExpanded(false);
               clearChanges(sessionId);
@@ -194,7 +196,7 @@ export function ChangesPanel({
               <li key={f.path} className="min-w-0">
                 <button
                   onClick={() => setPreview(f.path)}
-                  title={`预览 ${f.path}`}
+                  title={t("changes.preview", { path: f.path })}
                   className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-elevated"
                 >
                   <Glyph

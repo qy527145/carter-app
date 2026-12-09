@@ -1073,6 +1073,17 @@ const DICT: Record<string, readonly [string, string]> = {
   "sessions.dirs": ["{n} 个目录", "{n} directories"],
   "sessions.current": ["当前", "Current"],
   "sessions.refresh": ["刷新", "Refresh"],
+  "changes.kind.write": ["写入", "Written"],
+  "changes.kind.edit": ["修改", "Edited"],
+  "changes.kind.other": ["变更", "Changed"],
+  "changes.collapse": ["折叠变更", "Collapse changes"],
+  "changes.expand": ["展开变更", "Expand changes"],
+  "changes.count": ["变更 {n} 个文件", "{n} files changed"],
+  "changes.clearTip": [
+    "清空：从现在起重新统计变更（不动文件）",
+    "Clear: recount changes from now on (files untouched)",
+  ],
+  "changes.preview": ["预览 {path}", "Preview {path}"],
   "changes.intro": [
     "输入框上方的变更条会汇总「到目前为止改了哪些文件」（可随时清空、重新统计）。这份清单来自对工作目录的文件系统监听，不是解析模型调用的参数 —— 所以 bash、脚本、子进程的写入都算在内。下面配置的是清单不看哪些文件；点开清单里的文件还能看到改动 diff。",
     "The change bar above the composer summarizes which files have changed so far (clear and recount at any time). It comes from watching the working directory, not from parsing model calls — writes by bash, scripts and subprocesses all count. Below you configure which files it ignores; clicking a file shows its diff.",
