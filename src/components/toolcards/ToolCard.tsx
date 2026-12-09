@@ -56,8 +56,8 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-
 import { type AgentRun, sendCommand } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 import { openSession } from "../../lib/sessionOps";
 import { toastError } from "../../lib/toast";
 import { type Item, useStore } from "../../store";
@@ -313,19 +313,25 @@ function BashCard({ item }: { item: ToolItem }) {
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => act("interrupt")}
-              title="只结束这条命令；模型会拿到「已中断」的结果继续往下走"
+              title={tr(
+                "只结束这条命令；模型会拿到「已中断」的结果继续往下走",
+                'End only this command; the model gets an "interrupted" result and continues',
+              )}
               className="inline-flex items-center gap-1 rounded bg-bubble px-1.5 py-0.5 text-[11px] text-dim transition-colors hover:text-[var(--danger)]"
             >
               <Square size={10} />
-              中断命令
+              {tr("中断命令", "Interrupt")}
             </button>
             <button
               onClick={() => act("background")}
-              title="命令继续跑，工具立刻返回 shell_id；命令结束时会自动通知模型"
+              title={tr(
+                "命令继续跑，工具立刻返回 shell_id；命令结束时会自动通知模型",
+                "The command keeps running; the tool returns a shell_id immediately and the model is notified when it finishes",
+              )}
               className="inline-flex items-center gap-1 rounded bg-bubble px-1.5 py-0.5 text-[11px] text-dim transition-colors hover:text-tone-blue"
             >
               <ArrowDownToLine size={10} />
-              转后台
+              {tr("转后台", "Background")}
             </button>
           </div>
         ) : undefined
@@ -337,7 +343,7 @@ function BashCard({ item }: { item: ToolItem }) {
     >
       {/* 输入、输出各占一段、中间一条分隔线：合在一起的话，长命令折行后
           和输出的第一行挨着，分不清哪里是命令哪里是结果。 */}
-      <Section label="输入">
+      <Section label={tr("输入", "Input")}>
         <div className="mono flex gap-2 text-[11px]">
           <span className="shrink-0 select-none text-dim">$</span>
           <span className="min-w-0 whitespace-pre-wrap break-all text-ink">{command}</span>
@@ -345,10 +351,12 @@ function BashCard({ item }: { item: ToolItem }) {
       </Section>
       <div className="-mx-3 my-2 border-t border-edge" />
       <Section
-        label="输出"
+        label={tr("输出", "Output")}
         extra={
           parsed?.code != null && !r?.ok ? (
-            <span className="text-[var(--danger)]">退出码 {parsed.code}</span>
+            <span className="text-[var(--danger)]">
+              {tr(`退出码 ${parsed.code}`, `Exit code ${parsed.code}`)}
+            </span>
           ) : undefined
         }
       >
@@ -356,12 +364,12 @@ function BashCard({ item }: { item: ToolItem }) {
           parsed.body.trim() ? (
             <Output text={parsed.body} />
           ) : (
-            <span className="text-[11px] text-dim">（无输出）</span>
+            <span className="text-[11px] text-dim">{tr("（无输出）", "(no output)")}</span>
           )
         ) : live ? (
           <Output text={live} follow />
         ) : (
-          <span className="text-[11px] text-dim">运行中…</span>
+          <span className="text-[11px] text-dim">{tr("运行中…", "Running…")}</span>
         )}
       </Section>
     </Card>
@@ -379,14 +387,18 @@ function TodoCard({ item, isLast = true }: { item: ToolItem; isLast?: boolean })
       tone="violet"
       icon={<ListChecks size={11} />}
       title="todo_write"
-      subtitle={todos.length ? `${done}/${todos.length} 已完成` : undefined}
+      subtitle={
+        todos.length
+          ? tr(`${done}/${todos.length} 已完成`, `${done}/${todos.length} done`)
+          : undefined
+      }
       status={<Status item={item} />}
       // 一轮里模型常调好几次 todo_write（每次都推进一步）。全部展开的话，
       // 同一份清单会在对话里重复出现好几遍 —— 只有最后一次是当下状态。
       defaultOpen={isLast}
     >
       {todos.length === 0 ? (
-        <div className="text-[11px] text-dim">（空清单）</div>
+        <div className="text-[11px] text-dim">{tr("（空清单）", "(empty list)")}</div>
       ) : (
         <ul className="space-y-1">
           {todos.map((t, i) => (
@@ -486,9 +498,14 @@ function FileCard({
       {showHtml && <HtmlFilePreview path={path} cwd={cwd} />}
       {showWritten && (
         <Section
-          label="写入的内容"
+          label={tr("写入的内容", "Written content")}
           extra={
-            <span className="tabular-nums">{content.split("\n").length.toLocaleString()} 行</span>
+            <span className="tabular-nums">
+              {tr(
+                `${content.split("\n").length.toLocaleString()} 行`,
+                `${content.split("\n").length.toLocaleString()} lines`,
+              )}
+            </span>
           }
         >
           <Output text={content} />
@@ -524,15 +541,15 @@ function EditCard({ item }: { item: ToolItem }) {
       ) : (
         <div className="space-y-1.5">
           <div className="rounded border border-[var(--error-border)] bg-[var(--error-bg)] px-2 py-1">
-            <div className="mb-0.5 text-[10px] text-dim">替换前</div>
+            <div className="mb-0.5 text-[10px] text-dim">{tr("替换前", "Before")}</div>
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-[11px] leading-relaxed text-ink">
-              {oldStr || "（空）"}
+              {oldStr || tr("（空）", "(empty)")}
             </pre>
           </div>
           <div className="rounded bg-[var(--ok)]/10 px-2 py-1">
-            <div className="mb-0.5 text-[10px] text-dim">替换后</div>
+            <div className="mb-0.5 text-[10px] text-dim">{tr("替换后", "After")}</div>
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all text-[11px] leading-relaxed text-ink">
-              {newStr || "（空）"}
+              {newStr || tr("（空）", "(empty)")}
             </pre>
           </div>
           {r && !r.ok && <ErrorLine text={r.content} />}
@@ -570,7 +587,9 @@ function SearchCard({
       status={
         <>
           {r && !empty && (
-            <span className="shrink-0 tabular-nums text-[10px] text-dim">{lines.length} 行</span>
+            <span className="shrink-0 tabular-nums text-[10px] text-dim">
+              {tr(`${lines.length} 行`, `${lines.length} lines`)}
+            </span>
           )}
           <Status item={item} />
         </>
@@ -578,7 +597,11 @@ function SearchCard({
       defaultOpen={false}
       forceOpen={r ? !r.ok : false}
     >
-      {empty ? <div className="text-[11px] text-dim">没有命中。</div> : <Output text={body} />}
+      {empty ? (
+        <div className="text-[11px] text-dim">{tr("没有命中。", "No matches.")}</div>
+      ) : (
+        <Output text={body} />
+      )}
     </Card>
   );
 }
@@ -601,7 +624,9 @@ function ReadCard({ item }: { item: ToolItem }) {
       status={
         <>
           {lineCount > 0 && (
-            <span className="shrink-0 tabular-nums text-[10px] text-dim">{lineCount} 行</span>
+            <span className="shrink-0 tabular-nums text-[10px] text-dim">
+              {tr(`${lineCount} 行`, `${lineCount} lines`)}
+            </span>
           )}
           <Status item={item} />
         </>
@@ -612,7 +637,7 @@ function ReadCard({ item }: { item: ToolItem }) {
       <div className="mono mb-1 break-all text-[11px] text-dim" title={path}>
         {path}
       </div>
-      {image && <StoredImage token={image} alt={path ? tail(path, 1) : "图片"} />}
+      {image && <StoredImage token={image} alt={path ? tail(path, 1) : tr("图片", "Image")} />}
       {body && !image && <Output text={body} />}
     </Card>
   );
@@ -645,17 +670,19 @@ function AgentCard({ item, cwd = "" }: { item: ToolItem; cwd?: string }) {
   const background = r?.ok === true && r.content.startsWith("task_id=");
   const summary = !r
     ? agents.length === 0
-      ? "派发中…"
+      ? tr("派发中…", "Dispatching…")
       : running > 0
-        ? `${running}/${agents.length} 个在跑${currentTools(agents)}`
-        : `${agents.length} 个子 agent`
+        ? tr(`${running}/${agents.length} 个在跑`, `${running}/${agents.length} running`) +
+          currentTools(agents)
+        : tr(`${agents.length} 个子 agent`, `${agents.length} subagents`)
     : background
       ? running > 0
-        ? `已转后台 · ${running} 个在跑`
-        : "已转后台 · 已结束"
+        ? tr(`已转后台 · ${running} 个在跑`, `In background · ${running} running`)
+        : tr("已转后台 · 已结束", "In background · finished")
       : agents.length > 1
-        ? `${agents.length} 个子 agent${failed ? ` · ${failed} 个失败` : ""}`
-        : (agents[0]?.description ?? "子 agent");
+        ? tr(`${agents.length} 个子 agent`, `${agents.length} subagents`) +
+          (failed ? tr(` · ${failed} 个失败`, ` · ${failed} failed`) : "")
+        : (agents[0]?.description ?? tr("子 agent", "Subagent"));
 
   return (
     <Card
@@ -666,7 +693,9 @@ function AgentCard({ item, cwd = "" }: { item: ToolItem; cwd?: string }) {
       status={
         <>
           {background && (
-            <span className="shrink-0 rounded bg-bubble px-1 py-px text-[10px] text-dim">后台</span>
+            <span className="shrink-0 rounded bg-bubble px-1 py-px text-[10px] text-dim">
+              {tr("后台", "Background")}
+            </span>
           )}
           <Status item={item} />
         </>
@@ -679,17 +708,23 @@ function AgentCard({ item, cwd = "" }: { item: ToolItem; cwd?: string }) {
       {agents.length > 0 ? (
         <AgentRows agents={agents} cwd={cwd} />
       ) : (
-        !r && <div className="text-[11px] text-dim">正在派发子 agent…</div>
+        !r && (
+          <div className="text-[11px] text-dim">
+            {tr("正在派发子 agent…", "Dispatching subagents…")}
+          </div>
+        )
       )}
       {r && !background && (
-        <Section label={agents.length > 1 ? "汇总" : "结论"}>
+        <Section label={agents.length > 1 ? tr("汇总", "Summary") : tr("结论", "Conclusion")}>
           <Output text={r.content} />
         </Section>
       )}
       {r && background && (
         <div className="mt-2 text-[11px] text-dim">
-          子 agent
-          在后台跑着，进度看输入框上方的后台任务条；全部结束后会以一条系统通知把结论送回来。
+          {tr(
+            "子 agent 在后台跑着，进度看输入框上方的后台任务条；全部结束后会以一条系统通知把结论送回来。",
+            "The subagents run in the background; watch the background bar above the composer. When all finish, a system notice brings back the conclusion.",
+          )}
         </div>
       )}
     </Card>
@@ -700,7 +735,7 @@ function AgentCard({ item, cwd = "" }: { item: ToolItem; cwd?: string }) {
 function currentTools(agents: AgentRun[]): string {
   const names = agents.filter((a) => a.status === "running" && a.tool).map((a) => a.tool);
   if (names.length === 0) return "";
-  const shown = [...new Set(names)].slice(0, 2).join("、");
+  const shown = [...new Set(names)].slice(0, 2).join(tr("、", ", "));
   return ` · ${shown}${names.length > 2 ? "…" : ""}`;
 }
 
@@ -743,11 +778,13 @@ function AgentRow({ agent: a, cwd }: { agent: AgentRun; cwd: string }) {
         )}
         {a.status !== "running" && (
           <span className={`shrink-0 text-[10px] ${failed ? "text-[var(--danger)]" : "text-dim"}`}>
-            {AGENT_STATUS_LABEL[a.status] ?? a.status}
+            {agentStatusLabel(a.status)}
           </span>
         )}
         {steps > 0 && (
-          <span className="shrink-0 tabular-nums text-[10px] text-dim">{steps} 步</span>
+          <span className="shrink-0 tabular-nums text-[10px] text-dim">
+            {tr(`${steps} 步`, `${steps} steps`)}
+          </span>
         )}
       </button>
       {/* 收起时也露一眼它在说什么：跑着的子 agent 最近两行输出，比一个转圈的点有用。 */}
@@ -762,11 +799,17 @@ function AgentRow({ agent: a, cwd }: { agent: AgentRun; cwd: string }) {
             tools.map((t) => <ToolCard key={t.callId} item={t} cwd={cwd} />)
           ) : (
             <div className="text-[11px] text-dim">
-              {a.status === "running" ? "还没调过工具（在思考）。" : "没有调过工具。"}
+              {a.status === "running"
+                ? tr("还没调过工具（在思考）。", "No tool calls yet (thinking).")
+                : tr("没有调过工具。", "No tool calls.")}
             </div>
           )}
           {a.text && (
-            <Section label={a.status === "running" ? "最近输出" : "结论"}>
+            <Section
+              label={
+                a.status === "running" ? tr("最近输出", "Latest output") : tr("结论", "Conclusion")
+              }
+            >
               <Output text={a.text} />
             </Section>
           )}
@@ -776,11 +819,18 @@ function AgentRow({ agent: a, cwd }: { agent: AgentRun; cwd: string }) {
   );
 }
 
-const AGENT_STATUS_LABEL: Record<string, string> = {
-  done: "完成",
-  failed: "失败",
-  cancelled: "已取消",
-};
+function agentStatusLabel(status: string): string {
+  switch (status) {
+    case "done":
+      return tr("完成", "Done");
+    case "failed":
+      return tr("失败", "Failed");
+    case "cancelled":
+      return tr("已取消", "Cancelled");
+    default:
+      return status;
+  }
+}
 
 /** 子 agent 状态的圆点：跑着转、成了绿、挂了红、断了灰。 */
 export function AgentDot({ status }: { status: string }) {
@@ -835,8 +885,8 @@ function PeerCard({ item }: { item: ToolItem }) {
     <Card
       tone="blue"
       icon={<MessagesSquare size={11} />}
-      title="跨会话消息"
-      subtitle={to ? `发给 ${to}` : undefined}
+      title={tr("跨会话消息", "Cross-chat message")}
+      subtitle={to ? tr(`发给 ${to}`, `To ${to}`) : undefined}
       status={<Status item={item} />}
       defaultOpen
       forceOpen={r ? !r.ok : false}
@@ -848,7 +898,7 @@ function PeerCard({ item }: { item: ToolItem }) {
           className="mb-1.5 flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-ink/5 hover:text-ink"
         >
           <MessageSquare size={11} />
-          打开对方会话
+          {tr("打开对方会话", "Open the other chat")}
         </button>
       )}
       {body && <div className="whitespace-pre-wrap break-words text-sm text-ink">{body}</div>}
@@ -905,7 +955,9 @@ export function ServerCard({ item }: { item: Extract<Item, { kind: "server" }> }
           <Globe size={11} />
         </Glyph>
         <span className="mono text-xs text-ink">{item.rawType}</span>
-        <span className="rounded bg-bubble px-1.5 py-0.5 text-[10px] text-dim">服务端活动</span>
+        <span className="rounded bg-bubble px-1.5 py-0.5 text-[10px] text-dim">
+          {tr("服务端活动", "Server activity")}
+        </span>
       </div>
       {item.summary && (
         <div className="mt-1 truncate text-xs text-dim" title={item.summary}>
