@@ -281,7 +281,7 @@ export function Composer() {
           // 自定义命令（`~/.carter/commands/`）是展开成提示词发给模型的，统一一个图标。
           icon: c.kind === "builtin" ? (look?.icon ?? Zap) : Sparkles,
           tone: c.kind === "builtin" ? (look?.tone ?? "green") : "pink",
-          badge: c.kind === "builtin" ? undefined : "自定义",
+          badge: c.kind === "builtin" ? undefined : t("composer.customTag"),
         };
       });
   }, [text, commands, command]);
@@ -295,7 +295,7 @@ export function Composer() {
       return {
         insert: isDir ? `@${f}` : `@${f} `,
         label: f,
-        hint: isDir ? "目录" : undefined,
+        hint: isDir ? t("composer.dir") : undefined,
         icon: isDir ? Folder : FileIcon,
         tone: isDir ? ("orange" as const) : ("blue" as const),
         mono: true,
@@ -699,8 +699,8 @@ export function Composer() {
                           : busy
                             ? t("composer.busy")
                             : sessionId === ops.ASSISTANT_CHAT_ID
-                              ? "告诉助理要盯什么、什么事可以替你做，或回答它的问题"
-                              : "输入消息   / 命令   @ 引用文件/目录   可直接粘贴图片"
+                              ? t("composer.assistantPlaceholder")
+                              : t("composer.placeholder")
               }
               className="block max-h-48 min-h-14 w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-[15px] leading-relaxed text-ink outline-none placeholder:text-dim disabled:opacity-50"
             />
@@ -724,7 +724,7 @@ export function Composer() {
             <button
               onClick={() => void shoot()}
               disabled={pasting}
-              title="区域截图（截完直接作为图片附上）"
+              title={t("composer.screenshot")}
               className="rounded-full p-2 text-dim transition-colors hover:bg-ink/5 hover:text-ink disabled:opacity-40"
             >
               <Camera size={14} />
@@ -753,7 +753,7 @@ export function Composer() {
             {busy && !canSend ? (
               <button
                 onClick={cancel}
-                title="停止这一轮（正在跑的命令会被立刻结束）"
+                title={t("composer.stop")}
                 className="rounded-full bg-[var(--danger)] p-2 text-white transition-opacity hover:opacity-85"
               >
                 <Square size={14} fill="currentColor" strokeWidth={0} />
@@ -762,7 +762,7 @@ export function Composer() {
               <button
                 onClick={() => send(false)}
                 disabled={!canSend}
-                title={busy ? "补充给模型，下一次请求带上（⌘/Ctrl+Enter 打断并先处理）" : "发送"}
+                title={busy ? t("composer.queueTip") : t("composer.send")}
                 className="rounded-full bg-accent p-2 text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-30"
               >
                 <Send size={14} />
@@ -772,10 +772,15 @@ export function Composer() {
         </div>
 
         {menu === "slash" && (
-          <Popup title="命令" items={slashItems} active={active} onPick={onPick} />
+          <Popup
+            title={t("composer.commands")}
+            items={slashItems}
+            active={active}
+            onPick={onPick}
+          />
         )}
         {menu === "file" && (
-          <Popup title="引用文件 / 目录" items={fileItems} active={active} onPick={onPick} />
+          <Popup title={t("composer.files")} items={fileItems} active={active} onPick={onPick} />
         )}
       </div>
     </div>
@@ -794,13 +799,14 @@ export function Composer() {
  * （`turn_started` 带 `prompt_id` 回来，见 store 的 `applyEvent`）。
  */
 function QueueStrip({ queued, sessionId }: { queued: QueuedPrompt[]; sessionId: string | null }) {
+  const t = useT();
   const waiting = queued.filter((q) => !q.direct);
   if (waiting.length === 0) return null;
   return (
     <div className="border-b border-edge/70 px-3.5 py-2">
       <div className="mb-1 flex items-center gap-1.5 text-[10px] text-dim">
         <ListOrdered size={11} />
-        待发送 {waiting.length} 条 · 下一次请求时带给模型
+        {t("composer.queued", { n: waiting.length })}
       </div>
       <ul className="space-y-0.5">
         {waiting.map((q) => (
@@ -816,15 +822,15 @@ function QueueStrip({ queued, sessionId }: { queued: QueuedPrompt[]; sessionId: 
             </span>
             <button
               onClick={() => sessionId && ops.promote(sessionId, q.id)}
-              title="插队：中断当前这一轮，先处理这条"
+              title={t("composer.promoteTip")}
               className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-dim opacity-0 transition-opacity hover:bg-elevated hover:text-ink group-hover:opacity-100"
             >
               <Zap size={10} />
-              插队
+              {t("composer.promote")}
             </button>
             <button
               onClick={() => sessionId && ops.dropQueued(sessionId, q.id)}
-              title="撤回这条（还没开始跑）"
+              title={t("composer.withdrawTip")}
               className="shrink-0 rounded p-0.5 text-dim opacity-0 transition-opacity hover:text-[var(--danger)] group-hover:opacity-100"
             >
               <X size={12} />
@@ -868,6 +874,7 @@ function CommandTag({
   title?: string;
   onRemove: () => void;
 }) {
+  const t = useT();
   const look = builtin ? COMMAND_ICONS[name] : undefined;
   const Icon = look?.icon ?? (builtin ? Zap : Sparkles);
   const tone = look?.tone ?? (builtin ? "green" : "pink");
@@ -880,7 +887,7 @@ function CommandTag({
       <button
         type="button"
         onClick={onRemove}
-        aria-label={`移除命令 ${name}`}
+        aria-label={t("composer.removeCommand", { name })}
         className="relative flex size-3.5 items-center justify-center"
       >
         <Icon size={13} className="group-hover/tag:opacity-0" />
@@ -914,6 +921,7 @@ function nextPromptId(): number {
  * 压缩进行中换成转圈 —— 那期间发的消息会排在压缩之后。
  */
 function ContextRing() {
+  const t = useT();
   const context = useStore((s) => s.context);
   const compacting = useStore((s) => s.compacting);
   const sessionId = useStore((s) => s.sessionId);
@@ -933,11 +941,18 @@ function ContextRing() {
   const C = 2 * Math.PI * R;
 
   const title = [
-    `上下文 ${pct}%：约 ${fmtTokens(context.used)} / ${fmtTokens(context.window)} tokens`,
+    t("composer.ringTitle", {
+      pct,
+      used: fmtTokens(context.used),
+      window: fmtTokens(context.window),
+    }),
     context.auto
-      ? `超过 ${Math.round(line * 100)}%（${fmtTokens(context.threshold)}）时自动压缩`
-      : "自动压缩已关闭（设置 → 模型）",
-    compacting ? "正在压缩…" : "点开看是谁占了窗口，可以在里面立即压缩",
+      ? t("composer.ringAuto", {
+          line: Math.round(line * 100),
+          threshold: fmtTokens(context.threshold),
+        })
+      : t("composer.ringAutoOff"),
+    compacting ? t("composer.ringCompacting") : t("composer.ringTip"),
   ].join("\n");
 
   return (
@@ -973,7 +988,7 @@ function ContextRing() {
             />
           </svg>
         )}
-        {compacting ? "压缩中" : `${pct}%`}
+        {compacting ? t("composer.compacting") : `${pct}%`}
       </button>
       <ContextPanel open={open} onClose={() => setOpen(false)} />
     </>
@@ -981,6 +996,7 @@ function ContextRing() {
 }
 
 function ModelPicker({ modelRef }: { modelRef: string }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const models = useModelCatalog();
   const sessionId = useStore((s) => s.sessionId);
@@ -1015,12 +1031,12 @@ function ModelPicker({ modelRef }: { modelRef: string }) {
         title={
           modelRef
             ? `${modelTitle(modelRef, models)}
-点击切换模型`
-            : "选择模型"
+${t("composer.clickToSwitchModel")}`
+            : t("composer.pickModel")
         }
         className="mono max-w-[16rem] truncate rounded-md px-1.5 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
       >
-        {modelRef ? displayName(modelRef, models) : "选择模型"}
+        {modelRef ? displayName(modelRef, models) : t("composer.pickModel")}
       </button>
 
       {open && (
@@ -1044,6 +1060,7 @@ function ModelMenu({
   current: string;
   onPick: (ref: string) => void;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   return (
     <div
@@ -1052,9 +1069,7 @@ function ModelMenu({
       className="absolute bottom-full left-0 z-50 mb-2 max-h-80 w-72 overflow-y-auto rounded-lg bg-card py-1 shadow-lift"
     >
       {groups.length === 0 && (
-        <div className="px-3 py-2 text-xs text-dim">
-          没有可用的模型，先去「设置 → 渠道」配一个。
-        </div>
+        <div className="px-3 py-2 text-xs text-dim">{t("composer.noModels")}</div>
       )}
       {groups.map(([provider, list]) => (
         <div key={provider}>
@@ -1090,12 +1105,17 @@ function ModelMenu({
 }
 
 function CwdPicker({ cwd }: { cwd: string }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
 
   async function pick() {
     setBusy(true);
     try {
-      const dir = await openDialog({ directory: true, multiple: false, title: "选择工作目录" });
+      const dir = await openDialog({
+        directory: true,
+        multiple: false,
+        title: t("composer.pickCwd"),
+      });
       if (typeof dir !== "string" || !dir) return;
       if (dir === cwd) return;
       // 会话是按工作目录分文件存的，换目录必然是新会话 —— 这不是可以「就地切换」
@@ -1112,7 +1132,7 @@ function CwdPicker({ cwd }: { cwd: string }) {
     <button
       onClick={pick}
       disabled={busy}
-      title={cwd ? `${cwd}\n点击切换（会新开一个会话）` : "选择工作目录"}
+      title={cwd ? `${cwd}\n${t("composer.switchCwdTip")}` : t("composer.pickCwd")}
       className="flex min-w-0 max-w-[20rem] items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink disabled:opacity-50"
     >
       {busy ? (
@@ -1120,7 +1140,7 @@ function CwdPicker({ cwd }: { cwd: string }) {
       ) : (
         <Folder size={11} className="shrink-0" />
       )}
-      <span className="mono truncate">{cwd ? shortenPath(cwd) : "选择目录"}</span>
+      <span className="mono truncate">{cwd ? shortenPath(cwd) : t("composer.pickDir")}</span>
     </button>
   );
 }

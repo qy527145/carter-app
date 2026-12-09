@@ -9,6 +9,8 @@
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useT } from "../../lib/i18n";
+
 export type VoicePhase = "recording" | "finishing";
 
 function clock(ms: number): string {
@@ -27,6 +29,7 @@ export function VoiceStatus({
   /** 这段录音里已经转写出来的字数。 */
   chars: number;
 }) {
+  const t = useT();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     // 半秒一跳就够了：秒数不会因此错位，重渲染却少一半。
@@ -38,7 +41,7 @@ export function VoiceStatus({
     return (
       <span className="carter-enter inline-flex min-w-0 items-center gap-1.5 text-[11px] text-dim">
         <LoaderCircle size={11} className="animate-spin" />
-        正在收尾…
+        {t("voice.status.finishing")}
       </span>
     );
   }
@@ -50,10 +53,10 @@ export function VoiceStatus({
       role="status"
     >
       <span className="carter-live size-1.5 shrink-0 rounded-full bg-[var(--danger)]" />
-      <span className="shrink-0 text-ink">正在听</span>
+      <span className="shrink-0 text-ink">{t("voice.status.listening")}</span>
       <span className="shrink-0 tabular-nums">{clock(now - startedAt)}</span>
-      {chars > 0 && <span className="truncate">· 已转写 {chars} 字</span>}
-      <span className="hidden shrink-0 text-dim/70 sm:inline">轻点麦克风结束</span>
+      {chars > 0 && <span className="truncate">{t("voice.status.transcribed", { n: chars })}</span>}
+      <span className="hidden shrink-0 text-dim/70 sm:inline">{t("voice.status.tapToStop")}</span>
     </span>
   );
 }

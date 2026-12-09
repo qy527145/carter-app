@@ -3,11 +3,13 @@
 import { ImagePlus, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { readImage } from "../../lib/api";
+import { useT } from "../../lib/i18n";
 
 // 从 `Composer.tsx` 拆出来 —— 它们只认 `[img:hash.ext]` 与图片库，不读输入框
 // 的草稿与光标；混在输入框里时改缩略图的悬停态要先找到一千行里的这一小段。
 
 export function Thumb({ token, onRemove }: { token: string; onRemove: () => void }) {
+  const t = useT();
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -22,7 +24,7 @@ export function Thumb({ token, onRemove }: { token: string; onRemove: () => void
   return (
     <div className="group relative size-14 shrink-0 overflow-hidden rounded-md bg-base">
       {url ? (
-        <img src={url} alt="已粘贴的图片" className="size-full object-cover" />
+        <img src={url} alt={t("img.pasted")} className="size-full object-cover" />
       ) : (
         <div className="flex size-full items-center justify-center">
           <ImagePlus size={14} className="text-dim" />
@@ -30,7 +32,7 @@ export function Thumb({ token, onRemove }: { token: string; onRemove: () => void
       )}
       <button
         onClick={onRemove}
-        title="移除这张图"
+        title={t("img.remove")}
         className="absolute right-0.5 top-0.5 rounded bg-black/60 p-0.5 text-white opacity-0 transition-opacity group-hover:opacity-100"
       >
         <X size={11} />
@@ -81,6 +83,7 @@ export function MessageImages({ text }: { text: string }) {
 }
 
 function InlineImage({ token }: { token: string }) {
+  const t = useT();
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -95,14 +98,14 @@ function InlineImage({ token }: { token: string }) {
   if (!url) {
     return (
       <span className="mono my-1 block rounded border border-dashed border-edge px-2 py-1 text-[11px] text-dim">
-        {token}（读不到图片文件）
+        {t("img.unreadable", { token })}
       </span>
     );
   }
   return (
     <img
       src={url}
-      alt="粘贴的图片"
+      alt={t("img.pasted")}
       className="my-1.5 block max-h-64 max-w-full rounded-lg object-contain"
     />
   );
