@@ -58,6 +58,7 @@ import { AssistantHeader, MessageList } from "./list";
  * 「此刻进行到哪」的提示，做完就该让位。
  */
 function TodoPanel() {
+  const t = useT();
   const todos = useStore((s) => s.todos);
   const [dismissed, setDismissed] = useState(false);
   // 默认折叠成一行：整张清单常驻底栏太占地方，对话流里那张 todo_write 卡片
@@ -95,7 +96,7 @@ function TodoPanel() {
         <div className="flex items-center gap-2">
           <button
             onClick={() => setExpanded((o) => !o)}
-            title={expanded ? "折叠待办" : "展开待办"}
+            title={expanded ? t("chat.todo.collapse") : t("chat.todo.expand")}
             className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left text-xs text-dim transition-colors hover:text-ink"
           >
             <ChevronRight
@@ -103,7 +104,7 @@ function TodoPanel() {
               className={`shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
             />
             <span className="shrink-0 tabular-nums">
-              待办 {done}/{todos.length}
+              {t("chat.todo.progress", { done, n: todos.length })}
             </span>
             <span className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-ink/[0.08]">
               <span
@@ -112,7 +113,7 @@ function TodoPanel() {
               />
             </span>
             {allDone ? (
-              <span className="text-[var(--ok)]">已全部完成</span>
+              <span className="text-[var(--ok)]">{t("chat.todo.allDone")}</span>
             ) : (
               !expanded &&
               current && (
@@ -127,7 +128,7 @@ function TodoPanel() {
               )
             )}
           </button>
-          <IconButton title="关闭待办" onClick={() => setDismissed(true)}>
+          <IconButton title={t("chat.todo.close")} onClick={() => setDismissed(true)}>
             <X size={12} />
           </IconButton>
         </div>
@@ -163,6 +164,7 @@ function TodoPanel() {
  * `config_changed`，应用信息重拉、`setup_hint` 变空，这条自己就收起了。
  */
 function SetupBanner() {
+  const t = useT();
   const hint = useStore((s) => s.appInfo?.setup_hint);
   if (!hint) return null;
   return (
@@ -172,13 +174,13 @@ function SetupBanner() {
           kind="info"
           action={
             <Button size="sm" onClick={() => openSettings("channels")}>
-              去设置
+              {t("chat.goToSettings")}
             </Button>
           }
         >
           <div className="flex items-start gap-2 pt-0.5">
             <Settings2 size={14} className="icon-optical shrink-0 text-tone-blue" />
-            <span className="break-words">{hint}，请到「设置 → 渠道」里配置模型后再开始对话。</span>
+            <span className="break-words">{t("chat.setupBanner", { hint })}</span>
           </div>
         </Banner>
       </div>
@@ -249,38 +251,38 @@ function ChatHeader() {
           ...(ticket
             ? [
                 {
-                  label: "返回工单列表",
+                  label: t("chat.session.backToTickets"),
                   icon: <ChevronLeft size={12} />,
                   onSelect: () => void openTicketBoard(ticket.id),
                 },
                 "separator" as const,
               ]
             : []),
-          { label: "重命名", icon: <Pencil size={12} />, onSelect: startEdit },
+          { label: t("sessions.rename"), icon: <Pencil size={12} />, onSelect: startEdit },
           {
-            label: "复制一份",
+            label: t("sessions.fork"),
             icon: <GitBranch size={12} />,
             onSelect: () => void fork(sessionId),
           },
           "separator",
           {
-            label: "导出 Markdown",
+            label: t("sessions.exportMarkdown"),
             icon: <Share size={12} />,
             onSelect: () => void export_(sessionId, "markdown"),
           },
           {
-            label: "导出 JSON",
+            label: t("sessions.exportJson"),
             icon: <FileText size={12} />,
             onSelect: () => void export_(sessionId, "json"),
           },
           {
-            label: "导出网页",
+            label: t("sessions.exportHtml"),
             icon: <Globe size={12} />,
             onSelect: () => void export_(sessionId, "html"),
           },
           "separator",
           {
-            label: "查看 HTTP 报文",
+            label: t("chat.session.viewHttp"),
             icon: <ScanSearch size={12} />,
             onSelect: () => openInspector(null),
           },
@@ -295,18 +297,18 @@ function ChatHeader() {
         <button
           type="button"
           onClick={() => void openTicketBoard(ticket.id)}
-          title={`返回工单列表 · #${ticket.number} ${ticket.title}`}
+          title={t("chat.ticket.backTip", { n: ticket.number, title: ticket.title })}
           className="carter-press -ml-1 flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
         >
           <ChevronLeft size={13} />
-          工单列表
+          {t("chat.ticket.list")}
         </button>
       )}
       {editing ? (
         <input
           autoFocus
           value={draft}
-          aria-label="会话名称"
+          aria-label={t("sessions.titleAria")}
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => finish(true)}
@@ -341,7 +343,7 @@ function ChatHeader() {
           className="flex shrink-0 items-center gap-1 rounded bg-tone-violet-soft px-1.5 py-0.5 text-[10px] text-tone-violet"
         >
           <ListChecks size={10} />
-          工单
+          {t("chat.ticket.badge")}
         </span>
       )}
       <div className="ml-auto flex items-center gap-1">
@@ -349,14 +351,14 @@ function ChatHeader() {
         <IconButton
           disabled={!sessionId}
           onClick={() => openInspector(null)}
-          title="查看本次会话抓到的 HTTP 报文"
+          title={t("chat.viewCaptures")}
         >
           <ScanSearch size={15} />
         </IconButton>
         <IconButton
           disabled={!row}
-          title="会话操作"
-          aria-label="会话操作"
+          title={t("chat.session.actions")}
+          aria-label={t("chat.session.actions")}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             menu.open({ x: r.right, y: r.bottom + 4, align: "end" }, sessionMenu());
@@ -435,6 +437,7 @@ export function ChatView() {
  * 输入框上方留一条窄提示：这是谁在做、怎么回工作台。不挡输入。
  */
 function ComposerOrTicketNotice() {
+  const t = useT();
   const name = useSecretaryName();
   const sessionId = useStore((s) => s.sessionId);
   const ticket = useStore((s) =>
@@ -450,17 +453,19 @@ function ComposerOrTicketNotice() {
           <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-tone-violet/10 px-2 py-0.5 text-tone-violet">
             <ListChecks size={11} className="shrink-0" />
             <span className="truncate">
-              工单 #{ticket.number} · {ticket.title}
+              {t("chat.ticket.line", { n: ticket.number, title: ticket.title })}
             </span>
           </span>
-          <span className="hidden min-w-0 truncate sm:inline">你说的话会同步给{name}</span>
+          <span className="hidden min-w-0 truncate sm:inline">
+            {t("chat.ticket.sync", { name })}
+          </span>
           <span className="ml-auto flex shrink-0 items-center">
             <button
               type="button"
               onClick={() => void openTicketBoard(ticket.id)}
               className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink/5 hover:text-ink"
             >
-              来龙去脉
+              {t("chat.ticket.detail")}
             </button>
             <span className="text-dim/40">·</span>
             <button
@@ -468,7 +473,7 @@ function ComposerOrTicketNotice() {
               onClick={() => void openSecretaryChat()}
               className="rounded-md px-1.5 py-0.5 transition-colors hover:bg-ink/5 hover:text-ink"
             >
-              跟{name}说
+              {t("chat.ticket.talkTo", { name })}
             </button>
           </span>
         </div>

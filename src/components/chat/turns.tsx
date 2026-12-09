@@ -20,6 +20,7 @@ import type { TurnTime } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { useConversationMode } from "../../lib/conversationMode";
 import { fmtDuration, fullTime, msgTime } from "../../lib/format";
+import { useT } from "../../lib/i18n";
 import { parseContexts, stripContextTags } from "../../lib/promptContext";
 import { ASSISTANT_CHAT_ID, jumpToTurn, openSession } from "../../lib/sessionOps";
 import { TOAST_MS } from "../../lib/toast";
@@ -49,6 +50,7 @@ import {
  * 圆点又跳了十几秒，看起来就是坏了。
  */
 function RetryHint({ retry }: { retry: RetryView }) {
+  const t = useT();
   const left = () => Math.max(0, Math.ceil((retry.at - Date.now()) / 1000));
   const [secs, setSecs] = useState(left);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `left` 只读 retry.at，换了一次重试才需要重新起表
@@ -61,7 +63,11 @@ function RetryHint({ retry }: { retry: RetryView }) {
     <div role="status" className="flex min-h-5 min-w-0 items-center gap-2 text-sm text-dim">
       <RotateCw size={13} className="shrink-0 animate-spin text-tone-orange" />
       <span className="shrink-0 tabular-nums">
-        请求出错，{secs > 0 ? `${secs} 秒后重试` : "正在重试…"}（第 {retry.attempt}/{retry.max} 次）
+        {t("turn.retryHint", {
+          when: secs > 0 ? t("turn.retryIn", { s: secs }) : t("turn.retrying"),
+          attempt: retry.attempt,
+          max: retry.max,
+        })}
       </span>
       {retry.error && (
         <span className="min-w-0 truncate text-[11px]" title={retry.error}>
@@ -80,15 +86,16 @@ function GeneratingHint({
   label?: boolean;
   retry?: RetryView | null;
 }) {
+  const t = useT();
   if (retry) return <RetryHint retry={retry} />;
   return (
-    <div className="flex h-5 items-center gap-2 text-sm text-dim" aria-label="正在生成">
+    <div className="flex h-5 items-center gap-2 text-sm text-dim" aria-label={t("turn.generating")}>
       <span className="carter-dots">
         <span />
         <span />
         <span />
       </span>
-      {label && "正在生成…"}
+      {label && t("turn.generatingEllipsis")}
     </div>
   );
 }
@@ -184,6 +191,7 @@ function AssistantTurn({
   /** 从这一轮之后的对话分叉出一条新会话。 */
   onFork?: () => void;
 }) {
+  const tr = useT();
   const openInspector = useStore((s) => s.openInspector);
   const mode = useConversationMode();
   const menu = useContextMenu();
@@ -216,7 +224,7 @@ function AssistantTurn({
   const done = streaming && isLast ? null : (time?.ended_at ?? null);
   const took =
     done && time?.started_at && done >= time.started_at
-      ? `用时 ${fmtDuration(done - time.started_at)}`
+      ? tr("turn.took", { d: fmtDuration(done - time.started_at) })
       : undefined;
 
   const doCopy = async () => {
@@ -230,28 +238,28 @@ function AssistantTurn({
     const entries: MenuEntry[] = [];
     if (answer) {
       entries.push({
-        label: "复制回答",
+        label: tr("turn.copyAnswer"),
         icon: <Copy size={12} />,
         onSelect: () => void copyText(answer),
       });
     }
     if (canRetry) {
       entries.push({
-        label: "重新生成",
+        label: tr("turn.regenerate"),
         icon: <RotateCcw size={12} />,
         onSelect: () => (retryAsks ? setConfirmingRetry(true) : onRetry?.()),
       });
     }
     if (onFork) {
       entries.push({
-        label: "从这里分叉",
+        label: tr("turn.forkFromHere"),
         icon: <GitBranch size={12} />,
         onSelect: onFork,
       });
     }
     if (showPayload && t.turn !== undefined) {
       entries.push({
-        label: "查看本轮报文",
+        label: tr("turn.viewTurnCaptures"),
         icon: <ScanSearch size={12} />,
         onSelect: () => openInspector(t.turn ?? null),
       });
@@ -273,7 +281,7 @@ function AssistantTurn({
           <span className="h-px flex-1 bg-edge" />
           <span className="inline-flex items-center gap-1">
             <Target size={11} />
-            自动继续
+            {tr("turn.autoContinue")}
           </span>
           <span className="h-px flex-1 bg-edge" />
         </div>
@@ -334,27 +342,23 @@ function AssistantTurn({
                       <Copy size={12} />
                     )
                   }
-                  label={copied ? "已复制" : "复制"}
+                  label={copied ? tr("common.copied") : tr("common.copy")}
                   onClick={() => void doCopy()}
                 />
               )}
               {canRetry && (
                 <ActionChip
                   icon={<RotateCcw size={12} />}
-                  label="重试"
-                  title={
-                    retryAsks
-                      ? "沿用同样的上下文重写这条回复（会丢掉后面的对话）"
-                      : "沿用同样的上下文重写这条回复"
-                  }
+                  label={tr("turn.retry")}
+                  title={retryAsks ? tr("turn.regenerateAsks") : tr("turn.regenerateTip")}
                   onClick={() => (retryAsks ? setConfirmingRetry(true) : onRetry?.())}
                 />
               )}
               {onFork && (
                 <ActionChip
                   icon={<GitBranch size={12} />}
-                  label="分叉"
-                  title="带着到这条回答为止的对话分叉出一条新会话，原来这条不受影响"
+                  label={tr("turn.fork")}
+                  title={tr("turn.forkTip")}
                   onClick={onFork}
                 />
               )}
@@ -365,8 +369,8 @@ function AssistantTurn({
               {showPayloadChip && (
                 <ActionChip
                   icon={<ScanSearch size={12} />}
-                  label="报文"
-                  title={`查看第 ${t.turn} 轮发出的请求`}
+                  label={tr("turn.captures")}
+                  title={tr("turn.capturesTip", { n: t.turn ?? "" })}
                   onClick={() => openInspector(t.turn ?? null)}
                 />
               )}
@@ -376,15 +380,9 @@ function AssistantTurn({
       )}
       {confirmingRetry && (
         <ConfirmDialog
-          title="重新生成这条回复？"
-          message={
-            <>
-              这条回复之后的对话会被丢掉，模型会拿写这条回复时的同一份上下文重写一遍。
-              <br />
-              <span className="text-dim">只回滚对话，已经改过的文件、跑过的命令不会撤销。</span>
-            </>
-          }
-          confirmLabel="重新生成"
+          title={tr("turn.regenerateTitle")}
+          message={tr("turn.regenerateMessage")}
+          confirmLabel={tr("turn.regenerate")}
           onCancel={() => setConfirmingRetry(false)}
           onConfirm={() => {
             setConfirmingRetry(false);
@@ -413,6 +411,7 @@ function UserTurn({
   /** 从这句话之前分叉出一条新会话，原话摆进输入框。 */
   onFork?: () => void;
 }) {
+  const t = useT();
   const menu = useContextMenu();
   const { contexts, rest } = useMemo(() => parseContexts(turn.text), [turn.text]);
   // 与回答那边同一套反馈：就地变对勾，2.5 秒后复位。
@@ -437,17 +436,17 @@ function UserTurn({
   const menuEntries = (): MenuEntry[] => {
     const entries: MenuEntry[] = [
       {
-        label: "复制消息",
+        label: t("turn.copyMessage"),
         icon: <Copy size={12} />,
         onSelect: () => void copyText(stripContextTags(turn.text)),
       },
     ];
     if (onRetry) {
-      entries.push({ label: "重新提问", icon: <RotateCcw size={12} />, onSelect: retry });
+      entries.push({ label: t("turn.reask"), icon: <RotateCcw size={12} />, onSelect: retry });
     }
     if (onFork) {
       entries.push({
-        label: "从这里分叉",
+        label: t("turn.forkFromHere"),
         icon: <GitBranch size={12} />,
         onSelect: onFork,
       });
@@ -456,7 +455,7 @@ function UserTurn({
     // 一条汇报上，而不是让用户在一长串汇报里自己翻。
     if (ticket !== null) {
       entries.push({
-        label: "去助理对话看这条汇报",
+        label: t("turn.seeReportInAssistant"),
         icon: <CornerUpLeft size={12} />,
         onSelect: () => {
           const reportTurn = useStore.getState().assistant?.report_turns?.[ticket.id];
@@ -498,7 +497,7 @@ function UserTurn({
                 <Copy size={12} />
               )
             }
-            label={copied ? "已复制" : "复制"}
+            label={copied ? t("common.copied") : t("common.copy")}
             onClick={async () => {
               if (await copyText(stripContextTags(turn.text), null)) setCopied(true);
             }}
@@ -506,18 +505,16 @@ function UserTurn({
           {onRetry && (
             <ActionChip
               icon={<RotateCcw size={12} />}
-              label="重试"
-              title={
-                retryAsks ? "把这句话原样再问一遍（会丢掉后面的对话）" : "把这句话原样再问一遍"
-              }
+              label={t("turn.retry")}
+              title={retryAsks ? t("turn.reaskAsks") : t("turn.reaskTip")}
               onClick={retry}
             />
           )}
           {onFork && (
             <ActionChip
               icon={<GitBranch size={12} />}
-              label="分叉"
-              title="从这句话之前分叉出一条新会话，原话放进输入框（原来这条不受影响）"
+              label={t("turn.fork")}
+              title={t("turn.forkQuestionTip")}
               onClick={onFork}
             />
           )}
@@ -527,15 +524,9 @@ function UserTurn({
       </div>
       {confirmingRetry && (
         <ConfirmDialog
-          title="重新问这句话？"
-          message={
-            <>
-              这句之后的对话会被丢掉，模型会基于这句话重新回答。
-              <br />
-              <span className="text-dim">只回滚对话，已经改过的文件、跑过的命令不会撤销。</span>
-            </>
-          }
-          confirmLabel="重新提问"
+          title={t("turn.reaskTitle")}
+          message={t("turn.reaskMessage")}
+          confirmLabel={t("turn.reask")}
           onCancel={() => setConfirmingRetry(false)}
           onConfirm={() => {
             setConfirmingRetry(false);
@@ -590,6 +581,7 @@ const AGENT_DONE_MARK = "【子 agent】";
  * 输出（或结论）。不是用户说的话，画成一张可展开的卡片。
  */
 function BackgroundDoneTurn({ text, kind }: { text: string; kind: "shell" | "agents" }) {
+  const t = useT();
   const mark = kind === "shell" ? DONE_MARK : AGENT_DONE_MARK;
   const rest = text.slice(mark.length);
   const cut = rest.indexOf("\n");
@@ -611,7 +603,7 @@ function BackgroundDoneTurn({ text, kind }: { text: string; kind: "shell" | "age
           <Users size={12} className="shrink-0" />
         )}
         <span className="truncate">
-          {kind === "shell" ? "后台命令" : "后台子 agent"} {title}
+          {kind === "shell" ? t("turn.bgShell") : t("turn.bgSubagent")} {title}
         </span>
         <ChevronRight size={12} className="shrink-0 transition-transform group-open:rotate-90" />
       </summary>
@@ -636,6 +628,7 @@ const PEER_MARK = "【跨会话】";
  * 改名之后就不认识了。
  */
 function PeerTurn({ text }: { text: string }) {
+  const t = useT();
   const rest = text.slice(PEER_MARK.length);
   const cut = rest.indexOf("\n");
   const title = cut < 0 ? rest : rest.slice(0, cut);
@@ -649,7 +642,7 @@ function PeerTurn({ text }: { text: string }) {
     <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
       <div className="flex items-center gap-1.5 text-xs font-medium text-tone-blue">
         <MessagesSquare size={12} className="shrink-0" />
-        <span className="truncate">跨会话 · {title}</span>
+        <span className="truncate">{t("turn.peerTitle", { title })}</span>
       </div>
       {letters.map((l, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: 跨会话来信按出现位置排列，同一封信可能重复
@@ -663,7 +656,7 @@ function PeerTurn({ text }: { text: string }) {
                 className="ml-auto flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-ink/5 hover:text-ink"
               >
                 <MessageSquare size={11} />
-                打开{l.from || "对方"}会话
+                {t("turn.openPeerChat", { name: l.from || t("turn.peerOther") })}
               </button>
             )}
           </div>
@@ -677,7 +670,7 @@ function PeerTurn({ text }: { text: string }) {
       <details className="group mt-1.5">
         <summary className="flex cursor-pointer list-none items-center gap-1 text-xs text-dim">
           <ChevronRight size={11} className="shrink-0 transition-transform group-open:rotate-90" />
-          模型看到的原文
+          {t("turn.rawSeenByModel")}
         </summary>
         <pre className="mt-1 max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-dim">
           {text}

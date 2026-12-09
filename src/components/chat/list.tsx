@@ -30,6 +30,7 @@ import { TurnList } from "./turns";
 const SETTLE_MS = 1500;
 
 export function MessageList() {
+  const t = useT();
   const stored = useStore((s) => s.turns);
   const times = useStore((s) => s.times);
   const generating = useStore((s) => s.streaming);
@@ -163,23 +164,24 @@ export function MessageList() {
         onClick={toBottom}
         tabIndex={away ? 0 : -1}
         aria-hidden={!away}
-        title="回到最新"
+        title={t("chat.backToLatest")}
         className={`carter-press absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-elevated px-3 py-1.5 text-xs text-dim shadow-lift ring-1 ring-edge transition-[opacity,translate] duration-200 ease-[var(--ease-out)] hover:text-ink ${
           away ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-2 opacity-0"
         }`}
       >
         {streaming && <span className="size-1.5 animate-pulse rounded-full bg-tone-blue" />}
         <ArrowDown size={12} />
-        回到最新
+        {t("chat.backToLatest")}
       </button>
     </div>
   );
 }
 
-const ASSISTANT_EXAMPLES = [
-  "帮我盯着主干 CI，挂了就看看原因，能修就修",
-  "有人给我提 PR 时告诉我，先别动手",
-  "现在在盯什么？有什么要我处理的？",
+/** 开场给的几句例子：键是词典条目，点一下把整句摆进输入框。 */
+const ASSISTANT_EXAMPLE_KEYS = [
+  "assistant.example.ci",
+  "assistant.example.pr",
+  "assistant.example.watching",
 ];
 
 /** 一开始带出最近几期的原话；更早的点「再往前看」。 */
@@ -192,6 +194,7 @@ const EPISODES_SHOWN = 2;
  * 这里只读地画出来，不给重试、分叉这些改历史的入口。
  */
 function PastEpisodes({ onGrow }: { onGrow: () => void }) {
+  const t = useT();
   const episodes = useStore((s) => s.assistant?.episodes) ?? [];
   const [shown, setShown] = useState(EPISODES_SHOWN);
   const [loaded, setLoaded] = useState<Record<number, Turn[]>>({});
@@ -228,7 +231,7 @@ function PastEpisodes({ onGrow }: { onGrow: () => void }) {
           onClick={() => setShown((n) => n + EPISODES_SHOWN)}
           className="self-center rounded-md px-2 py-1 text-xs text-dim hover:bg-ink/5 hover:text-ink"
         >
-          再往前看（还有 {episodes.length - shown} 期）
+          {t("chat.episodes.more", { n: episodes.length - shown })}
         </button>
       )}
       {visible.map((e) => (
@@ -239,7 +242,7 @@ function PastEpisodes({ onGrow }: { onGrow: () => void }) {
             </div>
           ) : null}
           <CursorLine
-            label={`第 ${e.number} 期到此 · 以上不再进上下文 · ${e.summary.split("\n")[0]}`}
+            label={t("chat.episodes.cursor", { n: e.number, summary: e.summary.split("\n")[0] })}
             title={`${fullTime(e.started_at)} ~ ${fullTime(e.ended_at)}\n${e.summary}`}
           />
         </div>
@@ -250,6 +253,7 @@ function PastEpisodes({ onGrow }: { onGrow: () => void }) {
 
 /** 助理对话的开场：说清它是什么，给几句能直接发的话。点一下填进输入框。 */
 function AssistantEmptyState() {
+  const t = useT();
   const setDraft = useStore((s) => s.setComposerDraft);
   const name = useSecretaryName();
   return (
@@ -257,21 +261,24 @@ function AssistantEmptyState() {
       <div className="mb-4 flex size-12 items-center justify-center rounded-2xl bg-tone-blue/10 text-tone-blue ring-1 ring-tone-blue/15">
         <Radar size={24} />
       </div>
-      <div className="mb-1 text-[20px] font-semibold tracking-tight">我是{name}，你的助理</div>
+      <div className="mb-1 text-[20px] font-semibold tracking-tight">
+        {t("assistant.empty.title", { name })}
+      </div>
       <div className="mb-6 max-w-md text-[13px] leading-relaxed text-dim">
-        把事交给我：我来派人做、跟进、拍板。只有必须你定的事，我才会来问；
-        平时隔一阵给你一份汇总。我做的每一步，切到「看{name}在做什么」都看得到。
+        {t("assistant.empty.body", { name })}
       </div>
       <div className="w-full max-w-md">
-        <div className="mb-1.5 text-left text-[11px] font-medium text-dim">可以这样交代</div>
+        <div className="mb-1.5 text-left text-[11px] font-medium text-dim">
+          {t("assistant.empty.examples")}
+        </div>
         <div className="flex flex-col gap-1.5">
-          {ASSISTANT_EXAMPLES.map((x) => (
+          {ASSISTANT_EXAMPLE_KEYS.map((k) => (
             <button
-              key={x}
-              onClick={() => setDraft(x)}
+              key={k}
+              onClick={() => setDraft(t(k))}
               className="group flex items-center gap-2 rounded-lg border border-edge bg-card px-3 py-2 text-left text-[13px] text-dim transition-colors hover:border-edge-strong hover:text-ink"
             >
-              <span className="min-w-0 flex-1">{x}</span>
+              <span className="min-w-0 flex-1">{t(k)}</span>
               <ArrowUpRight
                 size={12}
                 className="shrink-0 text-dim/50 transition-colors group-hover:text-ink"
@@ -293,6 +300,7 @@ function AssistantEmptyState() {
  * 一来一回就把对话里的上下文丢了。
  */
 export function AssistantHeader() {
+  const t = useT();
   const a = useStore((s) => s.assistant);
   const name = useSecretaryName();
   const tab = useStore((s) => s.assistantTab);
@@ -310,28 +318,33 @@ export function AssistantHeader() {
       <div className="min-w-0 shrink-0">
         <div className="flex items-baseline gap-1.5">
           <span className="text-[13px] font-semibold leading-tight text-ink">{name}</span>
-          <span className="text-[10px] text-dim">你的助理</span>
+          <span className="text-[10px] text-dim">{t("assistant.role")}</span>
           {a?.settings.paused && (
-            <span className="rounded bg-ink/[0.06] px-1 text-[10px] text-dim">已暂停</span>
+            <span className="rounded bg-ink/[0.06] px-1 text-[10px] text-dim">
+              {t("sidebar.paused")}
+            </span>
           )}
         </div>
         <div className="truncate text-[11px] leading-tight text-dim">
           {asks > 0
-            ? `${asks} 件等你拍板`
+            ? t("assistant.asks", { n: asks })
             : running > 0
-              ? `手上 ${running} 件在做${queued > 0 ? `，${queued} 件排队` : ""}`
-              : "手上没有在做的事"}
+              ? t("assistant.working", { n: running }) +
+                (queued > 0 ? t("assistant.queued", { n: queued }) : "")
+              : t("assistant.idle")}
         </div>
       </div>
       <AssistantTabs />
       <div className="ml-auto flex shrink-0 items-center gap-1">
         {tab === "desk" ? (
           <IconButton
-            title={`让${name}现在汇总一段汇报到对话里`}
-            aria-label="现在汇报"
+            title={t("assistant.reportTip", { name })}
+            aria-label={t("assistant.reportNow")}
             onClick={() =>
               sendAssistantBriefing()
-                .then((sent) => toastOk(sent ? "已经汇总到对话里了" : "这段时间没有值得汇报的事"))
+                .then((sent) =>
+                  toastOk(sent ? t("assistant.reported") : t("assistant.nothingToReport")),
+                )
                 .catch(toastError)
             }
           >
@@ -339,16 +352,16 @@ export function AssistantHeader() {
           </IconButton>
         ) : (
           <IconButton
-            title="之前的对话整理成纪要，不再进上下文"
-            aria-label="开新一期"
+            title={t("assistant.newEpisodeTip")}
+            aria-label={t("assistant.newEpisode")}
             onClick={() => setConfirmNew(true)}
           >
             <Eraser size={15} />
           </IconButton>
         )}
         <IconButton
-          title={`${name}的设置`}
-          aria-label={`${name}的设置`}
+          title={t("assistant.settings", { name })}
+          aria-label={t("assistant.settings", { name })}
           onClick={() => setView("assistant")}
         >
           <Settings2 size={15} />
@@ -356,14 +369,9 @@ export function AssistantHeader() {
       </div>
       {confirmNew && (
         <ConfirmDialog
-          title="开新一期对话"
-          confirmLabel="开新一期"
-          message={
-            <>
-              之前的对话整理成一条纪要，你说过的偏好记进长期记忆，原话存进往期存档（面板「往期纪要」里能翻）。
-              之后{name}只看纪要与记忆，不再带着原话。正在说话的话，等这一轮说完再切。
-            </>
-          }
+          title={t("assistant.newEpisodeTitle")}
+          confirmLabel={t("assistant.newEpisode")}
+          message={t("assistant.newEpisodeMessage", { name })}
           onCancel={() => setConfirmNew(false)}
           onConfirm={() => {
             setConfirmNew(false);
@@ -377,6 +385,7 @@ export function AssistantHeader() {
 
 /** 药丸切换：老板视角 ↔ 秘书视角。数字跟在这一栏上，切过去就知道该看什么。 */
 function AssistantTabs() {
+  const t = useT();
   const name = useSecretaryName();
   const tab = useStore((s) => s.assistantTab);
   const setTab = useStore((s) => s.setAssistantTab);
@@ -403,13 +412,13 @@ function AssistantTabs() {
   return (
     <div
       role="tablist"
-      aria-label="切换视角"
+      aria-label={t("assistant.switchView")}
       className="ml-1 flex shrink-0 items-center gap-0.5 rounded-full bg-ink/[0.045] p-0.5"
     >
       {item(
         "chat",
         <MessageSquare size={12} />,
-        `和${name}说话`,
+        t("assistant.talkTo", { name }),
         asks > 0 && (
           <span className="min-w-4 rounded-full bg-tone-orange px-1 text-center text-[10px] font-medium leading-4 text-white">
             {asks}
@@ -419,7 +428,7 @@ function AssistantTabs() {
       {item(
         "desk",
         <Activity size={12} />,
-        `看${name}在做什么`,
+        t("assistant.watch", { name }),
         running > 0 && (
           <span className="flex items-center gap-1 text-[10px] tabular-nums text-dim">
             <span className="size-1.5 animate-pulse rounded-full bg-tone-blue" />

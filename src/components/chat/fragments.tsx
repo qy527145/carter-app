@@ -2,6 +2,7 @@ import { Brain, ChevronRight, FileText, LoaderCircle, Wrench } from "lucide-reac
 import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useT } from "../../lib/i18n";
 import { parseContexts } from "../../lib/promptContext";
 import type { Item, Turn } from "../../store";
 import { MessageImages } from "../Composer";
@@ -28,17 +29,19 @@ export type AssistantTurnT = Extract<Turn, { role: "assistant" }>;
  * 代码块与行内代码里**不换**：那些地方写的是「这个 token 长什么样」，
  * 换掉就成了把示例篡改成一句 markdown —— 用户复制出去的东西也跟着变了。
  */
-function inlineImageTokens(text: string): string {
+function inlineImageTokens(text: string, alt: string): string {
   const IMG = /\[img:([0-9a-fA-F]+\.[A-Za-z0-9]+)\]/g;
   const CODE = /```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]*`/g;
   let out = "";
   let last = 0;
   for (let m = CODE.exec(text); m; m = CODE.exec(text)) {
-    out += text.slice(last, m.index).replace(IMG, (_s, id: string) => `![图片](carter-img:${id})`);
+    out += text
+      .slice(last, m.index)
+      .replace(IMG, (_s, id: string) => `![${alt}](carter-img:${id})`);
     out += m[0];
     last = m.index + m[0].length;
   }
-  return out + text.slice(last).replace(IMG, (_s, id: string) => `![图片](carter-img:${id})`);
+  return out + text.slice(last).replace(IMG, (_s, id: string) => `![${alt}](carter-img:${id})`);
 }
 
 /**
@@ -48,7 +51,8 @@ function inlineImageTokens(text: string): string {
  * 这一条由 `Media.tsx` 里的 `HtmlArtifact` 自己处理。
  */
 function MarkdownText({ text, cwd, live }: { text: string; cwd: string; live: boolean }) {
-  const md = useMemo(() => inlineImageTokens(text), [text]);
+  const t = useT();
+  const md = useMemo(() => inlineImageTokens(text, t("chat.imageAlt")), [text, t]);
   const components = useMemo(
     () => ({
       img: (props: { src?: string; alt?: string }) => (
@@ -88,20 +92,21 @@ function MarkdownText({ text, cwd, live }: { text: string; cwd: string; live: bo
  *   「这里想过」的记号，不给展开（展开了也是空的）。
  */
 function ThinkingBlock({ text }: { text: string }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const opaque = text.trim() === "";
   if (opaque) {
     return (
       <div
         className="flex items-center gap-2 rounded-lg bg-ink/[0.03] px-3 py-1.5 text-xs text-dim"
-        title="渠道只返回了加密的思考（签名），内容不公开；下一轮会原样回传给上游"
+        title={t("chat.thinkingOpaqueTip")}
       >
         <span className="w-3 shrink-0" />
         <Glyph tone="violet">
           <Brain size={11} />
         </Glyph>
-        <span>思考</span>
-        <span className="text-dim/70">内容未公开</span>
+        <span>{t("chat.thinking")}</span>
+        <span className="text-dim/70">{t("chat.thinkingHidden")}</span>
       </div>
     );
   }
@@ -118,7 +123,7 @@ function ThinkingBlock({ text }: { text: string }) {
         <Glyph tone="violet">
           <Brain size={11} />
         </Glyph>
-        <span>思考</span>
+        <span>{t("chat.thinking")}</span>
       </button>
       <Collapse open={open}>
         <div className="whitespace-pre-wrap border-t border-edge px-3 py-2 text-xs leading-relaxed text-dim">
@@ -159,7 +164,7 @@ function ImageCard({ item }: { item: ImageItem }) {
  * - **失败一定展开**：出错时用户第一反应是看输出，让他再展开一次是多余的；
  * - 跑着的调用要把当前那一步显示在标题上，否则这一轮看起来像卡住了。
  */
-function summaryOf(items: Item[]): string[] {
+function summaryOf(items: Item[], t: ReturnType<typeof useT>): string[] {
   const counts = new Map<string, number>();
   let thinking = false;
   let server = false;
@@ -172,9 +177,9 @@ function summaryOf(items: Item[]): string[] {
   }
   const parts: string[] = [];
   for (const [name, n] of counts) parts.push(n > 1 ? `${name} ×${n}` : name);
-  if (thinking) parts.push("思考");
-  if (server) parts.push("服务端");
-  if (image) parts.push("图片");
+  if (thinking) parts.push(t("chat.summary.thinking"));
+  if (server) parts.push(t("chat.summary.server"));
+  if (image) parts.push(t("chat.summary.image"));
   return parts;
 }
 
@@ -195,6 +200,7 @@ export function ProcessGroup({
   cwd: string;
   liveTurn: boolean;
 }) {
+  const t = useT();
   const failed = items.filter(
     (i): i is Extract<Item, { kind: "tool" }> =>
       i.kind === "tool" && i.result !== undefined && !i.result.ok,
@@ -205,7 +211,7 @@ export function ProcessGroup({
   const [manual, setManual] = useState<boolean | null>(null);
   // 失败时强制展开；用户手动点过之后以用户为准（与工具卡片的开关同一套规矩）。
   const open = manual ?? failed.length > 0;
-  const parts = summaryOf(items);
+  const parts = summaryOf(items, t);
 
   return (
     <div className="rounded-lg bg-ink/[0.03]">
@@ -221,12 +227,14 @@ export function ProcessGroup({
         <Glyph tone={failed.length > 0 ? "orange" : "blue"}>
           {running ? <LoaderCircle size={11} className="animate-spin" /> : <Wrench size={11} />}
         </Glyph>
-        <span className="shrink-0">过程</span>
+        <span className="shrink-0">{t("chat.process")}</span>
         <span className="min-w-0 flex-1 truncate text-dim/80">
-          {running ? `正在 ${running}…` : parts.join(" · ")}
+          {running ? t("chat.processRunning", { tool: running }) : parts.join(" · ")}
         </span>
         {failed.length > 0 && (
-          <span className="shrink-0 text-[11px] text-[var(--danger)]">{failed.length} 步失败</span>
+          <span className="shrink-0 text-[11px] text-[var(--danger)]">
+            {t("chat.processFailed", { n: failed.length })}
+          </span>
         )}
       </button>
       <Collapse open={open}>
