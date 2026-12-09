@@ -211,7 +211,7 @@ export function AppearancePage() {
               defaultValue={settings.model_sources}
               rows={2}
               spellCheck={false}
-              placeholder="https://我的镜像/models.json"
+              placeholder="https://example.com/models.json"
               className="mono mt-1.5 w-full resize-y rounded-md border border-edge bg-base px-2 py-1.5 text-[11px] text-ink outline-none focus:border-edge-strong"
               onBlur={(e) => {
                 const model_sources = e.target.value.trim();

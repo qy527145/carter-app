@@ -2,6 +2,7 @@
 
 import { CircleAlert, CircleCheck, TriangleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
+import { tNow } from "../../lib/i18n";
 
 import { type ToastKind, useToastStore } from "../../lib/toast";
 
@@ -48,7 +49,7 @@ export function ToastContainer() {
           </span>
           <button
             onClick={() => dismiss(t.id)}
-            aria-label="关闭"
+            aria-label={tNow("common.close")}
             className="shrink-0 rounded p-0.5 text-dim opacity-60 transition-opacity hover:text-ink group-hover:opacity-100"
           >
             <X size={12} />

@@ -685,6 +685,8 @@ const DICT: Record<string, readonly [string, string]> = {
   "common.more": ["更多", "More"],
   "common.remove": ["移除", "Remove"],
   "common.confirm": ["确认", "Confirm"],
+  "common.select": ["请选择", "Select…"],
+  "common.devtools": ["开发者工具", "Developer tools"],
   "session.newChat": ["新对话", "New chat"],
   "session.renameTip": ["点击重命名", "Click to rename"],
   "session.renameLater": ["发出第一句话后可以重命名", "Rename once you send the first message"],

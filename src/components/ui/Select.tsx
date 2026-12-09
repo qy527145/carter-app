@@ -6,6 +6,7 @@
 
 import { Check, ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { tNow } from "../../lib/i18n";
 
 export type Option = {
   value: string;
@@ -19,7 +20,7 @@ export function Select({
   value,
   options,
   onChange,
-  placeholder = "请选择",
+  placeholder = tNow("common.select"),
   disabled,
   className = "",
 }: {

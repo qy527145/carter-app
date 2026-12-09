@@ -25,8 +25,8 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-
 import { openDevtools } from "../../lib/api";
+import { tNow } from "../../lib/i18n";
 
 export type MenuEntry =
   | {
@@ -101,7 +101,7 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
           y: e.clientY,
           entries: [
             {
-              label: "开发者工具",
+              label: tNow("common.devtools"),
               shortcut: "⌥⌘I",
               onSelect: () => void openDevtools().catch(() => {}),
             },
