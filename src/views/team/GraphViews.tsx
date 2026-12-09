@@ -30,6 +30,7 @@ import { ArrowRight, CalendarRange, Check, Columns3, LayoutList } from "lucide-r
 import { useCallback, useMemo, useState } from "react";
 
 import { type TeamGoal, type TeamTask, teamAct } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 import { personName, priorityTone, statusTone, taskHandoff } from "../../lib/teamUi";
 import { toastError } from "../../lib/toast";
 import { HandoffButton } from "./HandoffButton";
@@ -38,10 +39,10 @@ import { usePeople } from "./people";
 export type GraphView = "lanes" | "board" | "list" | "timeline";
 
 export const GRAPH_VIEWS: { id: GraphView; label: string; icon: typeof Columns3 }[] = [
-  { id: "lanes", label: "依赖", icon: ArrowRight },
-  { id: "board", label: "看板", icon: Columns3 },
-  { id: "list", label: "清单", icon: LayoutList },
-  { id: "timeline", label: "时间线", icon: CalendarRange },
+  { id: "lanes", label: "team.view.lanes", icon: ArrowRight },
+  { id: "board", label: "team.view.board", icon: Columns3 },
+  { id: "list", label: "team.view.list", icon: LayoutList },
+  { id: "timeline", label: "team.view.timeline", icon: CalendarRange },
 ];
 
 const VIEW_KEY = "carter.team.graphView";
@@ -108,7 +109,14 @@ async function moveTask(cwd: string, task: TeamTask, to: ColumnStatus) {
       action: "task_status",
       task_id: task.id,
       status: next,
-      ...(to === "blocked" ? { blocked_reason: "在界面上标成受阻，原因待补" } : {}),
+      ...(to === "blocked"
+        ? {
+            blocked_reason: tr(
+              "在界面上标成受阻，原因待补",
+              "Marked blocked in the UI; reason to be filled in",
+            ),
+          }
+        : {}),
     });
   } catch (e) {
     toastError(e);
@@ -210,7 +218,7 @@ export function BoardView({
           >
             <header className="mb-1.5 flex items-center gap-1.5 px-1">
               <span className="size-1.5 shrink-0 rounded-full" style={{ background: tone.fg }} />
-              <span className="text-[11px] font-medium">{col.label}</span>
+              <span className="text-[11px] font-medium">{statusTone(col.status).label}</span>
               <span className="text-[10px] tabular-nums text-dim">{items.length}</span>
             </header>
 
@@ -244,7 +252,7 @@ export function BoardView({
               {/* 空列也要有落点：不然「把事拖进受阻」这种操作在空列上做不了。 */}
               {items.length === 0 && (
                 <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-edge px-2 py-4 text-[10px] text-dim">
-                  {active ? "放到这里" : "空"}
+                  {active ? tr("放到这里", "Drop here") : tr("空", "Empty")}
                 </div>
               )}
             </div>
@@ -290,7 +298,10 @@ function BoardCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={onOpen}
-      title="拖到别的列可以改状态；聚焦后按 ←/→ 也行"
+      title={tr(
+        "拖到别的列可以改状态；聚焦后按 ←/→ 也行",
+        "Drag to another column to change status; or focus it and press ←/→",
+      )}
       className={`group relative cursor-grab rounded-lg bg-elevated p-2 shadow-soft transition-[opacity,box-shadow] hover:shadow-lift active:cursor-grabbing ${
         dragging ? "opacity-40" : ""
       } ${busy ? "animate-pulse" : ""}`}
@@ -301,7 +312,7 @@ function BoardCard({
       <button
         type="button"
         onClick={onOpen}
-        aria-label={`打开任务：${task.title}`}
+        aria-label={tr(`打开任务：${task.title}`, `Open task: ${task.title}`)}
         className="pointer-events-none absolute inset-0 z-0 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-edge-strong"
         onKeyDown={(e) => {
           // ←/→ 换列：拖拽之外的备用通道，键盘用户也改得动状态。
@@ -319,9 +330,9 @@ function BoardCard({
         <span className="text-[10px]" style={{ color: priorityTone(task.priority).fg }}>
           {task.priority}
         </span>
-        {task.ready && <span className="text-[10px] text-tone-green">可开工</span>}
+        {task.ready && <span className="text-[10px] text-tone-green">{tr("可开工", "Ready")}</span>}
         <span className="ml-auto flex items-center gap-1 text-[10px] text-dim">
-          {task.assignee ? personName(people, task.assignee) : "待指派"}
+          {task.assignee ? personName(people, task.assignee) : tr("待指派", "Unassigned")}
         </span>
       </div>
       <div className="pointer-events-none relative z-[1] mt-1 line-clamp-2 text-xs font-medium leading-snug">
@@ -371,11 +382,11 @@ export function ListView({
   );
   const groups = useMemo(() => {
     const order: { status: string; label: string }[] = [
-      { status: "doing", label: "进行中" },
-      { status: "todo", label: "待办" },
-      { status: "blocked", label: "受阻" },
-      { status: "done", label: "已完成" },
-      { status: "dropped", label: "已放弃" },
+      { status: "doing", label: statusTone("doing").label },
+      { status: "todo", label: statusTone("todo").label },
+      { status: "blocked", label: statusTone("blocked").label },
+      { status: "done", label: statusTone("done").label },
+      { status: "dropped", label: statusTone("dropped").label },
     ];
     return order
       .map((g) => ({ ...g, items: visible.filter((t) => t.status === g.status) }))
@@ -385,7 +396,7 @@ export function ListView({
   if (visible.length === 0) {
     return (
       <div className="rounded-xl bg-card px-4 py-10 text-center text-xs text-dim">
-        这个筛选下没有任务。
+        {tr("这个筛选下没有任务。", "No tasks under this filter.")}
       </div>
     );
   }
@@ -471,7 +482,7 @@ function ListRow({
       <button
         type="button"
         onClick={onOpen}
-        aria-label={`打开任务：${task.title}`}
+        aria-label={tr(`打开任务：${task.title}`, `Open task: ${task.title}`)}
         className="absolute inset-0 z-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-edge-strong"
       />
       <button
@@ -479,8 +490,8 @@ function ListRow({
         disabled={done}
         // 勾选按钮要在透明层之上，否则点它是「打开任务」。
         style={{ position: "relative", zIndex: 1 }}
-        title={closed ? "重新打开" : "标记完成"}
-        aria-label={closed ? "重新打开" : "标记完成"}
+        title={closed ? tr("重新打开", "Reopen") : tr("标记完成", "Mark done")}
+        aria-label={closed ? tr("重新打开", "Reopen") : tr("标记完成", "Mark done")}
         className={`flex size-4 shrink-0 items-center justify-center rounded-full transition-colors ${
           closed
             ? "bg-tone-green text-white"
@@ -514,7 +525,7 @@ function ListRow({
       )}
       {task.waiting_on.length > 0 && (
         <span className="pointer-events-none relative z-[1] shrink-0 text-[10px] text-dim">
-          等 {task.waiting_on.length} 个
+          {tr(`等 ${task.waiting_on.length} 个`, `Waiting on ${task.waiting_on.length}`)}
         </span>
       )}
       {task.due_at && (
@@ -583,7 +594,7 @@ export function TimelineView({
   if (visible.length === 0) {
     return (
       <div className="rounded-xl bg-card px-4 py-10 text-center text-xs text-dim">
-        这个筛选下没有任务。
+        {tr("这个筛选下没有任务。", "No tasks under this filter.")}
       </div>
     );
   }
@@ -639,7 +650,7 @@ export function TimelineView({
                   <button
                     type="button"
                     onClick={() => onOpen(t)}
-                    aria-label={`打开任务：${t.title}`}
+                    aria-label={tr(`打开任务：${t.title}`, `Open task: ${t.title}`)}
                     className="absolute inset-0 z-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-edge-strong"
                   />
                   <div className="pointer-events-none relative z-[1] flex min-w-0 items-center gap-1.5 pl-1">
@@ -685,7 +696,7 @@ export function TimelineView({
                       }}
                     >
                       {shortDate(t.due_at ?? now)}
-                      {late ? " 逾期" : ""}
+                      {late ? ` ${tr("逾期", "Overdue")}` : ""}
                     </span>
                   </div>
                 </div>
@@ -695,14 +706,14 @@ export function TimelineView({
         </div>
       ) : (
         <div className="mb-3 rounded-xl bg-card px-4 py-8 text-center text-xs text-dim">
-          这个目标下的任务都还没有截止日期。
+          {tr("这个目标下的任务都还没有截止日期。", "No task under this goal has a due date yet.")}
         </div>
       )}
 
       {undated.length > 0 && (
         <section className="mt-4">
           <div className="mb-1.5 text-[10px] font-medium uppercase tracking-wider text-dim">
-            没有截止日期 · {undated.length}
+            {tr(`没有截止日期 · ${undated.length}`, `No due date · ${undated.length}`)}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {undated.map((t) => (

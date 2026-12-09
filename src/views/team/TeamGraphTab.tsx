@@ -3,6 +3,8 @@
 import { Plus, Sparkles, Target } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { TeamGoal, TeamOverview, TeamTask } from "../../lib/api";
+import { tNow } from "../../lib/i18n";
+import { tr } from "../../lib/i18nContext";
 import { formatContext } from "../../lib/promptContext";
 import { newGoalHandoff, personName, priorityTone, statusTone } from "../../lib/teamUi";
 import { DependencyGraph } from "./DependencyGraph";
@@ -39,9 +41,12 @@ export function GraphTab({
     return (
       <Empty
         icon={<Target size={20} />}
-        title="还没有目标"
-        hint="目标由卡特在对话里帮你建：说清要做成什么，它会拆成任务、理好先后。"
-        action="让卡特建一个目标"
+        title={tr("还没有目标", "No goals yet")}
+        hint={tr(
+          "目标由卡特在对话里帮你建：说清要做成什么，它会拆成任务、理好先后。",
+          "Carter builds goals with you in chat: say what needs to be done and it breaks it into tasks and orders them.",
+        )}
+        action={tr("让卡特建一个目标", "Have Carter create a goal")}
         onAction={() => onAsk(newGoalHandoff())}
       />
     );
@@ -53,17 +58,17 @@ export function GraphTab({
       <div className="w-full shrink-0 border-b border-edge p-3 lg:w-[15rem] lg:border-b-0 lg:border-r">
         <div className="mb-2 flex items-center justify-between px-1">
           <span className="text-[10px] font-medium uppercase tracking-wider text-dim">
-            目标 · {data.goals.length}
+            {tr(`目标 · ${data.goals.length}`, `Goals · ${data.goals.length}`)}
           </span>
           {/* 有目标之后也得能再加 —— 先开一条对话把「要做成什么」说清楚，让卡特建。 */}
           <button
             onClick={() => onAsk(newGoalHandoff())}
-            title="让卡特新建目标"
-            aria-label="让卡特新建目标"
+            title={tr("让卡特新建目标", "Have Carter create a goal")}
+            aria-label={tr("让卡特新建目标", "Have Carter create a goal")}
             className="flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[10px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
           >
             <Plus size={11} />
-            新建
+            {tr("新建", "New")}
           </button>
         </div>
         <div className="flex gap-1.5 overflow-x-auto lg:block lg:space-y-1.5 lg:overflow-visible">
@@ -163,13 +168,20 @@ export function GoalGraph({
         <div className="flex items-center gap-2 text-[11px] text-dim">
           <Ring value={goal.percent} />
           <span className="tabular-nums">
-            {goal.counts.done}/{goal.counts.total - goal.counts.dropped} 完成
+            {tr(
+              `${goal.counts.done}/${goal.counts.total - goal.counts.dropped} 完成`,
+              `${goal.counts.done}/${goal.counts.total - goal.counts.dropped} done`,
+            )}
           </span>
           {goal.counts.blocked > 0 && (
-            <span style={{ color: "var(--tone-orange)" }}>{goal.counts.blocked} 受阻</span>
+            <span style={{ color: "var(--tone-orange)" }}>
+              {tr(`${goal.counts.blocked} 受阻`, `${goal.counts.blocked} blocked`)}
+            </span>
           )}
           {goal.counts.doing > 0 && (
-            <span style={{ color: "var(--tone-blue)" }}>{goal.counts.doing} 进行中</span>
+            <span style={{ color: "var(--tone-blue)" }}>
+              {tr(`${goal.counts.doing} 进行中`, `${goal.counts.doing} in progress`)}
+            </span>
           )}
           <button
             onClick={() =>
@@ -179,15 +191,23 @@ export function GoalGraph({
                   title: goal.title,
                   body:
                     goal.tasks.length === 0
-                      ? `把目标「${goal.title}」（${goal.id}）拆成任务，理好依赖。`
-                      : `看一下目标「${goal.title}」（${goal.id}）的进展，接下来该推进哪件？`,
+                      ? tr(
+                          `把目标「${goal.title}」（${goal.id}）拆成任务，理好依赖。`,
+                          `Break the goal "${goal.title}" (${goal.id}) into tasks and wire up the dependencies.`,
+                        )
+                      : tr(
+                          `看一下目标「${goal.title}」（${goal.id}）的进展，接下来该推进哪件？`,
+                          `Look at the progress of the goal "${goal.title}" (${goal.id}) — what should we push next?`,
+                        ),
                 }),
               )
             }
             className="ml-1 flex items-center gap-1 rounded-md bg-ink/5 px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/10 hover:text-ink"
           >
             <Sparkles size={11} />
-            {goal.tasks.length === 0 ? "让卡特拆解" : "问问卡特"}
+            {goal.tasks.length === 0
+              ? tr("让卡特拆解", "Let Carter break it down")
+              : tr("问问卡特", "Ask Carter")}
           </button>
         </div>
       </div>
@@ -199,7 +219,7 @@ export function GoalGraph({
           <div
             className="flex items-center gap-0.5 rounded-lg bg-card p-0.5"
             role="tablist"
-            aria-label="任务图视图"
+            aria-label={tr("任务图视图", "Task graph view")}
           >
             {GRAPH_VIEWS.map((v) => {
               const Icon = v.icon;
@@ -217,7 +237,7 @@ export function GoalGraph({
                   }`}
                 >
                   <Icon size={11} />
-                  {v.label}
+                  {tNow(v.label)}
                 </button>
               );
             })}
@@ -227,26 +247,29 @@ export function GoalGraph({
 
       {assignees.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-1 text-[11px]">
-          <span className="mr-1 text-[10px] text-dim">按人看</span>
+          <span className="mr-1 text-[10px] text-dim">{tr("按人看", "By person")}</span>
           <FilterChip active={who === null} onClick={() => setWho(null)}>
-            全部
+            {tr("全部", "All")}
           </FilterChip>
           {assignees.map(([a, n]) => (
             <FilterChip key={a} active={who === a} onClick={() => setWho(who === a ? null : a)}>
               <PersonAvatar person={a} size={13} />
-              {people?.me === a ? "我" : personName(people, a)}
+              {people?.me === a ? tr("我", "Me") : personName(people, a)}
               <span className="tabular-nums opacity-60">{n}</span>
             </FilterChip>
           ))}
           <FilterChip active={who === ""} onClick={() => setWho(who === "" ? null : "")}>
-            没人负责
+            {tr("没人负责", "Unassigned")}
           </FilterChip>
         </div>
       )}
 
       {goal.tasks.length === 0 ? (
         <div className="rounded-xl bg-card p-6 text-center text-xs text-dim">
-          这个目标还没有任务。点右上角「让卡特拆解」，它会开一条新对话拆好。
+          {tr(
+            "这个目标还没有任务。点右上角「让卡特拆解」，它会开一条新对话拆好。",
+            "This goal has no tasks yet. Use “Let Carter break it down” at the top right and it works it out in a new chat.",
+          )}
         </div>
       ) : view === "lanes" ? (
         <DependencyGraph goal={goal} who={who} onOpen={(t) => onOpenTask(goal, t)} onAsk={onAsk} />
