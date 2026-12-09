@@ -28,6 +28,7 @@ import { Check, ChevronRight, CircleAlert, ListChecks } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { type TeamTodo, teamMyTasks } from "../lib/api";
+import { useT } from "../lib/i18n";
 import { priorityTone, taskCard } from "../lib/teamUi";
 import { useStore } from "../store";
 
@@ -35,6 +36,7 @@ import { useStore } from "../store";
 const COLLAPSE_KEY = "carter.team.todosCollapsed";
 
 export function TeamTodoDock() {
+  const tr = useT();
   const cwd = useStore((s) => s.cwd);
   const idle = useStore((s) => !s.streaming);
   const [todos, setTodos] = useState<TeamTodo[]>([]);
@@ -110,18 +112,18 @@ export function TeamTodoDock() {
             className={`shrink-0 transition-transform ${collapsed ? "" : "rotate-90"}`}
           />
           <ListChecks size={12} className="shrink-0" />
-          <span className="shrink-0">我的任务</span>
+          <span className="shrink-0">{tr("todo.myTasks")}</span>
           <span className="tabular-nums text-ink">{todos.length}</span>
           {blocked > 0 && (
             <span style={{ color: "var(--tone-orange)" }} className="flex items-center gap-0.5">
               <CircleAlert size={10} />
-              {blocked} 受阻
+              {tr("todo.blocked", { n: blocked })}
             </span>
           )}
           {contexts.length > 0 ? (
             // 摆在框里几条，这里就说几条 —— 直接数输入框上方那叠卡片。只数列表里勾中的话，
             // 从看板交过来的别人的任务、目标卡片都不算，这个数就和眼前对不上了。
-            <span className="text-ink">已放进输入框 {contexts.length} 条</span>
+            <span className="text-ink">{tr("todo.inComposer", { n: contexts.length })}</span>
           ) : (
             collapsed && (
               <span className="ml-auto min-w-0 truncate text-ink/80">
@@ -157,6 +159,7 @@ function TodoRow({
   picked: boolean;
   onToggle: () => void;
 }) {
+  const tr = useT();
   return (
     <div
       role="checkbox"
@@ -199,10 +202,12 @@ function TodoRow({
       </span>
       <span className="min-w-0 flex-1 truncate text-left text-xs text-ink/90">{todo.title}</span>
       {todo.status === "doing" && (
-        <span className="shrink-0 text-[10px] text-tone-blue">进行中</span>
+        <span className="shrink-0 text-[10px] text-tone-blue">{tr("todo.doing")}</span>
       )}
       {todo.waiting_on > 0 && (
-        <span className="shrink-0 text-[10px] text-dim">等 {todo.waiting_on} 个</span>
+        <span className="shrink-0 text-[10px] text-dim">
+          {tr("todo.waiting", { n: todo.waiting_on })}
+        </span>
       )}
       {todo.status === "blocked" && todo.blocked_reason && (
         <span

@@ -9,6 +9,7 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowUpCircle, ChevronDown, ExternalLink, X } from "lucide-react";
 import { useState } from "react";
+import { useT } from "../lib/i18n";
 import { cancelUpdate, percent, startUpdate, updating, useUpdateState } from "../lib/updater";
 import { useStore } from "../store";
 import { ReleaseNotes } from "./ReleaseNotes";
@@ -30,6 +31,7 @@ function mb(bytes: number): string {
 }
 
 export function UpdateNotice() {
+  const t = useT();
   const release = useStore((s) => s.updateAvailable);
   const state = useUpdateState();
   const [skipped, setSkipped] = useState(() => (release ? dismissed(release.version) : false));
@@ -65,10 +67,10 @@ export function UpdateNotice() {
             <>
               <span className="shrink-0 text-ink">
                 {state.kind === "downloading"
-                  ? `正在下载 ${release.version}`
+                  ? t("update.downloading", { v: release.version })
                   : state.kind === "installing"
-                    ? "正在安装"
-                    : "即将重启"}
+                    ? t("update.installing")
+                    : t("update.restarting")}
               </span>
               <span className="h-1 min-w-24 flex-1 overflow-hidden rounded-full bg-bubble">
                 <span
@@ -82,19 +84,19 @@ export function UpdateNotice() {
                     ? `${pct}% · ${mb(state.done)} / ${mb(state.total)}`
                     : mb(state.done)
                   : state.kind === "installing"
-                    ? "马上就好"
-                    : "Carter 会自己重新打开"}
+                    ? t("update.almostDone")
+                    : t("update.reopensItself")}
               </span>
               {state.kind === "downloading" && (
                 <Button size="sm" variant="ghost" onClick={() => void cancelUpdate()}>
-                  取消
+                  {t("common.cancel")}
                 </Button>
               )}
             </>
           ) : (
             <>
               <span className="min-w-0 truncate text-ink">
-                有新版 <span className="mono">{release.version}</span>
+                {t("update.available")} <span className="mono">{release.version}</span>
                 {release.asset_size > 0 && (
                   <span className="text-dim">（{mb(release.asset_size)}）</span>
                 )}
@@ -107,7 +109,7 @@ export function UpdateNotice() {
                     aria-expanded={expanded}
                     onClick={() => setExpanded((v) => !v)}
                   >
-                    更新内容
+                    {t("update.notes")}
                     <ChevronDown
                       size={12}
                       className={`ml-1 transition-transform duration-150 ${expanded ? "rotate-180" : ""}`}
@@ -116,17 +118,17 @@ export function UpdateNotice() {
                 ) : (
                   // 没有说明的版本（这套约定之前发的）只能去 Release 页面看。
                   <IconButton
-                    title="在浏览器里打开这一版的发布页"
-                    aria-label="发布页"
+                    title={t("update.openReleaseTip")}
+                    aria-label={t("update.releasePage")}
                     onClick={() => void openUrl(release.html_url).catch(() => {})}
                   >
                     <ExternalLink size={12} />
                   </IconButton>
                 )}
                 <Button size="sm" onClick={() => void startUpdate()}>
-                  立即更新
+                  {t("update.updateNow")}
                 </Button>
-                <IconButton title="稍后再说" aria-label="稍后再说" onClick={skip}>
+                <IconButton title={t("update.later")} aria-label={t("update.later")} onClick={skip}>
                   <X size={12} />
                 </IconButton>
               </span>

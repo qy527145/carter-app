@@ -28,6 +28,7 @@ import { ChevronRight, Square, Terminal, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { type BackgroundAgentsView, type BackgroundShellView, sendCommand } from "../lib/api";
 import { fmtDuration } from "../lib/format";
+import { tr } from "../lib/i18nContext";
 import { toastError } from "../lib/toast";
 import { useStore } from "../store";
 import { AgentRows } from "./toolcards/ToolCard";
@@ -36,8 +37,8 @@ import { Collapse } from "./ui/Panel";
 /** 怎么进的后台。模型起的最常见，不标；另外两种标出来，免得人以为是模型自作主张。 */
 const ORIGIN_LABEL: Record<BackgroundShellView["origin"], string | null> = {
   model: null,
-  user: "手动转入",
-  timeout: "超时转入",
+  user: tr("手动转入", "Moved by you"),
+  timeout: tr("超时转入", "Timed out"),
 };
 
 export function BackgroundTasksBar() {
@@ -107,7 +108,11 @@ export function BackgroundTasksBar() {
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          title={open ? "收起后台任务" : "展开后台任务"}
+          title={
+            open
+              ? tr("收起后台任务", "Collapse background tasks")
+              : tr("展开后台任务", "Expand background tasks")
+          }
           className="flex w-full min-w-0 items-center gap-2 py-0.5 text-left"
         >
           <ChevronRight
@@ -115,9 +120,16 @@ export function BackgroundTasksBar() {
             className={`shrink-0 text-dim transition-transform ${open ? "rotate-90" : ""}`}
           />
           <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-tone-blue" />
-          <span className="shrink-0 text-xs text-ink">{count} 个后台任务运行中</span>
+          <span className="shrink-0 text-xs text-ink">
+            {tr(
+              `${count} 个后台任务运行中`,
+              `${count} background task${count > 1 ? "s" : ""} running`,
+            )}
+          </span>
           <span className="shrink-0 tabular-nums text-[11px] text-dim">
-            {count > 1 ? "最长" : "已运行"} {fmtDuration(longest)}
+            {count > 1
+              ? tr(`最长 ${fmtDuration(longest)}`, `longest ${fmtDuration(longest)}`)
+              : tr(`已运行 ${fmtDuration(longest)}`, `running ${fmtDuration(longest)}`)}
           </span>
           {!open && (
             <span className="mono min-w-0 flex-1 truncate text-[11px] text-dim/70">{preview}</span>
@@ -141,7 +153,10 @@ export function BackgroundTasksBar() {
                 </span>
                 <KillButton
                   disabled={killing.has(s.id)}
-                  title="结束这条命令（连同子进程）。模型会收到「被用户终止」的通知"
+                  title={tr(
+                    "结束这条命令（连同子进程）。模型会收到「被用户终止」的通知",
+                    "End this command (and its child processes). The model is told you terminated it",
+                  )}
                   onClick={() => kill(s.id, { type: "kill_shell", shell_id: s.id })}
                 />
               </div>
@@ -157,7 +172,10 @@ export function BackgroundTasksBar() {
               />
             ))}
             <div className="pt-0.5 text-[11px] text-dim/70">
-              跑完会自动唤醒这条对话接着做；手动终止也会告诉它。
+              {tr(
+                "跑完会自动唤醒这条对话接着做；手动终止也会告诉它。",
+                "When it finishes it wakes this chat to continue; killing it also tells the model.",
+              )}
             </div>
           </div>
         </Collapse>
@@ -185,7 +203,7 @@ function AgentGroupRow({
 }) {
   const [open, setOpen] = useState(false);
   const running = g.agents.filter((a) => a.status === "running").length;
-  const names = g.agents.map((a) => a.description).join("、");
+  const names = g.agents.map((a) => a.description).join(tr("、", ", "));
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-2 text-[11px]">
@@ -201,7 +219,10 @@ function AgentGroupRow({
           />
           <Users size={11} className="shrink-0 text-tone-violet" />
           <span className="shrink-0 text-ink/90">
-            {running}/{g.agents.length} 个子 agent 在跑
+            {tr(
+              `${running}/${g.agents.length} 个子 agent 在跑`,
+              `${running}/${g.agents.length} subagents running`,
+            )}
           </span>
           <span className="min-w-0 flex-1 truncate text-dim/70" title={names}>
             {names}
@@ -210,7 +231,10 @@ function AgentGroupRow({
         <span className="shrink-0 tabular-nums text-dim">{elapsed}</span>
         <KillButton
           disabled={killing}
-          title="终止这组子 agent。模型会收到「被用户终止」的通知，已有的半截结论也会带上"
+          title={tr(
+            "终止这组子 agent。模型会收到「被用户终止」的通知，已有的半截结论也会带上",
+            "End this group of subagents. The model is told you terminated them and gets the partial results",
+          )}
           onClick={onKill}
         />
       </div>
@@ -241,7 +265,7 @@ function KillButton({
       className="inline-flex shrink-0 items-center gap-1 rounded bg-bubble px-1.5 py-0.5 text-[11px] text-dim transition-colors hover:text-[var(--danger)] disabled:opacity-40"
     >
       <Square size={9} />
-      终止
+      {tr("终止", "Kill")}
     </button>
   );
 }

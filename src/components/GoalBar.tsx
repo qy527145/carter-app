@@ -8,6 +8,7 @@
 import { CircleCheck, CircleDashed, CirclePause, CircleSlash, Pencil, Play, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { GoalView } from "../lib/api";
+import { useT } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 import * as ops from "../lib/sessionOps";
 import { useStore } from "../store";
@@ -30,6 +31,7 @@ function tone(status: GoalView["status"]): Tone {
 }
 
 export function GoalBar() {
+  const t = useT();
   const goal = useStore((s) => s.goal);
   const sessionId = useStore((s) => s.sessionId);
   const [editing, setEditing] = useState(false);
@@ -42,8 +44,8 @@ export function GoalBar() {
   }, [goal?.objective, goal === null]);
 
   if (!goal || !sessionId) return null;
-  const t = tone(goal.status);
-  const Icon = t.icon;
+  const look = tone(goal.status);
+  const Icon = look.icon;
 
   const submit = () => {
     const text = draft.trim();
@@ -53,12 +55,14 @@ export function GoalBar() {
 
   return (
     <div className="shrink-0 px-4 pt-2">
-      <div className={`mx-auto flex max-w-3xl items-start gap-2 rounded-xl px-3 py-2 ${t.bg}`}>
-        <Icon size={14} className={`icon-optical shrink-0 ${t.cls}`} />
+      <div className={`mx-auto flex max-w-3xl items-start gap-2 rounded-xl px-3 py-2 ${look.bg}`}>
+        <Icon size={14} className={`icon-optical shrink-0 ${look.cls}`} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-[11px] text-dim">
-            <span className={t.cls}>目标 · {goal.status_label}</span>
-            {goal.auto_continues > 0 && <span>已自动继续 {goal.auto_continues} 轮</span>}
+            <span className={look.cls}>{t("goal.label", { status: goal.status_label })}</span>
+            {goal.auto_continues > 0 && (
+              <span>{t("goal.autoContinued", { n: goal.auto_continues })}</span>
+            )}
           </div>
 
           {editing ? (
@@ -78,7 +82,7 @@ export function GoalBar() {
                 onClick={submit}
                 className="rounded bg-bubble px-2 py-1 text-[11px] text-dim hover:text-ink"
               >
-                保存
+                {t("common.save")}
               </button>
             </div>
           ) : (
@@ -90,7 +94,7 @@ export function GoalBar() {
           {/* 模型说「卡住了 / 要你拍板」时把原因显出来 —— 那是它停下来说的话，
               只显示一个「被卡住」而不说卡在哪，等于没做这个功能。 */}
           {goal.note && (
-            <div className={`mt-1 whitespace-pre-wrap break-words text-xs ${t.cls}`}>
+            <div className={`mt-1 whitespace-pre-wrap break-words text-xs ${look.cls}`}>
               {goal.note}
             </div>
           )}
@@ -99,18 +103,21 @@ export function GoalBar() {
         <div className="flex shrink-0 items-center gap-0.5">
           {goal.status === "active" ? (
             <IconButton
-              title="暂停：不再自动继续"
+              title={t("goal.pauseTip")}
               onClick={() => ops.goal(sessionId, { type: "pause" })}
             >
               <CirclePause size={13} />
             </IconButton>
           ) : (
-            <IconButton title="继续推进" onClick={() => ops.goal(sessionId, { type: "resume" })}>
+            <IconButton
+              title={t("goal.resumeTip")}
+              onClick={() => ops.goal(sessionId, { type: "resume" })}
+            >
               <Play size={13} />
             </IconButton>
           )}
           <IconButton
-            title="编辑目标"
+            title={t("goal.editTip")}
             onClick={() => {
               setDraft(goal.objective);
               setEditing(true);
@@ -119,11 +126,17 @@ export function GoalBar() {
             <Pencil size={12} />
           </IconButton>
           {goal.status !== "completed" && (
-            <IconButton title="标记完成" onClick={() => ops.goal(sessionId, { type: "complete" })}>
+            <IconButton
+              title={t("goal.completeTip")}
+              onClick={() => ops.goal(sessionId, { type: "complete" })}
+            >
               <CircleCheck size={13} />
             </IconButton>
           )}
-          <IconButton title="清除目标" onClick={() => ops.goal(sessionId, { type: "clear" })}>
+          <IconButton
+            title={t("goal.clearTip")}
+            onClick={() => ops.goal(sessionId, { type: "clear" })}
+          >
             <X size={12} />
           </IconButton>
         </div>

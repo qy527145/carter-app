@@ -7,6 +7,7 @@
 import { Check, EyeOff } from "lucide-react";
 import { useState } from "react";
 import { type AssistantTicket, assistantTicketAction } from "../lib/api";
+import { useT } from "../lib/i18n";
 import { isImeComposing } from "../lib/ime";
 import { toastError, toastOk } from "../lib/toast";
 import { Button } from "./ui/Button";
@@ -17,6 +18,7 @@ import { Input } from "./ui/Input";
  * 助理对话的汇报卡片上没有别的入口，要带。
  */
 export function TicketReply({ t, withDone = false }: { t: AssistantTicket; withDone?: boolean }) {
+  const tr = useT();
   const [text, setText] = useState("");
   // 点中的候选。点一下只是「选上」，还得按发送才算答 —— 这些候选就是给用户拍板的，
   // 误点一下就替人做了决定，收不回来。
@@ -34,7 +36,7 @@ export function TicketReply({ t, withDone = false }: { t: AssistantTicket; withD
     setBusy(true);
     assistantTicketAction(t.id, { type: "reply", text: reply.trim() })
       .then(() => {
-        toastOk("已送进工单");
+        toastOk(tr("ticket.sent"));
         setText("");
         setPicked(null);
       })
@@ -58,7 +60,7 @@ export function TicketReply({ t, withDone = false }: { t: AssistantTicket; withD
     if (busy) return;
     setBusy(true);
     assistantTicketAction(t.id, { type: "done" })
-      .then(() => toastOk("已结束"))
+      .then(() => toastOk(tr("ticket.done")))
       .catch(toastError)
       .finally(() => setBusy(false));
   };
@@ -67,7 +69,7 @@ export function TicketReply({ t, withDone = false }: { t: AssistantTicket; withD
     if (busy) return;
     setBusy(true);
     assistantTicketAction(t.id, { type: "ignore" })
-      .then(() => toastOk("已忽略（工单没结束，面板上还在）"))
+      .then(() => toastOk(tr("ticket.ignoredToast")))
       .catch(toastError)
       .finally(() => setBusy(false));
   };
@@ -102,10 +104,10 @@ export function TicketReply({ t, withDone = false }: { t: AssistantTicket; withD
           }}
           placeholder={
             options.length > 0
-              ? "都不合适？自己写一句"
+              ? tr("ticket.writeOwn")
               : t.status === "needs_user"
-                ? "回答它的问题，它会接着干"
-                : "补充要求，让它接着干"
+                ? tr("ticket.answerQuestion")
+                : tr("ticket.addRequirements")
           }
           className="text-xs"
         />
@@ -115,7 +117,7 @@ export function TicketReply({ t, withDone = false }: { t: AssistantTicket; withD
           disabled={busy || !pending}
           onClick={() => send(pending)}
         >
-          发送
+          {tr("composer.send")}
         </Button>
         {withDone && (
           <>
@@ -124,20 +126,20 @@ export function TicketReply({ t, withDone = false }: { t: AssistantTicket; withD
               variant="ghost"
               disabled={busy}
               onClick={ignore}
-              title="我知道了，先不回复 —— 这条汇报从助理对话里排掉。工单不结束，面板上照常显示"
+              title={tr("ticket.ignoreTip")}
             >
               <EyeOff size={12} />
-              忽略
+              {tr("ticket.ignore")}
             </Button>
             <Button
               size="sm"
               variant="ghost"
               disabled={busy}
               onClick={done}
-              title="看过了，不用再做什么，结束这张工单"
+              title={tr("ticket.endTip")}
             >
               <Check size={12} />
-              结束
+              {tr("ticket.end")}
             </Button>
           </>
         )}
