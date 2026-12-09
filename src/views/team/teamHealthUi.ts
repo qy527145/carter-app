@@ -5,6 +5,7 @@
 // 会当成 bug 报上来。
 
 import type { TeamCheck, TeamCheckState } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 
 /** 一种状态的视觉说法。字形与文字成对给，不靠颜色单独传达。 */
 export type Glyph = {
@@ -17,13 +18,13 @@ export type Glyph = {
 export function checkGlyph(state: TeamCheckState): Glyph {
   switch (state) {
     case "ok":
-      return { tone: "ok", label: "就绪" };
+      return { tone: "ok", label: tr("就绪", "Ready") };
     case "warn":
-      return { tone: "warn", label: "该处理" };
+      return { tone: "warn", label: tr("该处理", "Needs attention") };
     case "broken":
-      return { tone: "broken", label: "没在工作" };
+      return { tone: "broken", label: tr("没在工作", "Not working") };
     case "not_applicable":
-      return { tone: "muted", label: "不适用" };
+      return { tone: "muted", label: tr("不适用", "N/A") };
   }
 }
 
@@ -54,7 +55,12 @@ export function healthSummary(checks: TeamCheck[]): Summary {
   const attention = broken + warn;
   // 「坏了 2 项」与「该处理 2 项」不是一回事：前者意味着团队同步/消息已经停了，
   // 后者只是一些收尾的事。说清是哪种，用户才知道要不要现在放下手头的事。
-  const label = broken > 0 ? `${broken} 项没在工作` : attention > 0 ? `${attention} 项待处理` : "";
+  const label =
+    broken > 0
+      ? tr(`${broken} 项没在工作`, `${broken} not working`)
+      : attention > 0
+        ? tr(`${attention} 项待处理`, `${attention} need attention`)
+        : "";
   return { broken, warn, attention, label };
 }
 

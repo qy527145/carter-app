@@ -3,12 +3,13 @@
 import { ChevronRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Collapse } from "../../components/ui/Panel";
+import { tr } from "../../lib/i18nContext";
 
 export const FAILURES_TO_SHOW = 3;
 
 export function minutesLabel(m: number): string {
-  if (m % 60 === 0) return `每 ${m / 60} 小时`;
-  return `每 ${m} 分钟`;
+  if (m % 60 === 0) return tr(`每 ${m / 60} 小时`, `Every ${m / 60} h`);
+  return tr(`每 ${m} 分钟`, `Every ${m} min`);
 }
 
 /** 一行标题 + 点开的内容。 */

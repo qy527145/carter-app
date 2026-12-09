@@ -21,6 +21,7 @@ import {
   User,
 } from "lucide-react";
 import type { FeedActor, FeedItem, FeedKind } from "../../lib/api";
+import { tr } from "../../lib/i18nContext";
 
 export const KIND_ICON: Record<FeedKind, typeof Bot> = {
   brief: User,
@@ -40,23 +41,27 @@ export const KIND_ICON: Record<FeedKind, typeof Bot> = {
 };
 
 export const ACTOR_LABEL: Record<FeedActor, string> = {
-  boss: "你",
+  boss: tr("你", "You"),
   // 秘书一项在渲染时换成用户起的名字（见 `actorLabel`）。
   secretary: "",
-  worker: "工单",
-  system: "系统",
+  worker: tr("工单", "Ticket"),
+  system: tr("系统", "System"),
 };
 
 /** 筛选：老板最关心的几类放前面。 */
 export type Filter = "all" | "decided" | "asked" | "dispatch" | "report" | "alert";
 
 export const FILTERS: { id: Filter; label: string; kinds: FeedKind[] | null }[] = [
-  { id: "all", label: "全部", kinds: null },
-  { id: "decided", label: "替你拍板", kinds: ["directive", "proposal"] },
-  { id: "asked", label: "向你请示", kinds: ["escalation", "answer"] },
-  { id: "dispatch", label: "派活", kinds: ["dispatch", "intake", "brief"] },
-  { id: "report", label: "工单汇报", kinds: ["report", "letter", "verify", "close"] },
-  { id: "alert", label: "出岔子", kinds: ["alert", "action"] },
+  { id: "all", label: tr("全部", "All"), kinds: null },
+  { id: "decided", label: tr("替你拍板", "Decided for you"), kinds: ["directive", "proposal"] },
+  { id: "asked", label: tr("向你请示", "Asked you"), kinds: ["escalation", "answer"] },
+  { id: "dispatch", label: tr("派活", "Dispatched"), kinds: ["dispatch", "intake", "brief"] },
+  {
+    id: "report",
+    label: tr("工单汇报", "Ticket reports"),
+    kinds: ["report", "letter", "verify", "close"],
+  },
+  { id: "alert", label: tr("出岔子", "Trouble"), kinds: ["alert", "action"] },
 ];
 
 export function toneClass(item: FeedItem): string {
@@ -87,9 +92,12 @@ export function dayLabel(ms: number): string {
     a.getFullYear() === b.getFullYear() &&
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate();
-  if (same(d, today)) return "今天";
-  if (same(d, y)) return "昨天";
-  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  if (same(d, today)) return tr("今天", "Today");
+  if (same(d, y)) return tr("昨天", "Yesterday");
+  return tr(
+    `${d.getMonth() + 1} 月 ${d.getDate()} 日`,
+    `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`,
+  );
 }
 
 export function hhmm(ms: number): string {
