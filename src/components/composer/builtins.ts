@@ -1,5 +1,6 @@
 // 内置命令：名单、拆分与执行。
 //
+import { tr } from "../../lib/i18nContext";
 import * as ops from "../../lib/sessionOps";
 import { useStore } from "../../store";
 
@@ -85,10 +86,17 @@ export function runBuiltin(name: string, args: string, ctx: BuiltinCtx): Builtin
       useStore.getState().setView("settings");
       return "done";
     case "model":
-      ctx.setNotice("点输入框下方的模型名即可切换");
+      ctx.setNotice(
+        tr("点输入框下方的模型名即可切换", "Click the model name below the composer to switch"),
+      );
       return "done";
     case "cwd":
-      ctx.setNotice("点输入框下方的工作目录即可切换（会新开一个会话）");
+      ctx.setNotice(
+        tr(
+          "点输入框下方的工作目录即可切换（会新开一个会话）",
+          "Click the working directory below the composer to switch (starts a new chat)",
+        ),
+      );
       return "done";
     case "btw":
     case "side":
@@ -99,10 +107,13 @@ export function runBuiltin(name: string, args: string, ctx: BuiltinCtx): Builtin
       return runGoal(args, ctx);
     case "compact": {
       const id = useStore.getState().sessionId;
-      if (!id) ctx.setNotice("会话还没就绪");
+      if (!id) ctx.setNotice(tr("会话还没就绪", "Chat not ready"));
       else {
         ops.compact(id);
-        if (useStore.getState().streaming) ctx.setNotice("这一轮跑完之后压缩上下文");
+        if (useStore.getState().streaming)
+          ctx.setNotice(
+            tr("这一轮跑完之后压缩上下文", "Context will be compacted after this turn"),
+          );
       }
       return "done";
     }
@@ -123,7 +134,7 @@ export function runBuiltin(name: string, args: string, ctx: BuiltinCtx): Builtin
 function runGoal(args: string, ctx: BuiltinCtx): BuiltinResult {
   const id = useStore.getState().sessionId;
   if (!id) {
-    ctx.setNotice("会话还没就绪");
+    ctx.setNotice(tr("会话还没就绪", "Chat not ready"));
     return "done";
   }
   const a = args.trim();
@@ -131,7 +142,12 @@ function runGoal(args: string, ctx: BuiltinCtx): BuiltinResult {
     // 无参数 = 查看。已有目标时目标条就在输入框上方，这里只需说清怎么改；
     // 还没有的话把输入框切回 `/goal `，让用户接着打目标正文。
     if (useStore.getState().goal) {
-      ctx.setNotice("目标在上方那条里。用 `/goal <新的目标>` 改写正文，或点目标条上的按钮。");
+      ctx.setNotice(
+        tr(
+          "目标在上方那条里。用 `/goal <新的目标>` 改写正文，或点目标条上的按钮。",
+          "The goal is in the bar above. Use `/goal <new goal>` to rewrite it, or use the buttons on the bar.",
+        ),
+      );
       return "done";
     }
     return "needs-args";
@@ -170,20 +186,39 @@ export function focusEnd(ta: HTMLTextAreaElement | null, pos: number) {
   });
 }
 
-export const HELP_TEXT = [
-  "可用命令：",
-  "/new       开启新对话",
-  "/model     切换模型（也可以点输入框下方的模型名）",
-  "/cwd       切换工作目录（也可以点输入框下方路径）",
-  "/fork      从当前会话派生新会话",
-  "/btw       开一个不影响主对话的侧边聊天（可带上第一句：/btw 这个函数干嘛的）",
-  "/goal      长任务目标：模型停下而目标没做完时会自动继续",
-  "           /goal <目标> 设定    /goal pause | resume | done | clear",
-  "/compact   压缩上下文：较早的对话换成一段摘要（输入框右下角的百分比也能点）",
-  "/export    导出当前会话到下载目录",
-  "/settings  打开设置",
-  "/help      显示这段说明",
-  "",
-  "输入 / 开头会弹出命令菜单，@ 开头会弹出文件/目录引用菜单（目录可以一层层往下选），图片可以直接粘贴。",
-  "另外 ~/.carter/commands/ 里的自定义命令（Markdown）也会出现在菜单里。",
-].join("\n");
+export const HELP_TEXT = tr(
+  [
+    "可用命令：",
+    "/new       开启新对话",
+    "/model     切换模型（也可以点输入框下方的模型名）",
+    "/cwd       切换工作目录（也可以点输入框下方路径）",
+    "/fork      从当前会话派生新会话",
+    "/btw       开一个不影响主对话的侧边聊天（可带上第一句：/btw 这个函数干嘛的）",
+    "/goal      长任务目标：模型停下而目标没做完时会自动继续",
+    "           /goal <目标> 设定    /goal pause | resume | done | clear",
+    "/compact   压缩上下文：较早的对话换成一段摘要（输入框右下角的百分比也能点）",
+    "/export    导出当前会话到下载目录",
+    "/settings  打开设置",
+    "/help      显示这段说明",
+    "",
+    "输入 / 开头会弹出命令菜单，@ 开头会弹出文件/目录引用菜单（目录可以一层层往下选），图片可以直接粘贴。",
+    "另外 ~/.carter/commands/ 里的自定义命令（Markdown）也会出现在菜单里。",
+  ].join("\n"),
+  [
+    "Available commands:",
+    "/new       Start a new chat",
+    "/model     Switch model (or click the model name below the composer)",
+    "/cwd       Switch working directory (or click the path below the composer)",
+    "/fork      Fork a new chat from this one",
+    "/btw       Side chat that does not touch the main chat (may start with a question: /btw what does this function do)",
+    "/goal      Long-run goal: auto-continues when the model stops before the goal is done",
+    "           /goal <goal> set    /goal pause | resume | done | clear",
+    "/compact   Compact context: older turns become a summary (the percentage at the bottom right works too)",
+    "/export    Export this chat to Downloads",
+    "/settings  Open settings",
+    "/help      Show this help",
+    "",
+    "Type / for the command menu and @ for the file/directory reference menu (directories drill down); images can be pasted directly.",
+    "Custom commands (Markdown) in ~/.carter/commands/ also appear in the menu.",
+  ].join("\n"),
+);

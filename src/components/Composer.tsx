@@ -40,6 +40,7 @@ import {
 import { landFlight } from "../lib/flight";
 import { fmtTokens, shortenPath } from "../lib/format";
 import { useT } from "../lib/i18n";
+import { activeLocale } from "../lib/i18nContext";
 import { isImeComposing } from "../lib/ime";
 import { displayName, modelTitle, useModelCatalog } from "../lib/modelLabel";
 import { contextSummary, formatContext, parseContexts } from "../lib/promptContext";
@@ -277,14 +278,14 @@ export function Composer() {
           insert: `/${c.name} `,
           // 名字不带斜杠：左边的图标已经说明「这是一条命令」，再挂一个 `/` 是噪音。
           label: c.name,
-          hint: c.description || c.argument_hint || "",
+          hint: builtinDescription(c) || c.argument_hint || "",
           // 自定义命令（`~/.carter/commands/`）是展开成提示词发给模型的，统一一个图标。
           icon: c.kind === "builtin" ? (look?.icon ?? Zap) : Sparkles,
           tone: c.kind === "builtin" ? (look?.tone ?? "green") : "pink",
           badge: c.kind === "builtin" ? undefined : t("composer.customTag"),
         };
       });
-  }, [text, commands, command]);
+  }, [text, commands, command, t]);
 
   const fileItems: MenuItem[] = useMemo(() => {
     if (fileQuery === null) return [];
@@ -896,6 +897,20 @@ function CommandTag({
       {name}
     </span>
   );
+}
+
+/**
+ * 命令菜单里的一行说明。
+ *
+ * 内置命令的说明由后端给出，写成「中文\u{1}English」两半（见 core 的 `input.rs`）——
+ * 这里按界面语言挑一半。自定义命令是用户自己写的 Markdown，原样显示。
+ */
+function builtinDescription(c: CommandRow): string {
+  const raw = c.description;
+  const i = raw.indexOf("\u0001");
+  if (i < 0) return raw;
+  const [zh, en] = [raw.slice(0, i), raw.slice(i + 1)];
+  return activeLocale() === "en" ? en || zh : zh;
 }
 
 /** 排队消息的编号。只在本进程内有效，`turn_started` 原样带回即可。 */

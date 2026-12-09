@@ -75,12 +75,31 @@ const GUI_BUILTINS: &[(&str, &str)] = &[
     ("help", "显示可用命令"),
 ];
 
+/// 内置命令的英文说明，与 [`GUI_BUILTINS`] 一一对应。
+fn en_description(name: &str) -> &'static str {
+    match name {
+        "new" => "Start a new chat",
+        "model" => "Switch model",
+        "cwd" => "Switch working directory (starts a new chat)",
+        "fork" => "Fork a new chat from this one",
+        "btw" => "Side chat that does not touch the main chat",
+        "goal" => "Set or view a long-run goal the model keeps working toward",
+        "compact" => "Compact context: turn older turns into a summary",
+        "export" => "Export this chat to Downloads",
+        "settings" => "Open settings",
+        "help" => "Show available commands",
+        _ => "",
+    }
+}
+
 pub fn list(cwd: &Path) -> Vec<CommandRow> {
     let mut rows: Vec<CommandRow> = GUI_BUILTINS
         .iter()
         .map(|(name, description)| CommandRow {
             name: (*name).to_string(),
-            description: (*description).to_string(),
+            // 中文原文加上英文译名，前端按界面语言挑一半（见 `Composer.tsx` 的
+            // `builtinDescription`）。只放中文的话，英文界面的命令菜单会中英混排。
+            description: format!("{description}\u{1}{}", en_description(name)),
             argument_hint: None,
             kind: "builtin",
         })
