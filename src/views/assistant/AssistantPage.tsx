@@ -38,6 +38,7 @@ import {
 } from "../../lib/api";
 import { VERDICT_LABEL, verdictTone } from "../../lib/decisionUi";
 import { fullTime, relTime } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { useSecretaryName } from "../../lib/secretaryName";
 import {
   openAssistantDesk,
@@ -117,11 +118,14 @@ export function AssistantPage() {
 
         {/* 先列要人处理的：有就放最上面，没有就整块不出现。 */}
         {needsYou > 0 && (
-          <Section title="需要你处理">
+          <Section title={tr("需要你处理", "Needs you")}>
             <div className="space-y-2">
               {broken.map((s) => (
                 <Banner key={s.id} kind="error">
-                  观察源「{s.name}」连续 {s.state.failures} 次检查失败：{s.state.last_error}
+                  {tr(
+                    `观察源「${s.name}」连续 ${s.state.failures} 次检查失败：${s.state.last_error}`,
+                    `Source "${s.name}" failed ${s.state.failures} checks in a row: ${s.state.last_error}`,
+                  )}
                 </Banner>
               ))}
               {open.map((e) => (
@@ -178,7 +182,7 @@ function Header({ settings }: { settings: AssistantSettings }) {
               autoFocus
               value={draft}
               maxLength={12}
-              aria-label="助理的名字"
+              aria-label={tr("助理的名字", "The assistant name")}
               onChange={(e) => setDraft(e.target.value)}
               onBlur={() => {
                 setRenaming(false);
@@ -197,7 +201,7 @@ function Header({ settings }: { settings: AssistantSettings }) {
           ) : (
             <button
               type="button"
-              title="给你的助理改个名字"
+              title={tr("给你的助理改个名字", "Give your assistant a new name")}
               onClick={() => {
                 setDraft(name);
                 setRenaming(true);
@@ -211,30 +215,41 @@ function Header({ settings }: { settings: AssistantSettings }) {
               />
             </button>
           )}
-          <span className="text-[12px] text-dim">你的助理</span>
+          <span className="text-[12px] text-dim">{tr("你的助理", "Your assistant")}</span>
           {settings.paused ? (
-            <Badge tone="orange">已暂停</Badge>
+            <Badge tone="orange">{tr("已暂停", "Paused")}</Badge>
           ) : (
             <span className="flex items-center gap-1 text-[11px] text-dim">
               <span className="size-1.5 rounded-full bg-tone-green" />
-              在值守
+              {tr("在值守", "On duty")}
             </span>
           )}
         </div>
         <div className="mt-0.5 text-[12px] leading-relaxed text-dim">
-          {name}盯着你交代的几件事，够得上规矩的自己去办，其余的来问你。点名字可以改名。
+          {tr(
+            `${name}盯着你交代的几件事，够得上规矩的自己去办，其余的来问你。点名字可以改名。`,
+            `${name} watches the things you hand over, handles what the rules allow, and asks you about the rest. Click the name to rename.`,
+          )}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
         <IconButton
-          title={settings.paused ? `恢复${name}` : `暂停${name}（观察照跑，不再接新活）`}
+          title={
+            settings.paused
+              ? tr(`恢复${name}`, `Resume ${name}`)
+              : tr(
+                  `暂停${name}（观察照跑，不再接新活）`,
+                  `Pause ${name} (watching continues, no new work)`,
+                )
+          }
           disabled={busy}
           onClick={() => save({ paused: !settings.paused })}
         >
           {settings.paused ? <Play size={13} /> : <Pause size={13} />}
         </IconButton>
         <Button size="sm" variant="primary" onClick={() => void openSecretaryChat()}>
-          <MessageSquare size={12} />和{name}说话
+          <MessageSquare size={12} />
+          {tr(`和${name}说话`, `Talk to ${name}`)}
         </Button>
       </div>
     </div>
@@ -249,33 +264,34 @@ function AtAGlance({ metrics, name }: { metrics?: AssistantView["metrics"]; name
   return (
     <div className="mb-6 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-card px-3 py-2 text-[11px] text-dim">
       <span>
-        今天请示{" "}
+        {tr("今天请示", "Asked today")}{" "}
         <strong className="font-medium tabular-nums text-ink">{metrics.escalations_today}</strong>
       </span>
       <span className="text-dim/40">·</span>
       <span>
-        自决{" "}
+        {tr("自决", "Self-decided")}{" "}
         <strong className="font-medium tabular-nums text-ink">{metrics.directives_today}</strong>
       </span>
       {rate && (
         <>
           <span className="text-dim/40">·</span>
           <span>
-            自决率 <strong className="font-medium tabular-nums text-ink">{rate}</strong>
+            {tr("自决率", "Self-decided rate")}{" "}
+            <strong className="font-medium tabular-nums text-ink">{rate}</strong>
           </span>
         </>
       )}
       <span className="text-dim/40">·</span>
       <span>
-        在办 <strong className="font-medium tabular-nums text-ink">{metrics.open_tickets}</strong>{" "}
-        张
+        {tr("在办", "Open tickets")}{" "}
+        <strong className="font-medium tabular-nums text-ink">{metrics.open_tickets}</strong>
       </span>
       <button
         type="button"
         className="ml-auto shrink-0 rounded px-1 text-ink underline decoration-edge-strong underline-offset-2 hover:decoration-ink"
         onClick={() => void openAssistantDesk()}
       >
-        看{name}在做什么
+        {tr(`看${name}在做什么`, `Watch ${name} work`)}
       </button>
     </div>
   );
@@ -293,9 +309,14 @@ function MemoryLink({ name, count }: { name: string; count: number }) {
         <Brain size={13} />
       </span>
       <span className="min-w-0 flex-1 text-[12px] text-dim">
-        <span className="text-ink">长期记忆</span>
-        {count > 0 ? ` · 已记下 ${count} 条` : " · 还没有"}。{name}和你、工单之间攒下的偏好与坑，
-        所有会话共用。
+        <span className="text-ink">{tr("长期记忆", "Long-term memory")}</span>
+        {count > 0
+          ? tr(` · 已记下 ${count} 条`, ` · ${count} saved`)
+          : tr(" · 还没有", " · none yet")}
+        {tr(
+          `。${name}和你、工单之间攒下的偏好与坑，所有会话共用。`,
+          `. Preferences and pitfalls {name} gathers with you and the tickets, shared by every chat.`,
+        )}
       </span>
       <ChevronRight size={13} className="shrink-0 text-dim" />
     </button>
@@ -308,14 +329,27 @@ function FirstRun({ hasSources, hasRules }: { hasSources: boolean; hasRules: boo
   return (
     <Banner kind="info">
       <div className="space-y-1">
-        <div className="font-medium text-ink">三步让它开始干活</div>
+        <div className="font-medium text-ink">
+          {tr("三步让它开始干活", "Three steps to put it to work")}
+        </div>
         <div className={hasSources ? "line-through opacity-60" : ""}>
-          1. 加一个观察源：一条每行输出一件事的命令，比如钉钉重要消息、GitHub 通知、主干 CI。
+          {tr(
+            "1. 加一个观察源：一条每行输出一件事的命令，比如钉钉重要消息、GitHub 通知、主干 CI。",
+            "1. Add a source: a command that prints one item per line, e.g. important DingTalk messages, GitHub notifications, main-branch CI.",
+          )}
         </div>
         <div className={hasRules ? "line-through opacity-60" : ""}>
-          2. 写一条接单规则：用一句话说清什么样的事可以替你做。
+          {tr(
+            "2. 写一条接单规则：用一句话说清什么样的事可以替你做。",
+            "2. Write an acceptance rule: one sentence on what it may do for you.",
+          )}
         </div>
-        <div>3. 先在「都先问我」下跑几天，看它判的「本来会接」对不对，再让它自己定。</div>
+        <div>
+          {tr(
+            "3. 先在「都先问我」下跑几天，看它判的「本来会接」对不对，再让它自己定。",
+            "3. Run it in “Ask me first” mode for a few days, check its “would accept” calls, then let it decide.",
+          )}
+        </div>
       </div>
     </Banner>
   );
@@ -351,15 +385,24 @@ function TicketCard({ t }: { t: AssistantTicket }) {
         </span>
         <Badge tone={TICKET_STATUS_TONE[t.status]}>{TICKET_STATUS_LABEL[t.status]}</Badge>
         {t.pending.length > 0 && t.status !== "queued" && (
-          <Badge title="等着送进执行会话的消息">{t.pending.length} 条待送</Badge>
+          <Badge title={tr("等着送进执行会话的消息", "Messages waiting for the execution chat")}>
+            {tr(`${t.pending.length} 条待送`, `${t.pending.length} pending`)}
+          </Badge>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {/* 老板不直接指挥工单：只能在工作台看来龙去脉；紧急时可以叫停（这是老板的刹车）。 */}
-          <IconButton title="在工单列表里看这张工单" onClick={() => void openTicketBoard(t.id)}>
+          <IconButton
+            title={tr("在工单列表里看这张工单", "Open this ticket in the list")}
+            onClick={() => void openTicketBoard(t.id)}
+          >
             <MessageSquare size={12} />
           </IconButton>
           {live && (
-            <IconButton title="叫停" disabled={busy} onClick={() => setConfirmStop(true)}>
+            <IconButton
+              title={tr("叫停", "Stop")}
+              disabled={busy}
+              onClick={() => setConfirmStop(true)}
+            >
               <Square size={12} />
             </IconButton>
           )}
@@ -376,17 +419,28 @@ function TicketCard({ t }: { t: AssistantTicket }) {
       )}
       {t.status === "waiting" && t.wait && (
         <div className="rounded-md bg-ink/5 px-3 py-2 text-xs leading-relaxed text-ink/80">
-          在等：{t.wait.note}
+          {tr("在等：", "Waiting for: ")}
+          {t.wait.note}
           {t.wait.keywords.length > 0 && (
-            <span className="text-dim">（认「{t.wait.keywords.join("」「")}」）</span>
+            <span className="text-dim">
+              {tr(
+                `（认「${t.wait.keywords.join("」「")}」）`,
+                `(matches "${t.wait.keywords.join('", "')}")`,
+              )}
+            </span>
           )}
-          <span className="text-dim">{` · 最晚 ${fullTime(t.wait.until)}`}</span>
+          <span className="text-dim">
+            {tr(` · 最晚 ${fullTime(t.wait.until)}`, ` · by ${fullTime(t.wait.until)}`)}
+          </span>
           {t.wait.probe && (
             <div className="mono mt-1 truncate text-[11px] text-dim" title={t.wait.probe}>
               ⌖ {t.wait.probe}
               {t.wait.probe_state?.last_error && (
                 <span className="text-[var(--danger)]">
-                  {` · 上次失败：${t.wait.probe_state.last_error}`}
+                  {tr(
+                    ` · 上次失败：${t.wait.probe_state.last_error}`,
+                    ` · last failure: ${t.wait.probe_state.last_error}`,
+                  )}
                 </span>
               )}
             </div>
@@ -395,13 +449,13 @@ function TicketCard({ t }: { t: AssistantTicket }) {
       )}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-dim">
-        {t.rule ? <span>规则「{t.rule}」</span> : null}
-        <span>来源「{t.source_name}」</span>
+        {t.rule ? <span>{tr(`规则「${t.rule}」`, `Rule "${t.rule}"`)}</span> : null}
+        <span>{tr(`来源「${t.source_name}」`, `Source "${t.source_name}"`)}</span>
         <span title={fullTime(t.updated_at)}>{relTime(t.updated_at)}</span>
         <span className="mono truncate">{t.cwd}</span>
       </div>
 
-      <Disclosure title="任务与事件">
+      <Disclosure title={tr("任务与事件", "Task and events")}>
         <div className="space-y-2 pt-1 text-[11px] leading-relaxed text-dim">
           <div className="whitespace-pre-wrap text-ink/80">{t.task}</div>
           <ul className="mono space-y-0.5">
@@ -417,19 +471,17 @@ function TicketCard({ t }: { t: AssistantTicket }) {
 
       {confirmStop && (
         <ConfirmDialog
-          title={`叫停 #${t.number}`}
+          title={tr(`叫停 #${t.number}`, `Stop #${t.number}`)}
           danger
-          confirmLabel="叫停"
-          message={
-            <>
-              正在跑的这一轮会被打断。之后同一来源再有相关事件，这张工单还会被唤醒；
-              要彻底不再管，把它标成「已完成」。执行对话本身留着，可以点开接着聊。
-            </>
-          }
+          confirmLabel={tr("叫停", "Stop")}
+          message={tr(
+            "正在跑的这一轮会被打断。之后同一来源再有相关事件，这张工单还会被唤醒；要彻底不再管，把它标成「已完成」。执行对话本身留着，可以点开接着聊。",
+            "The running turn is interrupted. A later event from the same source wakes the ticket again; mark it done to stop watching entirely. The execution chat is kept — open it to keep talking.",
+          )}
           onCancel={() => setConfirmStop(false)}
           onConfirm={() => {
             setConfirmStop(false);
-            act({ type: "stop" }, "已叫停");
+            act({ type: "stop" }, tr("已叫停", "Stopped"));
           }}
         />
       )}
@@ -443,15 +495,20 @@ function ApprovalCard({ d }: { d: AssistantDecision }) {
     <Card className="space-y-1.5">
       <div className="flex items-center gap-2">
         <Eye size={13} className="shrink-0 text-tone-blue" />
-        <span className="truncate text-sm font-medium text-ink">{d.title ?? "未命名"}</span>
-        <Badge tone="blue">本来会接</Badge>
+        <span className="truncate text-sm font-medium text-ink">
+          {d.title ?? tr("未命名", "Untitled")}
+        </span>
+        <Badge tone="blue">{tr("本来会接", "Would accept")}</Badge>
         <span className="ml-auto">
           <DecisionActions d={d} />
         </span>
       </div>
       <div className="text-xs leading-relaxed text-ink/80">{d.task}</div>
       <div className="text-[11px] text-dim">
-        规则「{d.rule}」· 来源「{d.source_name}」· {relTime(d.at)} · {d.reason}
+        {tr(
+          `规则「${d.rule}」· 来源「${d.source_name}」· ${relTime(d.at)} · ${d.reason}`,
+          `Rule "${d.rule}" · source "${d.source_name}" · ${relTime(d.at)} · ${d.reason}`,
+        )}
       </div>
     </Card>
   );
@@ -466,9 +523,11 @@ function HistorySection({
 }) {
   if (decisions.length === 0 && ended.length === 0) return null;
   return (
-    <Section title="记录">
+    <Section title={tr("记录", "Record")}>
       {ended.length > 0 && (
-        <Disclosure title={`已结束的工单（${ended.length}）`}>
+        <Disclosure
+          title={tr(`已结束的工单（${ended.length}）`, `Finished tickets (${ended.length})`)}
+        >
           <div className="space-y-2 pt-2">
             {ended.map((t) => (
               <TicketCard key={t.id} t={t} />
@@ -477,7 +536,9 @@ function HistorySection({
         </Disclosure>
       )}
       {decisions.length > 0 && (
-        <Disclosure title={`最近的判定（${decisions.length}）`}>
+        <Disclosure
+          title={tr(`最近的判定（${decisions.length}）`, `Recent judgements (${decisions.length})`)}
+        >
           <div className="space-y-1 pt-2">
             {decisions.map((d) => (
               <DecisionRow key={d.id} d={d} />
@@ -496,7 +557,8 @@ function DecisionRow({ d }: { d: AssistantDecision }) {
         <Badge tone={verdictTone(d.verdict)}>{VERDICT_LABEL[d.verdict]}</Badge>
         <span className="truncate text-ink/80" title={d.events.join("\n")}>
           {d.events[0]}
-          {d.events.length > 1 && ` 等 ${d.events.length} 条`}
+          {d.events.length > 1 &&
+            tr(` 等 ${d.events.length} 条`, ` and ${d.events.length - 1} more`)}
         </span>
         <span className="ml-auto shrink-0 text-dim" title={fullTime(d.at)}>
           {relTime(d.at)}
@@ -507,7 +569,7 @@ function DecisionRow({ d }: { d: AssistantDecision }) {
         {d.verdict === "unavailable" && <CircleAlert size={11} className="mt-0.5 shrink-0" />}
         <span>
           {d.source_name}
-          {d.rule && ` · 规则「${d.rule}」`} · {d.reason}
+          {d.rule && tr(` · 规则「${d.rule}」`, ` · rule "${d.rule}"`)} · {d.reason}
         </span>
       </div>
     </div>
