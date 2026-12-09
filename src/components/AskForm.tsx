@@ -15,9 +15,11 @@ import { Check, ChevronDown, Info, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 
 import { type AskQuestion, sendCommand } from "../lib/api";
+import { useT } from "../lib/i18n";
 import { useStore } from "../store";
 
 export function AskForm() {
+  const t = useT();
   const form = useStore((s) => s.pendingForm);
   const clear = useStore((s) => s.clearPendingForm);
   const setNotice = useStore((s) => s.setNotice);
@@ -43,9 +45,9 @@ export function AskForm() {
       <div className="mx-auto max-w-3xl rounded-xl bg-elevated p-3 shadow-soft">
         <div className="mb-2.5 flex items-center gap-2 text-xs text-dim">
           {submitting ? <LoaderCircle size={13} className="animate-spin" /> : <Info size={13} />}
-          模型在等你回答
+          {t("ask.waiting")}
           {form.questions.length > 1 && (
-            <span className="text-dim/70">（{form.questions.length} 个问题，可一次答完）</span>
+            <span className="text-dim/70">{t("ask.count", { n: form.questions.length })}</span>
           )}
         </div>
         <QuestionSet key={form.id} questions={form.questions} onSubmit={submit} />
@@ -61,6 +63,7 @@ function QuestionSet({
   questions: AskQuestion[];
   onSubmit: (answers: string[][]) => void;
 }) {
+  const t = useT();
   // 一题一组答案。`key={form.id}` 保证新一次提问会重置这份状态。
   const [answers, setAnswers] = useState<string[][]>(() => questions.map(() => []));
   const [free, setFree] = useState<string[]>(() => questions.map(() => ""));
@@ -104,7 +107,9 @@ function QuestionSet({
                 </span>
               )}
               <span className="text-sm text-ink">{q.question}</span>
-              {q.multi_select && <span className="shrink-0 text-[10px] text-dim">可多选</span>}
+              {q.multi_select && (
+                <span className="shrink-0 text-[10px] text-dim">{t("ask.multi")}</span>
+              )}
             </div>
 
             {q.options.length > 0 && (
@@ -144,7 +149,7 @@ function QuestionSet({
             <input
               value={free[qi]}
               onChange={(e) => setFreeAt(qi, e.target.value)}
-              placeholder={q.options.length > 0 ? "或直接输入回答…" : "输入回答…"}
+              placeholder={q.options.length > 0 ? t("ask.orType") : t("ask.type")}
               className="carter-field w-full rounded-md border border-edge bg-base px-3 py-1.5 text-xs text-ink outline-none transition-[border-color,box-shadow] placeholder:text-dim"
             />
           </div>
@@ -157,19 +162,19 @@ function QuestionSet({
           disabled={!anyAnswer}
           className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40"
         >
-          提交
+          {t("ask.submit")}
         </button>
         {/* 全部跳过也是合法选择 —— 模型那边会拿到「用户跳过了」并继续。 */}
         <button
           onClick={() => onSubmit(questions.map(() => []))}
           className="rounded-md bg-ink/5 px-3 py-1.5 text-sm text-dim transition-colors hover:bg-ink/10 hover:text-ink"
         >
-          跳过
+          {t("ask.skip")}
         </button>
         {questions.length > 1 && (
           <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-dim">
             <ChevronDown size={11} />
-            答完一次提交，模型不用再等一轮
+            {t("ask.submitOnce")}
           </span>
         )}
       </div>
