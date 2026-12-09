@@ -24,6 +24,7 @@ import {
   saveAssistantSettings,
 } from "../../lib/api";
 import { fullTime } from "../../lib/format";
+import { tr } from "../../lib/i18nContext";
 import { useSecretaryName } from "../../lib/secretaryName";
 import { toastError, toastOk } from "../../lib/toast";
 
@@ -35,15 +36,20 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
   );
   const mode = a.settings.supervisor?.mode ?? "assist";
   const briefing = a.settings.briefing?.every_minutes ?? 240;
-  const modeLabel = mode === "assist" ? "授权内自己定" : mode === "off" ? "不替我判断" : "都先问我";
+  const modeLabel =
+    mode === "assist"
+      ? tr("授权内自己定", "Acts within its charter")
+      : mode === "off"
+        ? tr("不替我判断", "Never decides for me")
+        : tr("都先问我", "Ask me first");
   const briefLabel =
     briefing === 0
-      ? "不定期汇报"
+      ? tr("不定期汇报", "Irregular briefings")
       : briefing % 1440 === 0
-        ? `每 ${briefing / 1440} 天汇报`
+        ? tr(`每 ${briefing / 1440} 天汇报`, `Briefing every ${briefing / 1440} d`)
         : briefing % 60 === 0
-          ? `每 ${briefing / 60} 小时汇报`
-          : `每 ${briefing} 分钟汇报`;
+          ? tr(`每 ${briefing / 60} 小时汇报`, `Briefing every ${briefing / 60} h`)
+          : tr(`每 ${briefing} 分钟汇报`, `Briefing every ${briefing} min`);
   return (
     <Section>
       <button
@@ -55,15 +61,17 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
           size={12}
           className={`shrink-0 text-dim transition-transform ${open ? "rotate-90" : ""}`}
         />
-        <span className="text-sm font-medium">怎么拍板和汇报</span>
+        <span className="text-sm font-medium">
+          {tr("怎么拍板和汇报", "How it decides and reports")}
+        </span>
         <span className="min-w-0 truncate text-[11px] text-dim">
-          {modeLabel} · {briefLabel} · 授权书与台账
+          {modeLabel} · {briefLabel} · {tr("授权书与台账", "charters and ledger")}
         </span>
       </button>
       <Collapse open={open}>
         <div className="mt-3 space-y-3 border-l border-edge pl-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-dim">{name}拍板</span>
+            <span className="text-[11px] text-dim">{tr(`${name}拍板`, `${name} decides`)}</span>
             <Segmented<SuperviseMode>
               value={mode}
               onChange={(next) => {
@@ -73,17 +81,20 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
                 }).catch(toastError);
               }}
               options={[
-                { id: "assist", label: "授权内自己定" },
-                { id: "observe", label: "都先问我" },
-                { id: "off", label: "不替我判断" },
+                { id: "assist", label: tr("授权内自己定", "Within charter") },
+                { id: "observe", label: tr("都先问我", "Ask me first") },
+                { id: "off", label: tr("不替我判断", "Never decide") },
               ]}
             />
             <span className="text-[10px] text-dim">
-              「都先问我」时{name}带着建议来请示，你点一下就照办
+              {tr(
+                `「都先问我」时${name}带着建议来请示，你点一下就照办`,
+                `In “Ask me first” mode ${name} comes with a suggestion; one click and it proceeds`,
+              )}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-dim">定期汇报</span>
+            <span className="text-[11px] text-dim">{tr("定期汇报", "Regular briefing")}</span>
             <Segmented<string>
               value={String(briefing)}
               onChange={(v) => {
@@ -93,25 +104,31 @@ export function SuperviseSection({ a }: { a: AssistantView }) {
                 }).catch(toastError);
               }}
               options={[
-                { id: "60", label: "每小时" },
-                { id: "240", label: "每 4 小时" },
-                { id: "1440", label: "每天" },
-                { id: "0", label: "不定期" },
+                { id: "60", label: tr("每小时", "Hourly") },
+                { id: "240", label: tr("每 4 小时", "Every 4 h") },
+                { id: "1440", label: tr("每天", "Daily") },
+                { id: "0", label: tr("不定期", "Irregular") },
               ]}
             />
-            <span className="text-[10px] text-dim">这段时间没事就不发</span>
+            <span className="text-[10px] text-dim">
+              {tr("这段时间没事就不发", "Skipped when nothing happened")}
+            </span>
           </div>
 
           {obligations.length > 0 && (
             <div>
-              <div className="mb-1 text-[11px] text-dim">长期事项</div>
+              <div className="mb-1 text-[11px] text-dim">
+                {tr("长期事项", "Long-running items")}
+              </div>
               <div className="space-y-1">
                 {obligations.map((o) => (
                   <div
                     key={o.id}
                     className="flex items-center gap-2 rounded bg-card px-2 py-1 text-[11px]"
                   >
-                    <Badge>{o.state === "paused" ? "暂停" : "进行中"}</Badge>
+                    <Badge>
+                      {o.state === "paused" ? tr("暂停", "Paused") : tr("进行中", "Active")}
+                    </Badge>
                     <span className="min-w-0 flex-1 truncate" title={o.text}>
                       {o.text}
                     </span>
@@ -139,7 +156,7 @@ export function EscalationCard({ e }: { e: Escalation }) {
     answerAssistantEscalation(e.id, choice, said || null)
       .then(() => {
         setText("");
-        toastOk("已经把你的批示送进工单");
+        toastOk(tr("已经把你的批示送进工单", "Your call was sent to the ticket"));
       })
       .catch(toastError)
       .finally(() => setBusy(false));
@@ -147,16 +164,16 @@ export function EscalationCard({ e }: { e: Escalation }) {
   return (
     <Card className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge tone="orange">等你拍板</Badge>
+        <Badge tone="orange">{tr("等你拍板", "Waiting on you")}</Badge>
         <span className="text-[13px] font-medium">{e.ticket_label}</span>
         <span className="ml-auto text-[11px] text-dim">{remaining(e.expires_at)}</span>
       </div>
       <p className="whitespace-pre-wrap text-[12px]">
-        <span className="text-dim">发生了什么：</span>
+        <span className="text-dim">{tr("发生了什么：", "What happened: ")}</span>
         {e.brief.situation}
       </p>
       <p className="whitespace-pre-wrap text-[12px]">
-        <span className="text-dim">我的建议：</span>
+        <span className="text-dim">{tr("我的建议：", "My suggestion: ")}</span>
         <span className="font-medium">{e.brief.proposal}</span>
       </p>
       {e.brief.options.length > 0 && (
@@ -171,26 +188,34 @@ export function EscalationCard({ e }: { e: Escalation }) {
               onClick={() => send(o.id)}
             >
               {o.label}
-              {o.risky && <span className="ml-1 text-[10px] opacity-70">不可逆</span>}
+              {o.risky && (
+                <span className="ml-1 text-[10px] opacity-70">{tr("不可逆", "Irreversible")}</span>
+              )}
             </Button>
           ))}
         </div>
       )}
-      <p className="text-[11px] text-dim">你不管的话：{e.brief.if_silent}</p>
+      <p className="text-[11px] text-dim">
+        {tr("你不管的话：", "If you say nothing: ")}
+        {e.brief.if_silent}
+      </p>
       <div className="flex items-start gap-2">
         <Textarea
           value={text}
           onChange={(ev) => setText(ev.target.value)}
-          placeholder="或者直接说你的决定…"
+          placeholder={tr("或者直接说你的决定…", "Or state your decision…")}
           rows={2}
           className="flex-1"
         />
         <Button size="sm" disabled={busy || !text.trim()} onClick={() => send(null)}>
-          按我说的办
+          {tr("按我说的办", "Do as I say")}
         </Button>
       </div>
       {e.brief.refs.length > 0 && (
-        <p className="text-[10px] text-dim">依据：{e.brief.refs.join(" · ")}</p>
+        <p className="text-[10px] text-dim">
+          {tr("依据：", "Based on: ")}
+          {e.brief.refs.join(" · ")}
+        </p>
       )}
     </Card>
   );
@@ -198,10 +223,10 @@ export function EscalationCard({ e }: { e: Escalation }) {
 
 function remaining(ms: number): string {
   const left = ms - Date.now();
-  if (left <= 0) return "已过期";
+  if (left <= 0) return tr("已过期", "Expired");
   const min = Math.ceil(left / 60_000);
-  if (min < 60) return `${min} 分钟后搁置`;
-  return `${Math.ceil(min / 60)} 小时后搁置`;
+  if (min < 60) return tr(`${min} 分钟后搁置`, `Shelved in ${min} min`);
+  return tr(`${Math.ceil(min / 60)} 小时后搁置`, `Shelved in ${Math.ceil(min / 60)} h`);
 }
 
 function Charters({ list }: { list: Charter[] }) {
@@ -215,9 +240,12 @@ function Charters({ list }: { list: Charter[] }) {
         className="flex items-center gap-1 text-[11px] text-dim hover:text-ink"
       >
         <ChevronRight size={11} className={`transition-transform ${open ? "rotate-90" : ""}`} />
-        授权书
+        {tr("授权书", "Charters")}
         <span className="opacity-70">
-          {name}能自己决定什么、什么必须问你（发消息、推送也能限期授权）
+          {tr(
+            `${name}能自己决定什么、什么必须问你（发消息、推送也能限期授权）`,
+            `What ${name} may decide alone and what must come to you (messages and pushes can be granted for a limited time too)`,
+          )}
         </span>
       </button>
       <Collapse open={open}>
@@ -235,16 +263,16 @@ function Charters({ list }: { list: Charter[] }) {
 const DEFAULT_MAY: ActionClass[] = ["inspect", "run_checks", "edit_code", "retry", "adjust_plan"];
 
 function scopeLabel(c: Charter): string {
-  if (c.scope.kind === "global") return "所有项目";
+  if (c.scope.kind === "global") return tr("所有项目", "All projects");
   if (c.scope.kind === "project") return c.scope.value;
-  return `来源 ${c.scope.value}`;
+  return tr(`来源 ${c.scope.value}`, `Source ${c.scope.value}`);
 }
 
 /** 授权不可逆动作时可选的期限。到点自动收回，只剩默认那几类。 */
 const GRANT_TERMS: { id: string; label: string; ms: number }[] = [
-  { id: "1d", label: "1 天", ms: 24 * 3600_000 },
-  { id: "7d", label: "7 天", ms: 7 * 24 * 3600_000 },
-  { id: "30d", label: "30 天", ms: 30 * 24 * 3600_000 },
+  { id: "1d", label: tr("1 天", "1 day"), ms: 24 * 3600_000 },
+  { id: "7d", label: tr("7 天", "7 days"), ms: 7 * 24 * 3600_000 },
+  { id: "30d", label: tr("30 天", "30 days"), ms: 30 * 24 * 3600_000 },
 ];
 
 function CharterCard({ c }: { c: Charter }) {
@@ -299,7 +327,12 @@ function CharterCard({ c }: { c: Charter }) {
     saveAssistantCharter(next)
       .then(() =>
         toastOk(
-          grantsRisky ? `已授权，到 ${fullTime(next.expires_at ?? 0)} 自动收回` : "授权书已保存",
+          grantsRisky
+            ? tr(
+                `已授权，到 ${fullTime(next.expires_at ?? 0)} 自动收回`,
+                `Granted until ${fullTime(next.expires_at ?? 0)}, then revoked`,
+              )
+            : tr("授权书已保存", "Charter saved"),
         ),
       )
       .catch(toastError)
@@ -308,7 +341,7 @@ function CharterCard({ c }: { c: Charter }) {
   const remove = () => {
     setBusy(true);
     deleteAssistantCharter(c.id)
-      .then(() => toastOk("已删除这份授权书"))
+      .then(() => toastOk(tr("已删除这份授权书", "Charter deleted")))
       .catch(toastError)
       .finally(() => setBusy(false));
   };
@@ -316,7 +349,7 @@ function CharterCard({ c }: { c: Charter }) {
     const ms = GRANT_TERMS.find((t) => t.id === term)?.ms ?? GRANT_TERMS[1].ms;
     setBusy(true);
     saveAssistantCharter({ ...c, expires_at: Date.now() + ms })
-      .then(() => toastOk("已续期"))
+      .then(() => toastOk(tr("已续期", "Renewed")))
       .catch(toastError)
       .finally(() => setBusy(false));
   };
@@ -350,52 +383,69 @@ function CharterCard({ c }: { c: Charter }) {
         <span className="text-[13px] font-medium">{c.name}</span>
         <Badge>{scopeLabel(c)}</Badge>
         <Badge tone={c.granted === "user" ? "blue" : undefined}>
-          {c.granted === "user" ? "你授予的" : "默认"}
+          {c.granted === "user" ? tr("你授予的", "Granted by you") : tr("默认", "Default")}
         </Badge>
         {c.expires_at && (
           <Badge tone={expired ? "orange" : undefined}>
-            {expired ? "已过期" : `到 ${fullTime(c.expires_at)}`}
+            {expired
+              ? tr("已过期", "Expired")
+              : tr(`到 ${fullTime(c.expires_at)}`, `Until ${fullTime(c.expires_at)}`)}
           </Badge>
         )}
         <span className="ml-auto flex gap-1">
           {c.expires_at && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={renew}>
-              续期
+              {tr("续期", "Renew")}
             </Button>
           )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={remove}>
-            删除
+            {tr("删除", "Delete")}
           </Button>
           <Button size="sm" variant="primary" disabled={busy || !dirty} onClick={save}>
-            保存
+            {tr("保存", "Save")}
           </Button>
         </span>
       </div>
       <div>
-        <div className="mb-1.5 text-[11px] text-dim">仓库里能自己做的</div>
+        <div className="mb-1.5 text-[11px] text-dim">
+          {tr("仓库里能自己做的", "It may do in the repo on its own")}
+        </div>
         <div className="flex flex-wrap gap-1.5">{safe.map((a) => chip(a, "blue"))}</div>
       </div>
       <div>
         <div className="mb-1.5 text-[11px] text-dim">
-          对外、收不回的 —— 默认每次都问你；勾上就是你授权它在期限内自己做
+          {tr(
+            "对外、收不回的 —— 默认每次都问你；勾上就是你授权它在期限内自己做",
+            "Outward-facing and irreversible — asked every time by default; ticking grants it for the term",
+          )}
         </div>
         <div className="flex flex-wrap gap-1.5">{risky.map((a) => chip(a, "orange"))}</div>
         {(needsTerm || c.expires_at) && (
           <div className="mt-2 flex items-center gap-2">
-            <span className="text-[11px] text-dim">{needsTerm ? "授权多久" : "续期多久"}</span>
+            <span className="text-[11px] text-dim">
+              {needsTerm ? tr("授权多久", "Grant for") : tr("续期多久", "Renew for")}
+            </span>
             <Segmented<string>
               value={term}
               onChange={setTerm}
               options={GRANT_TERMS.map((t) => ({ id: t.id, label: t.label }))}
             />
-            <span className="text-[10px] text-dim">到期自动收回，记录都在台账里</span>
+            <span className="text-[10px] text-dim">
+              {tr(
+                "到期自动收回，记录都在台账里",
+                "Revoked automatically at the end; all in the ledger",
+              )}
+            </span>
           </div>
         )}
       </div>
       <Input
         value={checksText}
         onChange={(e) => setChecksText(e.target.value)}
-        placeholder={`验证命令，一行一条（如 cargo test / bun run check）；${name}核对证据时会跑`}
+        placeholder={tr(
+          `验证命令，一行一条（如 cargo test / bun run check）；${name}核对证据时会跑`,
+          `Verification commands, one per line (e.g. cargo test); ${name} runs them when checking evidence`,
+        )}
         mono
         className="text-[11px]"
       />
@@ -415,7 +465,7 @@ function AddCharter() {
     setBusy(true);
     saveAssistantCharter({
       id: "",
-      name: name.trim() || "新授权书",
+      name: name.trim() || tr("新授权书", "New charter"),
       scope,
       may: DEFAULT_MAY,
       must_ask: IRREVERSIBLE_ACTIONS,
@@ -429,7 +479,7 @@ function AddCharter() {
         setOpen(false);
         setName("");
         setPath("");
-        toastOk("已新建授权书");
+        toastOk(tr("已新建授权书", "Charter created"));
       })
       .catch(toastError)
       .finally(() => setBusy(false));
@@ -437,7 +487,7 @@ function AddCharter() {
   if (!open) {
     return (
       <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-        + 新建授权书
+        + {tr("新建授权书", "New charter")}
       </Button>
     );
   }
@@ -446,20 +496,26 @@ function AddCharter() {
       <Input
         value={name}
         onChange={(e) => setName(e.target.value)}
-        placeholder="名字，如「这个仓库的日常维护」"
+        placeholder={tr(
+          "名字，如「这个仓库的日常维护」",
+          "Name, e.g. “routine upkeep of this repo”",
+        )}
       />
       <Input
         value={path}
         onChange={(e) => setPath(e.target.value)}
-        placeholder="项目绝对路径（留空 = 所有项目）"
+        placeholder={tr(
+          "项目绝对路径（留空 = 所有项目）",
+          "Absolute project path (empty = all projects)",
+        )}
         mono
       />
       <div className="flex gap-2">
         <Button size="sm" disabled={busy} onClick={add}>
-          新建
+          {tr("新建", "Create")}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
-          取消
+          {tr("取消", "Cancel")}
         </Button>
       </div>
     </Card>
@@ -481,12 +537,14 @@ function LedgerBox() {
         className="flex items-center gap-1 text-[11px] text-dim hover:text-ink"
       >
         <ChevronRight size={11} className={`transition-transform ${open ? "rotate-90" : ""}`} />
-        决策台账
+        {tr("决策台账", "Decision ledger")}
       </button>
       <Collapse open={open}>
         <div className="mt-2 space-y-1">
-          {!rows && <p className="text-[11px] text-dim">读取中…</p>}
-          {rows?.length === 0 && <p className="text-[11px] text-dim">还没有记录。</p>}
+          {!rows && <p className="text-[11px] text-dim">{tr("读取中…", "Loading…")}</p>}
+          {rows?.length === 0 && (
+            <p className="text-[11px] text-dim">{tr("还没有记录。", "No records yet.")}</p>
+          )}
           {rows?.map((e) => (
             <div key={e.id} className="flex gap-2 rounded bg-card px-2 py-1 text-[11px]">
               <span className="w-14 shrink-0 text-dim">{fullTime(e.at).slice(11)}</span>
