@@ -36,8 +36,8 @@ import {
   useState,
 } from "react";
 import { defaultUrlTransform } from "react-markdown";
-
 import { previewFile, readImage } from "../lib/api";
+import { tr } from "../lib/i18nContext";
 import { toastError } from "../lib/toast";
 import { IconButton } from "./ui/Button";
 import { Segmented } from "./ui/Input";
@@ -163,7 +163,11 @@ async function resolveImage(cwd: string, src: string): Promise<Resolved> {
     const url = await readImage(src.slice(IMG_TOKEN_SCHEME.length));
     return url
       ? { kind: "url", url, path: null }
-      : { kind: "error", error: "图片库里没有这张图", path: null };
+      : {
+          kind: "error",
+          error: tr("图片库里没有这张图", "That image is not in the library"),
+          path: null,
+        };
   }
   if (!isLocalPath(src)) return { kind: "url", url: src, path: null };
 
@@ -172,13 +176,13 @@ async function resolveImage(cwd: string, src: string): Promise<Resolved> {
     case "image":
       return { kind: "url", url: p.data_url, path: p.path };
     case "missing":
-      return { kind: "error", error: "文件已经不在了", path: p.path };
+      return { kind: "error", error: tr("文件已经不在了", "The file is gone"), path: p.path };
     case "error":
       return { kind: "error", error: p.message, path: p.path };
     case "dir":
-      return { kind: "error", error: "这是一个目录", path: p.path };
+      return { kind: "error", error: tr("这是一个目录", "This is a directory"), path: p.path };
     default:
-      return { kind: "error", error: "这不是图片", path: p.path };
+      return { kind: "error", error: tr("这不是图片", "This is not an image"), path: p.path };
   }
 }
 
@@ -223,7 +227,7 @@ function Loading() {
   return (
     <span className="my-1 inline-flex items-center gap-1.5 rounded border border-dashed border-edge px-2 py-1 text-[11px] text-dim">
       <LoaderCircle size={11} className="animate-spin" />
-      读取中…
+      {tr("读取中…", "Loading…")}
     </span>
   );
 }
@@ -267,7 +271,7 @@ function Lightbox({
 }) {
   return (
     <Modal
-      title={alt || "图片"}
+      title={alt || tr("图片", "Image")}
       width={980}
       onClose={onClose}
       footer={
@@ -278,14 +282,14 @@ function Lightbox({
               className="inline-flex items-center gap-1 rounded-md bg-ink/5 px-2 py-1 text-xs text-dim transition-colors hover:bg-ink/10 hover:text-ink"
             >
               <ExternalLink size={12} />
-              用默认应用打开
+              {tr("用默认应用打开", "Open with default app")}
             </button>
           )}
           <button
             onClick={onClose}
             className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-[var(--accent-contrast)] transition-opacity hover:opacity-90"
           >
-            关闭
+            {tr("关闭", "Close")}
           </button>
         </>
       }
@@ -315,13 +319,18 @@ function ZoomableImage({
       <img
         src={url}
         alt={alt}
-        title={alt || "点击放大"}
+        title={alt || tr("点击放大", "Click to enlarge")}
         style={style}
         onClick={() => setZoom(true)}
         className={className}
       />
       {zoom && (
-        <Lightbox url={url} alt={alt || "图片"} path={path} onClose={() => setZoom(false)} />
+        <Lightbox
+          url={url}
+          alt={alt || tr("图片", "Image")}
+          path={path}
+          onClose={() => setZoom(false)}
+        />
       )}
     </>
   );
@@ -637,9 +646,9 @@ function StreamingArtifact({ lang, src }: { lang: string; src: string }) {
         />
         <Code size={12} className="shrink-0 text-tone-violet" />
         <span className="mono shrink-0">{lang.toUpperCase()}</span>
-        <span className="min-w-0 flex-1 truncate">{lines} 行</span>
+        <span className="min-w-0 flex-1 truncate">{tr(`${lines} 行`, `${lines} lines`)}</span>
         <LoaderCircle size={11} className="shrink-0 animate-spin" />
-        <span className="shrink-0">生成中…</span>
+        <span className="shrink-0">{tr("生成中…", "Generating…")}</span>
       </button>
       <Collapse open={open}>
         {/* 与源码页签同一套深色样式（`.carter-code`）；高度封顶，页脚不能一直长。 */}
@@ -687,29 +696,39 @@ export function HtmlArtifact({
           {title}
         </span>
         {live ? (
-          <span className="shrink-0 text-[11px] text-dim">生成中…</span>
+          <span className="shrink-0 text-[11px] text-dim">{tr("生成中…", "Generating…")}</span>
         ) : (
           <Segmented
             value={mode}
             onChange={setTab}
             options={[
-              { id: "preview", label: "预览" },
-              { id: "source", label: "源码" },
+              { id: "preview", label: tr("预览", "Preview") },
+              { id: "source", label: tr("源码", "Source") },
             ]}
           />
         )}
-        <IconButton title="全屏预览" disabled={live} onClick={() => setFull(true)}>
+        <IconButton
+          title={tr("全屏预览", "Full screen")}
+          disabled={live}
+          onClick={() => setFull(true)}
+        >
           <Maximize2 size={12} />
         </IconButton>
         {absPath && (
-          <IconButton title="在浏览器中打开" onClick={() => openPath(absPath).catch(toastError)}>
+          <IconButton
+            title={tr("在浏览器中打开", "Open in browser")}
+            onClick={() => openPath(absPath).catch(toastError)}
+          >
             <ExternalLink size={12} />
           </IconButton>
         )}
       </div>
       {truncated && (
         <div className="px-2 pb-1 text-[11px] text-tone-orange">
-          文件较大，这里只读了前面一段，预览可能不完整。
+          {tr(
+            "文件较大，这里只读了前面一段，预览可能不完整。",
+            "Large file; only the first part was read, so the preview may be incomplete.",
+          )}
         </div>
       )}
       {mode === "preview" ? (
@@ -779,13 +798,21 @@ function HtmlFileModal({ path, cwd, onClose }: { path: string; cwd: string; onCl
           setState({
             html: p.content,
             abs: p.path,
-            note: p.truncated ? "文件较大，这里只读了前面一段，预览可能不完整。" : null,
+            note: p.truncated
+              ? tr(
+                  "文件较大，这里只读了前面一段，预览可能不完整。",
+                  "Large file; only the first part was read, so the preview may be incomplete.",
+                )
+              : null,
           });
         } else {
           setState({
             html: null,
             abs: "path" in p ? p.path : null,
-            note: p.kind === "missing" ? "文件已经不在了。" : "这不是文本文件，渲染不了。",
+            note:
+              p.kind === "missing"
+                ? tr("文件已经不在了。", "The file is gone.")
+                : tr("这不是文本文件，渲染不了。", "Not a text file; cannot render it."),
           });
         }
       })
@@ -810,19 +837,23 @@ function HtmlFileModal({ path, cwd, onClose }: { path: string; cwd: string; onCl
               className="inline-flex items-center gap-1 rounded-md bg-ink/5 px-2 py-1 text-xs text-dim transition-colors hover:bg-ink/10 hover:text-ink"
             >
               <ExternalLink size={12} />
-              在浏览器中打开
+              {tr("在浏览器中打开", "Open in browser")}
             </button>
           )}
           <button
             onClick={onClose}
             className="rounded-md bg-accent px-2 py-1 text-xs font-medium text-[var(--accent-contrast)] transition-opacity hover:opacity-90"
           >
-            关闭
+            {tr("关闭", "Close")}
           </button>
         </>
       }
     >
-      {error && <div className="text-xs text-[var(--danger)]">读不了这个文件：{error}</div>}
+      {error && (
+        <div className="text-xs text-[var(--danger)]">
+          {tr(`读不了这个文件：${error}`, `Cannot read this file: ${error}`)}
+        </div>
+      )}
       {!state.html && !state.note && !error && <Loading />}
       {state.note && <div className="text-xs text-dim">{state.note}</div>}
       {state.html !== null &&
@@ -864,7 +895,11 @@ export function HtmlFilePreview({ path, cwd }: { path: string; cwd: string }) {
         if (p.kind === "text") {
           setState({ html: p.content, abs: p.path, truncated: p.truncated });
         } else {
-          setError(p.kind === "missing" ? "文件已经不在了" : "这不是文本文件");
+          setError(
+            p.kind === "missing"
+              ? tr("文件已经不在了", "The file is gone")
+              : tr("这不是文本文件", "Not a text file"),
+          );
         }
       })
       .catch((e) => {
@@ -934,7 +969,7 @@ export function MarkdownLink({
         <button
           type="button"
           onClick={() => setOpen(true)}
-          title={`预览 ${href}`}
+          title={tr(`预览 ${href}`, `Preview ${href}`)}
           className={`inline-flex cursor-pointer items-baseline gap-0.5 ${cls}`}
         >
           {children}
@@ -949,7 +984,7 @@ export function MarkdownLink({
     <button
       type="button"
       onClick={() => openPath(joinPath(cwd, cleanLocalSrc(href))).catch(toastError)}
-      title={`用默认程序打开 ${href}`}
+      title={tr(`用默认程序打开 ${href}`, `Open ${href} with the default app`)}
       className={`inline-flex cursor-pointer items-baseline gap-0.5 ${cls}`}
     >
       {children}
