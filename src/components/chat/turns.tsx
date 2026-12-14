@@ -15,7 +15,7 @@ import {
   Terminal,
   Users,
 } from "lucide-react";
-import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TurnTime } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { useConversationMode } from "../../lib/conversationMode";
@@ -813,6 +813,21 @@ function sameTurn(a: TurnViewProps, b: TurnViewProps) {
 
 const TurnView = memo(TurnViewImpl, sameTurn);
 
+/** 首屏挂多少轮、往上翻一次补多少轮。 */
+const INITIAL_TURNS = 24;
+const STEP_TURNS = 24;
+/** 回到上次位置时多给几轮余量：合并后的轮次比原始的少，窗口宁可多开几轮。 */
+const WINDOW_PAD = 8;
+
+/** 元素所在的那个滚动容器（往上找第一个 `overflow-y` 是 auto / scroll 的祖先）。 */
+function scrollBoxOf(el: Element): HTMLElement | null {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const oy = getComputedStyle(p).overflowY;
+    if (oy === "auto" || oy === "scroll") return p as HTMLElement;
+  }
+  return null;
+}
+
 /**
  * 一段对话的正文。**纯展示**（turns 从参数来，不读 store）—— 主对话与侧边聊天
  * 共用这一份：两边的事件词汇、item 形状完全相同，各画一遍必然会走样。
@@ -827,6 +842,8 @@ export function TurnList({
   cwd = "",
   onRetry,
   onFork,
+  windowed = false,
+  initialFromEnd,
 }: {
   turns: Turn[];
   /** 每一轮的起止时刻（轮次号 → 时刻）。不传 = 不显示时间（侧边聊天继承来的那段）。 */
@@ -853,6 +870,13 @@ export function TurnList({
    * 带过去的那句话，新会话里摆进输入框。
    */
   onFork?: (keepBefore: number, draft?: string) => void;
+  /** 窗口化挂载（只画最近一批，往上翻再补）。只有主对话那份开 —— 见下面的说明。 */
+  windowed?: boolean;
+  /**
+   * 一进来就停在「离末尾第几轮」附近。给回到上次位置的窗口化用：窗口得先够到那儿，
+   * 否则滚不过去（见 `list.tsx` 的会话位置记忆）。
+   */
+  initialFromEnd?: number;
 }) {
   const turns = useMemo(() => mergeAssistantRuns(raw), [raw]);
   // 一圈正在跑着的时候整排都不给改动：重试会插进队列、等这一轮跑完才生效，那时
@@ -868,37 +892,113 @@ export function TurnList({
     }
     return undefined;
   }, [turns]);
+  // 「这句提问之后还有没有别的用户轮」从后往前扫一遍。原先每个用户轮都现算
+  // `turns.slice(i + 1).some(...)`：一千九百条时是上百万次元素拷贝，而流式每来
+  // 一帧增量都要再算一遍。
+  const userAfter = useMemo(() => {
+    const out = new Array<boolean>(turns.length);
+    let seen = false;
+    for (let i = turns.length - 1; i >= 0; i--) {
+      out[i] = seen;
+      if (turns[i].role === "user") seen = true;
+    }
+    return out;
+  }, [turns]);
+
+  // 只挂最近一批轮次。
+  //
+  // 全量挂载时每段正文都要当场跑一遍 markdown 解析 —— 打开一条一千九百条的会话就是
+  // 几百毫秒的白屏，而 `content-visibility` 只省布局与绘制，省不掉这一步。数据仍然
+  // 全量在 `turns` 里（搜索、跳转、重试都找得到），这里只控制画多少；往上翻到顶
+  // 再补一批（见下面的观察器）。
+  const auto = Math.max(0, turns.length - INITIAL_TURNS);
+  const [expandedTo, setExpandedTo] = useState<number | null>(() =>
+    initialFromEnd === undefined
+      ? null
+      : Math.max(0, turns.length - 1 - initialFromEnd - WINDOW_PAD),
+  );
+  const start = expandedTo === null ? auto : Math.min(expandedTo, auto);
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  // 补窗口时新增的那批插在视野**上方**：滚动位置要跟着挪同样的距离，否则人被甩走。
+  const anchor = useRef<{ el: Element; top: number } | null>(null);
+  const expand = () => {
+    const first = listRef.current?.firstElementChild;
+    if (first) anchor.current = { el: first, top: first.getBoundingClientRect().top };
+    setExpandedTo((cur) => Math.max(0, (cur ?? auto) - STEP_TURNS));
+  };
+  const expandRef = useRef(expand);
+  expandRef.current = expand;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 每补一批窗口都要重新观察这个新哨兵；effect 本身不读 start
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    // 提前一屏就补：等真滚到顶上再补，那一下会顶到一半空着。
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) expandRef.current();
+      },
+      { rootMargin: "800px 0px 0px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [start]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 补完窗口后按记下的锚点挪回落差；效果本身不读 start
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    if (!a) return;
+    anchor.current = null;
+    const box = scrollBoxOf(a.el);
+    if (!box) return;
+    const delta = a.el.getBoundingClientRect().top - a.top;
+    if (delta) box.scrollTop += delta;
+  }, [start]);
+
+  // 跳到某一轮前先把窗口撑到那一轮：没挂出来的元素 `querySelector` 找不到，
+  // `list.tsx::TouchFocus` 会一直等下去。
+  const focus = useStore((s) => s.focusTurn);
+  useEffect(() => {
+    if (!windowed || !focus || start === 0) return;
+    const at = turns.findIndex((t) => t.turn !== undefined && t.turn >= focus.turn);
+    if (at >= 0 && at < start) setExpandedTo(at);
+  }, [windowed, focus, turns, start]);
 
   return (
     <div className="flex flex-col gap-6">
-      {turns.map((t, i) => {
-        const asks = slots[i];
-        const turn = t.turn;
-        return (
-          <TurnView
-            // biome-ignore lint/suspicious/noArrayIndexKey: 轮次按对话顺序只追加，序号就是轮次的身份
-            key={i}
-            turn={t}
-            time={turn !== undefined ? times?.[turn] : undefined}
-            isLast={i === turns.length - 1}
-            liveTurn={i === turns.length - 1 && turn !== undefined && turn === liveTurn}
-            streaming={streaming}
-            retry={retry}
-            awaitingUser={awaitingUser}
-            showPayload={showPayload}
-            cwd={cwd}
-            // 没有轮次号（历史里那种极端竞态）就没法指名改哪一轮。
-            onRetry={
-              onRetry && live && turn !== undefined && (t.role === "user" || asks !== undefined)
-                ? () => onRetry(turn, t.role === "assistant")
-                : undefined
-            }
-            // 提问上的重试：这句之后还有回答以外的对话（下一句提问）才要先问一句。
-            retryAsks={t.role === "user" ? turns.slice(i + 1).some((x) => x.role === "user") : asks}
-            onFork={forkTarget(t, onFork, live)}
-          />
-        );
-      })}
+      {start > 0 && <div ref={sentinelRef} aria-hidden className="h-px shrink-0" />}
+      <div ref={listRef} className="flex flex-col gap-6">
+        {turns.slice(start).map((t, k) => {
+          const i = start + k;
+          const asks = slots[i];
+          const turn = t.turn;
+          return (
+            <TurnView
+              key={i}
+              turn={t}
+              time={turn !== undefined ? times?.[turn] : undefined}
+              isLast={i === turns.length - 1}
+              liveTurn={i === turns.length - 1 && turn !== undefined && turn === liveTurn}
+              streaming={streaming}
+              retry={retry}
+              awaitingUser={awaitingUser}
+              showPayload={showPayload}
+              cwd={cwd}
+              // 没有轮次号（历史里那种极端竞态）就没法指名改哪一轮。
+              onRetry={
+                onRetry && live && turn !== undefined && (t.role === "user" || asks !== undefined)
+                  ? () => onRetry(turn, t.role === "assistant")
+                  : undefined
+              }
+              // 提问上的重试：这句之后还有回答以外的对话（下一句提问）才要先问一句。
+              retryAsks={t.role === "user" ? userAfter[i] : asks}
+              onFork={forkTarget(t, onFork, live)}
+            />
+          );
+        })}
+      </div>
       {/* 消息已发出、助手轮还没开始：和空的助手轮同一个位置，接上时不会跳。 */}
       {streaming && !awaitingUser && turns[turns.length - 1]?.role === "user" && (
         <GeneratingHint label retry={retry} />

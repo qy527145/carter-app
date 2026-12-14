@@ -517,7 +517,13 @@ export const STEER_HEAD = "【插话】用户在这一轮进行中补充的话�
 
 export function historyToTurns(history: MessageView[], prompts: TurnPrompt[] = []): Turn[] {
   const rawOf = new Map(prompts.map((p) => [p.turn, p.text]));
-  let turns: Turn[] = [];
+  const turns: Turn[] = [];
+  // 工具调用的落点：`call_id → (轮下标, item 下标)`。
+  //
+  // 一次扫完再回填，不再每条结果都 `turns.slice()` 一遍 —— 那是一千条结果 ×
+  // 一千个元素的拷贝，打开一条长会话时它和 markdown 解析各占一半时间。
+  const calls = new Map<string, [number, number]>();
+  const results: { id: string; ok: boolean; content: string }[] = [];
   // 上一条用户消息是「自动继续」的注入 → 接下来的助手轮是目标模式推起来的。
   let pendingAuto = false;
   for (const msg of history) {
@@ -525,11 +531,7 @@ export function historyToTurns(history: MessageView[], prompts: TurnPrompt[] = [
       for (const b of msg.blocks) {
         if (b.kind === "tool_result") {
           // 历史里没有耗时（事件不回放），给 0 —— 卡片会跳过 0 的展示。
-          turns = fillToolResult(turns, b.tool_use_id, {
-            ok: !b.is_error,
-            content: b.text,
-            elapsedMs: 0,
-          });
+          results.push({ id: b.tool_use_id, ok: !b.is_error, content: b.text });
         }
       }
       const text = blockText(msg.blocks);
@@ -579,9 +581,23 @@ export function historyToTurns(history: MessageView[], prompts: TurnPrompt[] = [
     if (items.length) {
       // `turn` 由后端算好（见 `view.rs`）—— 界面上「这条回答对应哪次请求」全靠它，
       // 少了它历史里的每条回答都没有「查看报文」入口。
+      const at = turns.length;
       turns.push({ role: "assistant", items, turn: msg.turn, auto: pendingAuto || undefined });
       pendingAuto = false;
+      items.forEach((it, j) => {
+        if (it.kind === "tool") calls.set(it.callId, [at, j]);
+      });
     }
+  }
+  // 回填工具结果。同一个 `call_id` 出现多次时**最后一条**算数（交错写入留下的旧
+  // 副本通常在真结果前面），与原先逐条覆盖的行为一致。
+  for (const r of results) {
+    const at = calls.get(r.id);
+    if (!at) continue;
+    const t = turns[at[0]];
+    if (t.role !== "assistant") continue;
+    const tool = t.items[at[1]] as Extract<Item, { kind: "tool" }>;
+    t.items[at[1]] = { ...tool, result: { ok: r.ok, content: r.content, elapsedMs: 0 } };
   }
   return turns;
 }

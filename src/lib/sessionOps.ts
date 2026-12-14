@@ -95,10 +95,10 @@ async function replaceSession(
   const prev = store.sessionId;
   store.resetSession();
   const draft = opts?.draft;
-  if (draft !== undefined) {
-    store.setOpening(true);
-    store.setComposerDraft(draft);
-  }
+  // 换会话这一段界面是空的（旧的历史已经清掉、新的还没到）：骨架屏靠这个标记出来
+  // （见 `components/chat/list.tsx::LoadingThread`）。原先是只有带草稿时才置位。
+  store.setOpening(true);
+  if (draft !== undefined) store.setComposerDraft(draft);
   const early = draft !== undefined;
   // 关旧会话与新开并行：两条是不同 id、不同文件，互不影响。串着等，落在输入框上
   // 的卡片后面就会空等一次「关」—— debug 构建里那是三四百毫秒。
@@ -122,9 +122,10 @@ async function replaceSession(
   } catch (e) {
     toastError(e);
     // 没开成：话不留到下一条会话里，飞着的卡片立刻收掉。
+    // 骨架也要收 —— 否则它会一直摆在那儿，看起来像永远开不完。
+    useStore.getState().setOpening(false);
     if (early) {
       const s = useStore.getState();
-      s.setOpening(false);
       s.setComposerContexts([]);
       landFlight(null);
     }
@@ -153,11 +154,9 @@ export async function openAssistantChat(draft?: string): Promise<void> {
   cwdBeforeChat = store.cwd;
   store.resetSession();
   // 草稿先摆进去，会话后到 —— 与「交给卡特」同一条路径：飞进来的卡片要立刻有落点，
-  // 不能悬在半空等后端把会话开出来。
-  if (draft !== undefined) {
-    store.setOpening(true);
-    store.setComposerDraft(draft);
-  }
+  // 不能悬在半空等后端把会话开出来。骨架屏也靠这个标记（见 `list.tsx::LoadingThread`）。
+  store.setOpening(true);
+  if (draft !== undefined) store.setComposerDraft(draft);
   await closeUnlessChat(prev);
   try {
     const created = await api.openAssistantChat();
@@ -165,11 +164,9 @@ export async function openAssistantChat(draft?: string): Promise<void> {
     await refreshSessions();
   } catch (e) {
     toastError(e);
-    if (draft !== undefined) {
-      const s = useStore.getState();
-      s.setOpening(false);
-      landFlight(null);
-    }
+    const s = useStore.getState();
+    s.setOpening(false);
+    if (draft !== undefined) landFlight(null);
   }
 }
 

@@ -14,7 +14,7 @@ impl Runner {
             // carter 中途压完的历史已经在手上了，压之前多大已经量不到 —— 用此刻的
             // 估算当「之后」那一半，界面上那两个数只影响提示语的措辞。
             let now = self.history_tokens();
-            self.apply_compaction(result.turns_before, now, tier, true);
+            self.apply_compaction(now, tier, true);
         }
         let ctx = self.context_view();
         self.emit(SessionEvent::Context(ctx.clone()));
@@ -36,8 +36,6 @@ impl Runner {
         // 带着断口去摘要的话，摘要请求本身就会被上游拒掉。
         self.settle_history();
         let before = self.history_tokens();
-        // 与 `TurnRemap` 同一口径：历史里数出来的轮数。
-        let turns_before = crate::view::user_turn_count(&self.thread.messages);
         self.emit(SessionEvent::CompactStarted { auto });
 
         let cm = self.ctx.helper_model(crate::scene_models::Scene::Compact);
@@ -100,7 +98,7 @@ impl Runner {
         match (res, sink.tier) {
             (Err(e), _) => self.error(&format!("压缩上下文失败：{e}")),
             (Ok(()), Some(tier)) => {
-                self.apply_compaction(turns_before, before, tier, auto);
+                self.apply_compaction(before, tier, auto);
             }
             (Ok(()), None) => {
                 // 没摘要成：要么折叠旧工具输出就够了（自动压缩），要么历史太短切不出
@@ -121,37 +119,20 @@ impl Runner {
         self.emit_context();
     }
 
-    /// 摘要压缩之后的善后：轮次号重排（历史、用户原文、变更清单、时刻四处一致），
-    /// 发布新历史，让界面整个重建。
+    /// 摘要压缩之后的善后：发布新历史，让界面整个重建。
     ///
-    /// `turns_before` 是压缩**之前**的轮数 —— `TurnRemap` 靠它把旧号映到新号，
-    /// 被摘要吃掉的那几轮映不到（`None`）。
-    pub(super) fn apply_compaction(
-        &mut self,
-        turns_before: u32,
-        before: u64,
-        tier: String,
-        auto: bool,
-    ) {
-        let remap = crate::history::TurnRemap::new(turns_before, &self.thread.messages);
-        self.thread.user_turns = remap.after();
+    /// 轮次号**不再重排**：从这一版起它是全局的（会话的第一句话是第 0 轮，压缩不让它
+    /// 往前挪），界面上的旧轮次与压缩后的新轮次用同一套号 —— 压缩前那几轮也还要能
+    /// 重试、能分叉（见 `history::TurnRequest`）。用户原文、变更清单、时刻记录同理，
+    /// 留着原来的键。
+    pub(super) fn apply_compaction(&mut self, before: u64, tier: String, auto: bool) {
         let id = self.ctx.handle.id.clone();
-        if !remap.is_identity() {
-            if let Err(e) = crate::prompts::remap(&id, |t| remap.map(t)) {
-                tracing::warn!("压缩后重排用户原文失败：{e}");
-            }
-            if let Err(e) = crate::changes::remap(&id, &remap) {
-                tracing::warn!("压缩后重排变更记录失败：{e}");
-            }
-            if let Err(e) = crate::timeline::remap(&id, |t| remap.map(t)) {
-                tracing::warn!("压缩后重排时刻记录失败：{e}");
-            }
-        }
         self.ctx.handle.publish_history(&self.thread.messages);
         self.forget_reported();
         let after = self.history_tokens();
         self.emit(SessionEvent::Compacted {
-            history: crate::view::to_views(&self.thread.messages),
+            // 界面要完整历史：压缩只留一条游标，前面那段原话从会话文件里重放出来。
+            history: super::history_views(&self.ctx.handle, &self.thread.messages),
             prompts: crate::prompts::load(&id),
             changes: crate::changes::load(&id),
             changes_since: crate::changes::since(&id),

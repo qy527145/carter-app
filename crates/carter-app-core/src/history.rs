@@ -262,6 +262,136 @@ pub fn interrupted_note() -> &'static str {
     INTERRUPTED_RESULT
 }
 
+/// 界面上的（全局）轮次号 → 线程里的本地轮次号。
+///
+/// 压缩之后的线程是 `[首条, 摘要, 最近几条]`：首条还是第 0 轮，其余是**最后**那几轮。
+/// `None` = 这一轮已经被摘要吃掉，模型手里没有它了 —— 要重试它得从会话文件重建
+/// （见 [`restore_before`]）。
+pub fn local_turn(thread: &Thread, global: u32) -> Option<u32> {
+    let local_count = crate::view::user_turn_count(&thread.messages);
+    // 线程里的轮数不会超过全局轮数；相等就是「没压缩过」（历史比 `user_turns` 还长的
+    // 情况只出现在直接拼出来的线程里 —— 按没压缩处理）。
+    let total = thread.user_turns.max(local_count);
+    if total <= local_count {
+        return (global < total).then_some(global);
+    }
+    if global == 0 {
+        return Some(0);
+    }
+    let first_tail = total - (local_count - 1);
+    (global >= first_tail).then(|| global - first_tail + 1)
+}
+
+/// 用会话文件里重放出来的原话，把线程回退到第 `global` 轮**之前**，返回那一轮的提问正文。
+///
+/// 压缩前那几轮模型手里没有（摘要把它们吃掉了），重试只能拿原话重建 —— 这也是
+/// 「压缩只是界面上的一条游标」的另一半：前面那些轮次照样能重来一遍。
+pub fn restore_before(
+    thread: &mut Thread,
+    all: &[WireMessage],
+    global: u32,
+) -> Result<String, String> {
+    let mut seen = 0u32;
+    let mut cut = None;
+    for (i, msg) in all.iter().enumerate() {
+        if !crate::view::is_turn_start(msg) {
+            continue;
+        }
+        if seen == global {
+            cut = Some(i);
+            break;
+        }
+        seen += 1;
+    }
+    let Some(cut) = cut else {
+        return Err(format!("第 {} 轮不在历史里了，没法重试", global + 1));
+    };
+    let text: String = all[cut]
+        .content
+        .iter()
+        .filter_map(|b| match b {
+            Block::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.trim().is_empty() {
+        return Err(format!("第 {} 轮没有正文，没法重试", global + 1));
+    }
+    thread.messages = all[..cut].to_vec();
+    thread.user_turns = global;
+    record_snapshot(thread, "retry");
+    Ok(text)
+}
+
+/// 同上，但**留着**这一轮，只切掉它最后那条回答（`retry_reply` 的口径）。
+pub fn restore_for_reply(
+    thread: &mut Thread,
+    all: &[WireMessage],
+    global: u32,
+) -> Result<(), String> {
+    let upto = crate::transcript::messages_before_turn(all, global + 1);
+    let mut seen = 0u32;
+    let mut start = None;
+    for (i, msg) in upto.iter().enumerate() {
+        if !crate::view::is_turn_start(msg) {
+            continue;
+        }
+        if seen == global {
+            start = Some(i);
+            break;
+        }
+        seen += 1;
+    }
+    let Some(start) = start else {
+        return Err(format!("第 {} 轮不在历史里了，没法重试", global + 1));
+    };
+    let cut = upto[start + 1..]
+        .iter()
+        .rposition(|m| m.role == Role::Assistant)
+        .map_or(start + 1, |k| start + 1 + k);
+    thread.messages = upto[..cut].to_vec();
+    thread.user_turns = global;
+    record_snapshot(thread, "retry");
+    Ok(())
+}
+
+/// 写一条截断快照（会话文件只能追加，回退靠它整体替换）。
+fn record_snapshot(thread: &Thread, tier: &str) {
+    if let Some(rec) = thread.recorder() {
+        rec.record(carter::session::RecordKind::Compacted {
+            tier: tier.into(),
+            messages: thread.messages.clone(),
+        });
+    }
+}
+
+/// 分叉时的截断：轮次号是全局的，压缩前那一轮不在模型的历史里时，拿会话文件里
+/// 重放出来的原话重建再截。
+///
+/// `all` 是 `transcript::replay` 的结果（调用方手里有会话文件路径）。
+pub fn truncate_before(
+    thread: &mut Thread,
+    all: Option<&[WireMessage]>,
+    global: u32,
+) -> Result<(), String> {
+    if let Some(local) = local_turn(thread, global) {
+        truncate_before_turn(thread, local)?;
+        thread.user_turns = global;
+        return Ok(());
+    }
+    let Some(all) = all else {
+        return Err(format!("第 {} 轮不在历史里了，没法分叉", global + 1));
+    };
+    if crate::view::user_turn_count(all) <= global {
+        return Ok(());
+    }
+    thread.messages = crate::transcript::messages_before_turn(all, global);
+    thread.user_turns = global;
+    record_snapshot(thread, "fork");
+    Ok(())
+}
+
 /// 只保留第 `turn` 轮**之前**的历史（不含这一轮），后面的全部丢掉。
 ///
 /// 分叉与「编辑历史消息」共用它：
@@ -316,8 +446,16 @@ pub fn truncate_before_turn(thread: &mut Thread, turn: u32) -> Result<(), String
 /// 而且旧的原始记录还在文件里，真要审计也翻得到。
 ///
 /// `thread.user_turns` 一起退回去：重跑这一轮应当拿到**同一个**轮次号，界面上的
-/// 「第 N 轮」与报文筛选才不会错位。
-pub fn retract_turn(thread: &mut Thread, turn: u32) -> Result<String, String> {
+/// 「第 N 轮」与报文筛选才不会错位。这里收到的是**全局**轮次号（压缩不重排），
+/// 先换算成本地号；换算不了（这一轮已被摘要吃掉）就让调用方从会话文件重建
+/// （见 [`restore_before`]）。
+pub fn retract_turn(thread: &mut Thread, global: u32) -> Result<String, String> {
+    let Some(turn) = local_turn(thread, global) else {
+        return Err(format!(
+            "第 {} 轮不在历史里了（可能已被压缩），没法重试",
+            global + 1
+        ));
+    };
     let mut seen = 0u32;
     let mut start = None;
     for (i, msg) in thread.messages.iter().enumerate() {
@@ -334,7 +472,7 @@ pub fn retract_turn(thread: &mut Thread, turn: u32) -> Result<String, String> {
     let Some(i) = start else {
         return Err(format!(
             "第 {} 轮不在历史里了（可能已被压缩），没法重试",
-            turn + 1
+            global + 1
         ));
     };
 
@@ -352,13 +490,9 @@ pub fn retract_turn(thread: &mut Thread, turn: u32) -> Result<String, String> {
     }
 
     thread.messages.truncate(i);
-    thread.user_turns = turn;
-    if let Some(rec) = thread.recorder() {
-        rec.record(carter::session::RecordKind::Compacted {
-            tier: "retry".into(),
-            messages: thread.messages.clone(),
-        });
-    }
+    // 退回去的是**全局**号：压缩不重排轮次号，本地号只在线程内部用。
+    thread.user_turns = global;
+    record_snapshot(thread, "retry");
     Ok(text)
 }
 
@@ -370,7 +504,10 @@ pub fn retract_turn(thread: &mut Thread, turn: u32) -> Result<String, String> {
 ///
 /// 这一轮里一条助手消息都没有（上一次请求直接失败了）时，切掉的只是后面那几轮。
 /// 落盘与 `user_turns` 的处理同 [`retract_turn`]。
-pub fn rewind_reply(thread: &mut Thread, turn: u32) -> Result<(), String> {
+pub fn rewind_reply(thread: &mut Thread, global: u32) -> Result<(), String> {
+    let Some(turn) = local_turn(thread, global) else {
+        return Err(format!("第 {} 轮已被压缩，模型那边没有它了", global + 1));
+    };
     let mut seen = 0u32;
     let mut start = None;
     let mut end = thread.messages.len();
@@ -390,7 +527,7 @@ pub fn rewind_reply(thread: &mut Thread, turn: u32) -> Result<(), String> {
     let Some(start) = start else {
         return Err(format!(
             "第 {} 轮不在历史里了（可能已被压缩），没法重试",
-            turn + 1
+            global + 1
         ));
     };
     let cut = thread.messages[start + 1..end]
@@ -399,13 +536,8 @@ pub fn rewind_reply(thread: &mut Thread, turn: u32) -> Result<(), String> {
         .map_or(end, |k| start + 1 + k);
 
     thread.messages.truncate(cut);
-    thread.user_turns = turn;
-    if let Some(rec) = thread.recorder() {
-        rec.record(carter::session::RecordKind::Compacted {
-            tier: "retry".into(),
-            messages: thread.messages.clone(),
-        });
-    }
+    thread.user_turns = global;
+    record_snapshot(thread, "retry");
     Ok(())
 }
 

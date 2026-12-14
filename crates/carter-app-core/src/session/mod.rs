@@ -40,6 +40,7 @@ use crate::catalog;
 use carter::agent::{CompactModel, Thread, UiEvent, UiSink};
 use carter::config::Config;
 use carter::hooks::{HookDecision, HookEvent, HookRegistry};
+use carter::provider::WireMessage;
 use carter::registry::ModelInfo;
 use carter::session::{self, SessionOpts};
 use carter::tools::Tool;
@@ -154,7 +155,7 @@ pub fn attach_session(shell: &AppShell, id: &str) -> Option<StartedSession> {
         "接上正在后台的会话"
     );
     Some(StartedSession {
-        history: crate::view::to_views(&handle.history.load()),
+        history: history_views(&handle, &handle.history.load()),
         goal: goal::load(id).as_ref().map(goal::view),
         changes: crate::changes::load(id),
         changes_since: crate::changes::since(id),
@@ -177,7 +178,38 @@ pub fn attach_session(shell: &AppShell, id: &str) -> Option<StartedSession> {
     })
 }
 
-/// 把后台命令表的变化接到事件总线上：界面据此画「还有后台任务在跑」的提醒条。
+/// 界面要的**完整**历史。
+///
+/// 模型那份历史会被上下文压缩改写（`[首条, 摘要, 最近 8 条]`），照着它画，压缩之前的
+/// 对话在界面上就整段没了。所以有会话文件时从文件重放（见 `transcript.rs`：压缩只留
+/// 一条游标）；还没有文件的新会话没有可比压缩的东西，直接用内存里这份。
+pub fn history_views(
+    handle: &SessionHandle,
+    messages: &[WireMessage],
+) -> Vec<crate::view::MessageView> {
+    let path = resolve_path(handle);
+    if path.as_os_str().is_empty() {
+        crate::view::to_views(messages)
+    } else {
+        crate::transcript::views(&path)
+    }
+}
+
+/// 会话文件路径。新会话在写第一条消息之前没有文件 —— 写过之后第一次接上来时补上，
+/// 之后就一直记在句柄上，不再扫目录。
+fn resolve_path(handle: &SessionHandle) -> PathBuf {
+    let known = handle.path.load_full();
+    if !known.as_os_str().is_empty() {
+        return (*known).clone();
+    }
+    let Some(found) = find_by_id(&handle.id) else {
+        return PathBuf::new();
+    };
+    let path = found.path.clone();
+    handle.path.store(Arc::new(path.clone()));
+    path
+}
+
 ///
 /// 表挂在句柄上（工具在轮内直接往里塞命令），所以开头这一接、侧边聊天各接一次。
 /// 事件不回放 —— 切走再回来靠 [`attach_session`] 带回的那份快照。
@@ -327,6 +359,8 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
         .and_then(|m| m.modified().ok())
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as u64);
+    // 句柄上记一份会话文件路径：界面要的完整历史从它重放（见 `transcript.rs`）。
+    let session_path = existing.as_ref().map(|e| e.path.clone());
     let (mut thread, mut meta, resumed) = match existing {
         Some(entry) => {
             let (mut t, m) = session::load(&entry)?;
@@ -335,9 +369,11 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
             // carter 的 `Thread::from_parts` 把它从 0 重数，而抓包（`RequestMeta.turn`）、
             // 界面上的「第 N 轮」、历史消息上的轮次号全都按这一个数对齐 —— 从 0 重数
             // 会让重启后的第一轮与历史里的第一轮撞号，报文面板上一个筛选条件就套住
-            // 了两条不相干的请求。压缩过的会话这里会数小（早期消息已被摘要替换），
-            // 那是压缩本身的固有损失，与这里无关。
-            let turns = crate::view::user_turn_count(&t.messages);
+            // 了两条不相干的请求。
+            //
+            // 数的是**会话文件里重放出来的完整历史**，不是压缩后的线程：轮次号是全局
+            // 的（压缩不重排），界面上的旧轮次与压缩后的新轮次才接得上。
+            let turns = crate::transcript::turn_count(&crate::transcript::replay(&entry.path));
             t.user_turns = turns;
             // 老版本记的时刻可能整体错了一号（见 `timeline::realign`）。轮数当场
             // 数得出来，顺手把那条会话的键理顺；汇报卡的工单归属认的就是这些键。
@@ -381,9 +417,14 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
     let handle = SessionHandle::new(meta.id.clone(), cwd.clone(), model.clone(), None, cmd_tx);
     // 侧边聊天要靠这份快照拿父会话的上下文，所以一开始就得有值。
     handle.publish_history(&thread.messages);
+    if let Some(p) = session_path {
+        handle.path.store(Arc::new(p));
+    }
     shell.sessions.insert(meta.id.clone(), handle.clone());
     watch_background(&shell, &handle);
-    let history = crate::view::to_views(&thread.messages);
+    // 界面要的是**完整**历史（压缩只是一条游标，见 `transcript.rs`）；会话文件还没
+    // 建出来的新会话没有可比压缩的东西，直接用内存里这份。
+    let history = crate::session::history_views(&handle, &thread.messages);
 
     // 盘上的目标是 `active` 的话，降级成 `paused`：用户关掉应用时它还在跑，
     // 原样恢复就等于人不在的时候模型自己开工。

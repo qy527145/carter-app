@@ -69,6 +69,7 @@ pub mod templates;
 pub mod timeline;
 pub mod title;
 pub mod tools;
+pub mod transcript;
 pub mod update;
 pub mod upstream_models;
 pub mod usage;

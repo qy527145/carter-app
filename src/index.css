@@ -410,6 +410,21 @@ body {
   animation: carter-enter 200ms var(--ease-out);
 }
 
+/* 打开会话时的骨架块：整片一起呼吸，不做逐块错峰 —— 错峰的呼吸看着像在忙，
+   而这时候要表达的恰恰是「在等，不用管它」。只动透明度，不碰宽高。 */
+@keyframes carter-skeleton {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+.carter-skeleton {
+  animation: carter-skeleton 1.6s ease-in-out infinite;
+}
+
 /* 换页：只动透明度和一点点位移。动画结束后不留 transform —— 留着的话，
    页面里 `position: fixed` 的东西会改认它做定位基准。 */
 @keyframes carter-view-in {
@@ -541,6 +556,11 @@ body {
   .carter-view,
   .carter-drawer {
     animation: none;
+  }
+  /* 骨架停止呼吸，停在中间那一档：不闪，但也不是「什么都没有」。 */
+  .carter-skeleton {
+    animation: none;
+    opacity: 0.6;
   }
   .carter-press:active:not(:disabled) {
     transform: none;

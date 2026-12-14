@@ -87,6 +87,12 @@ impl AskRegistry {
 pub struct SessionHandle {
     pub id: String,
     pub cwd: PathBuf,
+    /// 这条会话的**会话文件**路径（`~/.carter/projects/<项目>/<时间>-<id>.jsonl`）。
+    ///
+    /// 界面上的完整历史从它重放出来（见 `transcript.rs`）：模型那份历史会被压缩改写，
+    /// 压缩之前的原话只在这个文件里。新会话还没写第一条消息时为空 —— 那时也没有
+    /// 「压缩之前」可言，界面直接用内存里那份快照。
+    pub path: ArcSwap<PathBuf>,
     /// 当前模型。`/model` 切换后会变，界面要能立刻反映。
     pub model: ArcSwap<ModelInfo>,
     pub asks: Arc<AskRegistry>,
@@ -176,6 +182,8 @@ impl SessionHandle {
         Arc::new(Self {
             id,
             cwd,
+            // 会话文件路径由建会话那一路填（`session::start` 手里有 `SessionEntry`）。
+            path: ArcSwap::from_pointee(PathBuf::new()),
             model: ArcSwap::from_pointee(model),
             asks: Arc::new(AskRegistry::default()),
             parent_id,

@@ -196,7 +196,9 @@ fn truncate_forked(id: &str, turn: u32) -> Result<(), String> {
     let entry = find(id).ok_or_else(|| format!("找不到新会话 {id}"))?;
     let (mut thread, _) =
         carter::session::load(&entry).map_err(|e| format!("打开新会话失败：{e}"))?;
-    crate::history::truncate_before_turn(&mut thread, turn)?;
+    // 分叉点可能落在压缩之前：那一轮不在模型的历史里，得拿会话文件里的原话重建。
+    let all = crate::transcript::replay(&entry.path);
+    crate::history::truncate_before(&mut thread, Some(&all), turn)?;
     Ok(())
 }
 

@@ -9,8 +9,6 @@ pub(super) struct TurnResult {
     pub(super) used_tools: bool,
     /// 用户在这一轮里点过「停止」。
     pub(super) user_cancelled: bool,
-    /// 这一轮开始时历史里有几轮（含这一轮自己）。carter 中途压缩过的话，轮末靠它重排。
-    pub(super) turns_before: u32,
     /// carter 在这一轮**中途**自己压缩过时的摘要档位（见 [`Runner::after_turn`]）。
     pub(super) mid_compact: Option<String>,
 }
@@ -344,11 +342,22 @@ impl Runner {
         let git = self.meta.git.clone();
         // 上一轮可能有悬空的 tool_use；回退前先收口，免得把断口留在截断点之前。
         self.settle_history();
-        let stored = match crate::history::retract_turn(&mut self.thread, turn) {
-            Ok(t) => t,
-            Err(e) => {
-                self.error(&e);
-                return;
+        // 压缩前那几轮模型手里没有：拿会话文件里的原话重建到这一轮之前。
+        let stored = if crate::history::local_turn(&self.thread, turn).is_some() {
+            match crate::history::retract_turn(&mut self.thread, turn) {
+                Ok(t) => t,
+                Err(e) => {
+                    self.error(&e);
+                    return;
+                }
+            }
+        } else {
+            match self.restore_from_history(turn, false) {
+                Ok(t) => t,
+                Err(e) => {
+                    self.error(&e);
+                    return;
+                }
             }
         };
         self.forget_reported();
@@ -372,6 +381,24 @@ impl Runner {
         self.run_sequence(stored, git, None, None).await;
     }
 
+    /// 压缩前的那一轮不在线程里了：拿会话文件里的原话重建。
+    ///
+    /// `keep_turn` 是 `retry_reply` 的口径（留着这一轮，只切掉它最后那条回答）；
+    /// 否则退到这一轮**之前**，返回这一轮的提问正文 —— `regenerate` 要把原话再发一遍。
+    fn restore_from_history(&mut self, turn: u32, keep_turn: bool) -> Result<String, String> {
+        let path = self.ctx.handle.path.load_full();
+        if path.as_os_str().is_empty() {
+            return Err(format!("第 {} 轮不在历史里了，没法重试", turn + 1));
+        }
+        let all = crate::transcript::replay(path.as_path());
+        if keep_turn {
+            crate::history::restore_for_reply(&mut self.thread, &all, turn)?;
+            Ok(String::new())
+        } else {
+            crate::history::restore_before(&mut self.thread, &all, turn)
+        }
+    }
+
     /// 就地重试一条回答：历史退到这一轮最后一条助手消息之前，**不重发提问**，
     /// 直接拿同一份上下文再请求一次。
     ///
@@ -381,7 +408,13 @@ impl Runner {
     pub(super) async fn retry_reply(&mut self, turn: u32) {
         let git = self.meta.git.clone();
         self.settle_history();
-        if let Err(e) = crate::history::rewind_reply(&mut self.thread, turn) {
+        // 压缩前那几轮模型手里没有：先从会话文件重建到这一轮（含），再切掉最后那条回答。
+        if crate::history::local_turn(&self.thread, turn).is_none() {
+            if let Err(e) = self.restore_from_history(turn, true) {
+                self.error(&e);
+                return;
+            }
+        } else if let Err(e) = crate::history::rewind_reply(&mut self.thread, turn) {
             self.error(&e);
             return;
         }
@@ -400,7 +433,8 @@ impl Runner {
         }
         self.ctx.handle.publish_history(&self.thread.messages);
         self.emit(SessionEvent::HistoryReplaced {
-            history: crate::view::to_views(&self.thread.messages),
+            // 完整历史（压缩前那段也在），见 `transcript.rs`。
+            history: crate::session::history_views(&self.ctx.handle, &self.thread.messages),
             prompts: crate::prompts::load(&id),
             changes: crate::changes::load(&id),
             changes_since: crate::changes::since(&id),

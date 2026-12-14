@@ -30,15 +30,19 @@ import { TurnList } from "./turns";
 const SETTLE_MS = 1500;
 
 /**
- * 每条会话上次停在**离底部多远**。
+ * 每条会话上次停在**哪儿**：离底部多远，以及那时视口最上面那一轮**下面**还剩几轮。
  *
  * 不存 `scrollTop`：屏幕外那几轮按估算高度占位，同一个位置换个时机量出来的像素
  * 值就不一样。离底部的距离只取决于下面那几轮 —— 它们都露过脸，
  * `contain-intrinsic-size: auto` 记着真实高度，所以这个数换个时机量还是同一处。
  *
+ * `fromEnd` 是给窗口化用的：回来时窗口得先够到那一轮，否则列表短了一截，人只能
+ * 停在新窗口的顶上。
+ *
  * 只在本次运行里有效：重启后从头开始贴底，跟聊天软件一致。
  */
-const scrollMemory = new Map<string, number | "bottom">();
+type Place = { gap: number; fromEnd: number };
+const scrollMemory = new Map<string, Place | "bottom">();
 const AT_BOTTOM = 48;
 
 export function MessageList() {
@@ -58,6 +62,12 @@ export function MessageList() {
   const streaming = generating || direct !== undefined;
   const cwd = useStore((s) => s.cwd);
   const sessionId = useStore((s) => s.sessionId);
+  // 会话正在开（关旧的 + 开新的这一段）：界面先摆骨架，别留一片空白。
+  const opening = useStore((s) => s.opening);
+  // 回到上次位置时窗口得先够到那一轮：列表只挂最近一批（见 `turns.tsx::TurnList`），
+  // 记忆里的那一轮没被挂出来就滚不过去。
+  const remembered = sessionId ? scrollMemory.get(sessionId) : undefined;
+  const initialFromEnd = remembered && remembered !== "bottom" ? remembered.fromEnd : undefined;
   const hasEpisodes = useStore((s) => (s.assistant?.episodes.length ?? 0) > 0);
   const scrollRef = useRef<HTMLDivElement>(null);
   // 用户往上翻时不要把他拽回底部 —— 只在「本来就在底部」时跟随。
@@ -76,6 +86,34 @@ export function MessageList() {
   const restoreGap = useRef<number | null>(null);
   // 上面那次校准自己动了滚动条：这时的 scroll 事件不算用户意图。
   const applying = useRef(false);
+  // 量「停在哪一轮」的延时器（见 `savePlace`）。
+  const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  /**
+   * 量一下视口最上面那一轮，记下它**下面**还有几轮。
+   *
+   * 窗口化之后只挂了一部分轮次，光有「离底部多远」不够 —— 回来时窗口得先够到
+   * 那一轮，否则列表短了一截，人只能停在新窗口的顶上。
+   */
+  const savePlace = (id: string) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (gap < AT_BOTTOM) {
+      scrollMemory.set(id, "bottom");
+      return;
+    }
+    const nodes = el.querySelectorAll<HTMLElement>("[data-turn]");
+    const top = el.getBoundingClientRect().top;
+    let first = -1;
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].getBoundingClientRect().bottom > top) {
+        first = i;
+        break;
+      }
+    }
+    scrollMemory.set(id, { gap, fromEnd: first < 0 ? nodes.length : nodes.length - 1 - first });
+  };
 
   // 把控制权还给用户：滚轮 / 触摸一动就停，还原也就不再管他了。
   const stopChase = () => {
@@ -158,11 +196,11 @@ export function MessageList() {
   useEffect(() => {
     settleUntil.current = performance.now() + SETTLE_MS;
     const memo = sessionId ? scrollMemory.get(sessionId) : undefined;
-    if (typeof memo === "number" && memo >= AT_BOTTOM) {
+    if (memo && memo !== "bottom" && memo.gap >= AT_BOTTOM) {
       stick.current = false;
-      restoreGap.current = memo;
-      setAway(memo > 400);
-      holdGap(memo);
+      restoreGap.current = memo.gap;
+      setAway(memo.gap > 400);
+      holdGap(memo.gap);
     } else {
       restoreGap.current = null;
       setAway(false);
@@ -203,8 +241,19 @@ export function MessageList() {
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
     // 记下这条会话停在哪 —— 换会话、换页回来还坐在这儿。
     if (sessionId) {
-      scrollMemory.set(sessionId, gap < AT_BOTTOM ? "bottom" : gap);
       restoreGap.current = null;
+      if (gap < AT_BOTTOM) {
+        scrollMemory.set(sessionId, "bottom");
+      } else {
+        // `fromEnd` 要量 DOM，滚一下量一次太贵：先沿用上一次的，停稳了再量。
+        const prev = scrollMemory.get(sessionId);
+        scrollMemory.set(sessionId, {
+          gap,
+          fromEnd: prev && prev !== "bottom" ? prev.fromEnd : 0,
+        });
+        clearTimeout(placeTimer.current);
+        placeTimer.current = setTimeout(() => savePlace(sessionId), 140);
+      }
     }
     stick.current = gap < AT_BOTTOM;
     setAway(gap > 400);
@@ -234,8 +283,11 @@ export function MessageList() {
             />
           )}
           {turns.length === 0 ? (
-            // 换会话的空档不画空状态：否则每次切换都先闪一下欢迎页。
-            sessionId === null ? null : sessionId === ASSISTANT_CHAT_ID ? (
+            // 换会话的空档：先摆骨架。画空状态不行 —— 每次切换都先闪一下欢迎页；
+            // 什么都不画也不行 —— 那半秒看着像点坏了。
+            opening ? (
+              <LoadingThread />
+            ) : sessionId === null ? null : sessionId === ASSISTANT_CHAT_ID ? (
               hasEpisodes ? null : (
                 <AssistantEmptyState />
               )
@@ -244,12 +296,17 @@ export function MessageList() {
             )
           ) : (
             <TurnList
+              // 换会话就重挂：窗口（挂了最近几轮）与「回到上次位置」都得从这一条会话重来。
+              key={sessionId ?? "none"}
               turns={turns}
               times={times}
               streaming={streaming}
               retry={retry}
               awaitingUser={awaitingUser}
               cwd={cwd}
+              // 窗口化只开在这一份上：助理页的往期原话是另一份 `TurnList`，它本来就少。
+              windowed
+              initialFromEnd={initialFromEnd}
               // 重试与分叉都作用在**这条会话**上 —— 侧边聊天那份 TurnList 一概不传。
               onRetry={
                 sessionId
@@ -277,6 +334,36 @@ export function MessageList() {
         <ArrowDown size={12} />
         {t("chat.backToLatest")}
       </button>
+    </div>
+  );
+}
+
+/**
+ * 打开会话时的骨架。
+ *
+ * 以前这段是纯白：代码里刻意不画空状态（免得每次切换都闪一下欢迎页），代价是从一条
+ * 长会话切到另一条时中间有半秒左右什么都不显示，看着像点坏了。骨架把这段时间填上 ——
+ * 几块和真实消息同宽的灰条，整片一起呼吸。
+ *
+ * 只动透明度（`carter-skeleton`）和一次 4px 落定（`carter-enter`）：不碰宽高就不触发
+ * 重排，也就不会把正在并行加载的历史拖慢。`prefers-reduced-motion` 时停在静帧。
+ */
+function LoadingThread() {
+  const rows = [
+    { width: "w-40", right: true },
+    { width: "w-4/5", right: false },
+    { width: "w-full", right: false },
+    { width: "w-32", right: true },
+    { width: "w-11/12", right: false },
+    { width: "w-2/3", right: false },
+  ] as const;
+  return (
+    <div className="carter-enter flex flex-col gap-6 py-2" role="status" aria-live="polite">
+      {rows.map((r) => (
+        <div key={r.width + String(r.right)} className={r.right ? "flex justify-end" : "flex"}>
+          <div className={`carter-skeleton h-4 ${r.width} rounded-full bg-ink/[0.07]`} />
+        </div>
+      ))}
     </div>
   );
 }

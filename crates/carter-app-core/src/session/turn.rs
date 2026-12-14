@@ -556,10 +556,6 @@ impl Runner {
         let hooks = Arc::new(HookRegistry::from_configs(self.ctx.config.hooks.clone()));
         let tools = self.turn_tools(&system);
         self.measure_overhead(&system, &tools);
-        // 这一轮开始时历史里有几轮（**含**这一轮自己 —— 用户消息在 `run_sequence`
-        // 里已经 append 了）。carter 中途压过的话，轮后靠它重排轮次号；与
-        // `TurnRemap` 的口径必须是同一个数。
-        let turns_before = crate::view::user_turn_count(&self.thread.messages);
 
         // 压缩用「上下文压缩」的场景模型（默认主模型，见 `scene_models`）。
         let compact_model = Some(self.ctx.helper_model(crate::scene_models::Scene::Compact));
@@ -711,7 +707,6 @@ impl Runner {
             failed,
             used_tools,
             user_cancelled,
-            turns_before,
             mid_compact,
         }
     }
