@@ -122,3 +122,56 @@ fn the_state_round_trips() {
     assert_eq!(load_state_at(&root).last_day, "2026-12-14");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn chat_sees_the_profile_but_a_ticket_does_not() {
+    let root = tmp();
+    write_file_at(&root, "profile.md", &["后端出身。 ^m:system".into()]).unwrap();
+    write_file_at(&root, "preferences.md", &["回复用中文。 ^s:a#1".into()]).unwrap();
+    let chat = inject_at(&root, Surface::Chat);
+    assert!(chat.starts_with("## 记住的事"));
+    assert!(chat.contains("后端出身"));
+    assert!(chat.contains("回复用中文"));
+    let ticket = inject_at(&root, Surface::Ticket);
+    assert!(!ticket.contains("后端出身"), "工单不带个人画像");
+    assert!(ticket.contains("回复用中文"));
+    assert!(inject_at(&root, Surface::Chat).contains("### 偏好"));
+    // 空目录不给空标题。
+    let empty = tmp();
+    assert!(inject_at(&empty, Surface::Chat).is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&empty);
+}
+
+#[test]
+fn the_injection_stops_at_the_budget_without_cutting_a_line() {
+    let root = tmp();
+    let lines: Vec<String> = (0..80)
+        .map(|i| format!("{i:02} {}{{END}} ^s:a#{i}", "一条挺长的事实".repeat(8)))
+        .collect();
+    write_file_at(&root, "preferences.md", &lines).unwrap();
+    let text = inject_at(&root, Surface::Chat);
+    assert!(
+        text.chars().count() <= INJECT_BUDGET + 400,
+        "预算之外只允许标题"
+    );
+    // 每一行都完整：预算用完就停，不从一行中间截。
+    for line in text.lines().filter(|l| l.starts_with("- ")) {
+        assert!(
+            line.chars().last().is_some_and(|c| c.is_ascii_digit()),
+            "行被截断了：{line}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn facts_are_deduped_by_text_without_their_anchors() {
+    let root = tmp();
+    write_file_at(&root, "preferences.md", &["回复用中文。 ^s:a#1".into()]).unwrap();
+    write_file_at(&root, "feedback.md", &["回复用中文。 ^s:b#9".into()]).unwrap();
+    let facts = fact_set_at(&root);
+    assert_eq!(facts.len(), 1);
+    assert!(facts.contains("回复用中文。"));
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -312,6 +312,7 @@ pub fn run() {
             memory_file_read,
             memory_progress,
             memory_consolidate,
+            memory_bootstrap,
             save_assistant_source,
             delete_assistant_source,
             poll_assistant_source,

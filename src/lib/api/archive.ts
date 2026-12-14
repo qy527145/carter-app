@@ -36,3 +36,6 @@ export const readMemoryFile = (name: string) => invoke<string | null>("memory_fi
 export const memoryProgress = () => invoke<MemoryProgress>("memory_progress");
 
 export const consolidateMemory = () => invoke<MemorySummary>("memory_consolidate");
+
+/** 从历史对话与本机数据建立第一版档案。现有文件会先备份。 */
+export const bootstrapMemory = () => invoke<MemorySummary>("memory_bootstrap");

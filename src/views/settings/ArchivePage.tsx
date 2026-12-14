@@ -6,11 +6,12 @@
 // 这里只读。「整理记忆」是手动触发一次：把上次整理之后的新日记并进来。自动整理
 // 在日记写完（跨天 / 启动补写）后跑，手动只是让它现在就跑。
 
-import { ChevronRight, RefreshCw, Sparkles } from "lucide-react";
+import { ChevronRight, History, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, IconButton } from "../../components/ui/Button";
-import { Loading, Section } from "../../components/ui/Panel";
+import { ConfirmDialog, Loading, Section } from "../../components/ui/Panel";
 import {
+  bootstrapMemory,
   consolidateMemory,
   listMemoryFiles,
   type MemoryFile,
@@ -28,6 +29,7 @@ export function ArchivePage() {
   const [open, setOpen] = useState<string | null>(null);
   const [body, setBody] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [bootOpen, setBootOpen] = useState(false);
 
   const load = async () => {
     try {
@@ -84,6 +86,32 @@ export function ArchivePage() {
     }
   };
 
+  const bootstrap = async () => {
+    setBootOpen(false);
+    setBusy(true);
+    try {
+      const s = await bootstrapMemory();
+      toastOk(
+        t("archive.bootstrapDone", {
+          lines: s.files.reduce((n, f) => n + f.lines, 0),
+        }),
+      );
+      setOpen(null);
+      setBody(null);
+      await load();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openBootstrap = () => {
+    // 已经有内容时先问一句：初始化会用历史重新写一遍，虽然会备份，但用户该知道。
+    if ((files ?? []).some((f) => f.lines > 0)) setBootOpen(true);
+    else void bootstrap();
+  };
+
   if (!files) return <Loading />;
 
   return (
@@ -94,6 +122,10 @@ export function ArchivePage() {
           <IconButton title={t("common.refresh")} onClick={() => void load()}>
             <RefreshCw size={12} />
           </IconButton>
+          <Button size="sm" disabled={busy} onClick={openBootstrap}>
+            <History size={12} />
+            {t("archive.bootstrap")}
+          </Button>
           <Button size="sm" disabled={busy} onClick={() => void consolidate()}>
             <Sparkles size={12} />
             {busy ? t("archive.consolidating") : t("archive.consolidate")}
@@ -154,6 +186,17 @@ export function ArchivePage() {
       </div>
 
       <p className="mt-6 text-[11px] leading-relaxed text-dim">{t("archive.footer")}</p>
+
+      {bootOpen && (
+        <ConfirmDialog
+          title={t("archive.bootstrapTitle")}
+          message={t("archive.bootstrapMessage")}
+          confirmLabel={t("archive.bootstrap")}
+          busy={busy}
+          onConfirm={() => void bootstrap()}
+          onCancel={() => setBootOpen(false)}
+        />
+      )}
     </Section>
   );
 }

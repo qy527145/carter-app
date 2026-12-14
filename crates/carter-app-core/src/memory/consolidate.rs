@@ -153,14 +153,7 @@ pub fn parse(text: &str) -> Result<(BTreeMap<String, Vec<String>>, usize), Strin
 
 /// 比「是不是同一件事」时先去掉锚点：同一句话从不同日记来，锚点不同。
 fn same_fact(a: &str, b: &str) -> bool {
-    strip_anchors(a) == strip_anchors(b)
-}
-
-fn strip_anchors(line: &str) -> String {
-    line.split_whitespace()
-        .filter(|w| !w.starts_with("^s:") && !w.starts_with("^m:"))
-        .collect::<Vec<_>>()
-        .join(" ")
+    super::strip_anchors(a) == super::strip_anchors(b)
 }
 
 /// 整理一次：读还没读过的日记，改写档案。

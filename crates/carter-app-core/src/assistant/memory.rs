@@ -714,11 +714,68 @@ fn render_groups(
     any
 }
 
+/// 从日记整理出来的档案段。单元测试里不读真实目录 —— 那会让测试结果取决于
+/// 开发机上恰好有没有 `~/.carter-app/memory/`；档案本身的注入有 `memory` 的
+/// 独立测试（`inject_at`）。
+fn archive_segment(surface: Surface) -> String {
+    #[cfg(test)]
+    {
+        let _ = surface;
+        String::new()
+    }
+    #[cfg(not(test))]
+    {
+        crate::memory::inject(match surface {
+            Surface::Chat => crate::memory::Surface::Chat,
+            Surface::Ticket => crate::memory::Surface::Ticket,
+        })
+    }
+}
+
+/// 档案里已有的事实（去重用）。测试里为空。
+fn archived_facts() -> std::collections::HashSet<String> {
+    #[cfg(test)]
+    {
+        Default::default()
+    }
+    #[cfg(not(test))]
+    {
+        crate::memory::fact_set()
+    }
+}
+
 /// 给普通会话（主对话、侧边聊天、工单、值守）用的记忆段。
 ///
 /// 不带 id、不带写入说明：那些会话没有 `assistant_memory`，看到 id 只会照着念。
 /// 没有可注入的内容时返回空串 —— 不要给每条会话都加一个空标题。
+///
+/// ## 档案优先
+///
+/// 从日记整理出来的个人档案（`crate::memory`）已经存在时，以它为主；旧表里那些
+/// 已经被迁移进档案的条目不再重复注入，只在后面留一节「补充记忆」给工具后来写下的
+/// 东西。档案为空时退回旧表，行为与以前一致。
 pub fn inject(memories: &[Memory], project: Option<&str>, surface: Surface) -> String {
+    let archive = archive_segment(surface);
+    if archive.is_empty() {
+        return old_inject(memories, project, surface);
+    }
+    let facts = archived_facts();
+    let rest: Vec<Memory> = memories
+        .iter()
+        .filter(|m| !facts.contains(&crate::memory::strip_anchors(&m.text)))
+        .cloned()
+        .collect();
+    let mut body = archive;
+    let mut rendered = String::new();
+    if render_groups(&rest, project, surface, &mut rendered) {
+        body.push_str("\n## 补充记忆\n\n");
+        body.push_str(&rendered);
+    }
+    body
+}
+
+/// 旧的整段输出：没有档案时的回落。
+fn old_inject(memories: &[Memory], project: Option<&str>, surface: Surface) -> String {
     let mut body = String::new();
     if !render_groups(memories, project, surface, &mut body) {
         return String::new();
@@ -741,7 +798,22 @@ pub fn inject(memories: &[Memory], project: Option<&str>, surface: Surface) -> S
 /// 助理要看到全部三类记忆，包括别的项目的坑 —— 它同时管着好几个项目的工单，
 /// 只看当前 cwd 那一份会漏。每条带 id：它要能指出「哪一条」来更新或删除。
 pub fn segment(memories: &[Memory], episodes: &[Episode], project: Option<&str>) -> String {
-    let mut s = String::from(
+    // 档案在前：助理看到的「用户是什么样的人」以日记整理出来的为准，旧表里已经
+    // 迁进档案的条目不重复列。
+    let archive = archive_segment(Surface::Chat);
+    let facts = archived_facts();
+    let rest: Vec<Memory> = memories
+        .iter()
+        .filter(|m| !facts.contains(&crate::memory::strip_anchors(&m.text)))
+        .cloned()
+        .collect();
+    let memories = rest.as_slice();
+    let mut s = String::new();
+    if !archive.is_empty() {
+        s.push_str(&archive);
+        s.push('\n');
+    }
+    s.push_str(
         "## 长期记忆\n\n用户说过的偏好与约定、踩过的坑。用户说「记住……」时用 assistant_memory 记下；\
          与它冲突时以用户最新说的为准并改掉那一条。标了「工单也遵守」的，派出去干活的会话同样读得到。\n\n",
     );

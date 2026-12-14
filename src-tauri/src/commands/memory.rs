@@ -26,3 +26,11 @@ pub(crate) async fn memory_consolidate(
 ) -> Result<memory::Summary, String> {
     memory::consolidate::run(shell.inner()).await
 }
+
+/// 从历史对话与本机数据建立第一版档案（会先备份现有文件）。
+#[tauri::command]
+pub(crate) async fn memory_bootstrap(
+    shell: State<'_, Arc<AppShell>>,
+) -> Result<memory::Summary, String> {
+    memory::bootstrap::run(shell.inner()).await
+}

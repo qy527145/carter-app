@@ -20,6 +20,7 @@
 //! 四个领域都是「我」：我是谁、怎么跟我协作、被纠正过什么、手头在做什么。
 //! 项目相关的条目先写在正文里（`[carter-app] …`），等这一层跑顺了再拆目录。
 
+pub mod bootstrap;
 pub mod consolidate;
 
 use std::path::{Path, PathBuf};
@@ -155,9 +156,101 @@ pub fn fact_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// 一行是否可收：必须带出处锚点（`^s:` 来自日记 / 会话，`^m:` 来自旧记忆迁移）。
+/// 一行是否可收：必须带出处锚点（`^s:` 来自日记 / 会话，`^m:` 来自旧记忆迁移或初始化）。
 pub fn has_anchor(line: &str) -> bool {
     line.contains("^s:") || line.contains("^m:")
+}
+
+/// 去掉行尾的出处锚点，只留下事实本身。去重时用：同一句话从不同日记得来，
+/// 锚点不同。
+pub fn strip_anchors(line: &str) -> String {
+    line.split_whitespace()
+        .filter(|w| !w.starts_with("^s:") && !w.starts_with("^m:"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 档案往哪一层注入。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    /// 跟人说话的会话：主对话、助理对话。
+    Chat,
+    /// 派出去干活的工单：只带做事方式与项目事实，不带个人画像。
+    Ticket,
+}
+
+/// 每轮注入的预算（字符）。档案再长也不挤占对话。
+pub const INJECT_BUDGET: usize = 4000;
+
+fn domains_for(surface: Surface) -> &'static [&'static str] {
+    match surface {
+        Surface::Chat => &["profile.md", "preferences.md", "feedback.md", "work.md"],
+        Surface::Ticket => &["preferences.md", "feedback.md", "work.md"],
+    }
+}
+
+/// 档案里全部事实（去掉锚点），给旧记忆表去重用。
+pub fn fact_set() -> std::collections::HashSet<String> {
+    fact_set_at(&dir())
+}
+
+fn fact_set_at(root: &Path) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for d in DOMAINS {
+        for l in fact_lines(&read_file_at(root, d.file).unwrap_or_default()) {
+            out.insert(strip_anchors(&l));
+        }
+    }
+    out
+}
+
+/// 给某一面拼的记忆段。没有档案时返回空串 —— 不给每条会话加空标题。
+pub fn inject(surface: Surface) -> String {
+    inject_at(&dir(), surface)
+}
+
+fn inject_at(root: &Path, surface: Surface) -> String {
+    let mut body = String::new();
+    let mut used = 0usize;
+    for name in domains_for(surface) {
+        let Some(d) = domain_of(name) else { continue };
+        let lines = fact_lines(&read_file_at(root, name).unwrap_or_default());
+        if lines.is_empty() {
+            continue;
+        }
+        let mut section = format!("### {}\n\n", d.title);
+        let mut n = 0;
+        for l in lines {
+            let line = format!("- {l}\n");
+            if used + section.chars().count() + line.chars().count() > INJECT_BUDGET {
+                break;
+            }
+            section.push_str(&line);
+            used += line.chars().count();
+            n += 1;
+        }
+        if n > 0 {
+            body.push_str(&section);
+            body.push('\n');
+        }
+        if used >= INJECT_BUDGET {
+            break;
+        }
+    }
+    if body.is_empty() {
+        return String::new();
+    }
+    let intro = match surface {
+        Surface::Chat => {
+            "## 记住的事\n\n以下是从以前的日记里整理出来的个人档案：怎么做事、被纠正过什么、\
+             手头在做什么。它只是背景；和用户当场说的话冲突时，以当场说的为准。\n\n"
+        }
+        Surface::Ticket => {
+            "## 记住的事\n\n以下是从以前的日记里整理出来的做事方式与本项目的事实。\
+             它们与上面的任务书同样有效；和这次任务里用户的话冲突时，以这次的话为准。\n\n"
+        }
+    };
+    format!("{intro}{body}")
 }
 
 /// 整理器写回来的那一行能不能收。太长、没锚点都丢掉。
