@@ -29,6 +29,7 @@ import {
 } from "../../lib/sessionOps";
 import { openSettings } from "../../lib/settingsTab";
 import { ticketMarkTitle } from "../../lib/ticketUi";
+import { allTodosDone, todoDockOpen, todoRoundKey } from "../../lib/todoDock";
 import { useStore } from "../../store";
 import { AssistantDesk } from "../../views/assistant/DeskPage";
 import { AskForm } from "../AskForm";
@@ -51,20 +52,37 @@ import { AssistantHeader, MessageList } from "./list";
 /**
  * 底栏的待办进度。默认折叠成一行（进度条 + 当前项），点击展开整张清单。
  *
- * **全部完成就自动收起** —— 之前它会一直挂在那里（`todos.length > 0` 就渲染），
- * 一轮做完之后还占着版面，用户分不清那是「还要做」还是「已经做完了」。
- * 清单本身在对话流里有一张 todo_write 卡片（可折叠、可回看），底栏这条只是
- * 「此刻进行到哪」的提示，做完就该让位。
+ * 它讲的是「此刻进行到哪」，不是用户自己的资产 —— 整张清单在对话流里还有一张
+ * todo_write 卡片（可折叠、可回看），这里只是摘要。所以：
+ *
+ * - **叉掉 = 这一轮别再拿这个烦我**，不是关闭功能。归属按「会话 + 轮」算，
+ *   换会话、进到下一轮它自己回来（规则见 `lib/todoDock.ts`）。以前渲染门槛写的是
+ *   `allDone && dismissed`，进行中点叉毫无反应；现在每轮都是一条可以收起的摘要。
+ * - **全部完成就自动收起** —— 之前它会一直挂在那里，一轮做完之后还占着版面，
+ *   用户分不清那是「还要做」还是「已经做完了」。停 6 秒再说声「做完了」，
+ *   留太久又等于没做。
  */
 function TodoPanel() {
   const t = useT();
   const todos = useStore((s) => s.todos);
-  const [dismissed, setDismissed] = useState(false);
+  // 「这一轮」的口径与 `turn_started` / 历史消息上的轮次号同一个：取最后一轮的号。
+  // 换轮时它变，叉掉的状态就自然失效。
+  const sessionId = useStore((s) => s.sessionId);
+  const turn = useStore((s) => {
+    const last = s.turns[s.turns.length - 1];
+    return last?.turn;
+  });
+  const round = todoRoundKey(sessionId, turn);
+  // 叉掉时在哪一轮；`null` = 还没叉过。
+  const [dismissedRound, setDismissedRound] = useState<string | null>(null);
+  // 全部完成、停够时间之后自己收起。与上面那个分开：一个是用户的意思，
+  // 一个是到点了该让位，混在一起就又回到「叉不叉都一样」。
+  const [autoHidden, setAutoHidden] = useState(false);
   // 默认折叠成一行：整张清单常驻底栏太占地方，对话流里那张 todo_write 卡片
   // 才是看全貌的地方，这里点开即可临时展开。
   const [expanded, setExpanded] = useState(false);
 
-  const allDone = todos.length > 0 && todos.every((t) => t.status === "completed");
+  const allDone = allTodosDone(todos);
 
   // 全部完成之后**自己收起来**。
   //
@@ -73,16 +91,15 @@ function TodoPanel() {
   // 那是「还要做」还是「已经做完了」。
   useEffect(() => {
     if (!allDone) {
-      // 新一轮开始（出现未完成项）时重置，否则后续任务不再显示进度。
-      setDismissed(false);
+      // 同一轮里又冒出未完成项（模型中途改了计划）：进度得重新露出来。
+      setAutoHidden(false);
       return;
     }
-    const t = setTimeout(() => setDismissed(true), 6000);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setAutoHidden(true), 6000);
+    return () => clearTimeout(timer);
   }, [allDone]);
 
-  if (todos.length === 0) return null;
-  if (allDone && dismissed) return null;
+  if (!todoDockOpen({ todos, round, dismissedRound, autoHidden })) return null;
 
   const done = todos.filter((t) => t.status === "completed").length;
   // 折叠时标题行只露「此刻在做的那一项」；没有进行中的就露下一项待做的。
@@ -127,7 +144,7 @@ function TodoPanel() {
               )
             )}
           </button>
-          <IconButton title={t("chat.todo.close")} onClick={() => setDismissed(true)}>
+          <IconButton title={t("chat.todo.close")} onClick={() => setDismissedRound(round)}>
             <X size={12} />
           </IconButton>
         </div>
