@@ -407,7 +407,10 @@ function TicketRow({
 }) {
   const tone = TICKET_STATUS_TONE[t.status];
   const running = RUNNING.includes(t.status);
-  const line = (t.question ?? t.summary ?? t.task).split("\n")[0];
+  // 第二行讲的是「它现在这件事里的状态」：要你回答的问句、它的结论、或者起因。
+  // **不拿 task 兜底** —— 那是交给执行会话的原始任务书（规则正文 + 事件原文），
+  // 老板看它没有任何信息量。
+  const line = (t.question ?? t.summary ?? t.why ?? "").split("\n")[0];
   // 取出来单独存一份：闭包里拿 `t.session_id` 时类型收窄会丢，得再断言一次。
   const sessionId = t.session_id;
   const dot =
@@ -772,7 +775,9 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
                   {tr(`${relTime(t.updated_at)}更新`, `updated ${relTime(t.updated_at)}`)}
                 </span>
               </div>
-              <p className="whitespace-pre-wrap break-words leading-relaxed text-ink">{t.task}</p>
+              <p className="whitespace-pre-wrap break-words leading-relaxed text-ink">
+                {t.why || t.question || t.summary || t.title}
+              </p>
               {(t.acceptance ?? []).length > 0 && (
                 <div>
                   <div className="mb-1 text-[11px] font-medium text-dim">
@@ -788,6 +793,16 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
                   </ul>
                 </div>
               )}
+              {/* 原始任务书是写给执行会话的（规则正文 + 事件原文），不是给老板看的。
+                  需要核对「它到底被交代了什么」时再展开，默认折起来。 */}
+              <details className="group">
+                <summary className="cursor-pointer select-none text-[11px] text-dim hover:text-ink">
+                  {tr("原始任务书", "Raw assignment")}
+                </summary>
+                <p className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-card px-3 py-2 text-[11px] leading-relaxed text-ink/70">
+                  {t.task}
+                </p>
+              </details>
             </section>
             {t.summary && (
               <section>
@@ -907,7 +922,7 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
       {full && t && (
         <Modal title={`#${t.number} ${t.title}`} onClose={() => setFull(false)} width={720}>
           <div className="space-y-3 text-[13px]">
-            <p className="whitespace-pre-wrap break-words leading-relaxed">{t.task}</p>
+            {t.why && <p className="whitespace-pre-wrap break-words leading-relaxed">{t.why}</p>}
             {t.summary && (
               <div>
                 <div className="mb-1 text-[11px] font-medium text-dim">
@@ -916,6 +931,14 @@ function TicketPanel({ id, onClose }: { id: string; onClose: () => void }) {
                 <MarkdownBlock text={t.summary} />
               </div>
             )}
+            <details>
+              <summary className="cursor-pointer select-none text-[11px] text-dim hover:text-ink">
+                {tr("原始任务书", "Raw assignment")}
+              </summary>
+              <p className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink/70">
+                {t.task}
+              </p>
+            </details>
           </div>
         </Modal>
       )}

@@ -832,6 +832,42 @@ fn event_gist(line: &str) -> Option<String> {
     Some(clip_text(line, 100))
 }
 
+/// 工单标题：从开单事件里认出的「谁、说了什么」。
+///
+/// 标题不是决策的产物，是事件本身的摘要。拿规则名当标题，同一条规则接的几张单会
+/// 全部同名 —— 列表里一排「重点消息跟进」，老板分不出哪张是哪张，简报里也全是
+/// 同一句话。认不出格式（普通命令行输出）就原样截一段，规则名只在一条事件都没有
+/// 时兜底。
+///
+/// 与 [`event_gist`] 分开：那边要带上时刻（「13:18，张三在群里说」），这是给汇报
+/// 讲来龙去脉用的；标题里时刻没有意义，要紧的是人和事。
+pub(crate) fn headline_from_event(line: &str) -> Option<String> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = line.split('|').map(str::trim).collect();
+    if parts.len() >= 5 {
+        let (platform, when, scene, sender, content) =
+            (parts[0], parts[1], parts[2], parts[3], parts[4]);
+        if !sender.is_empty() && sender != "?" && !content.is_empty() && when.len() >= 16 {
+            let place = if scene.is_empty() || scene == "单聊" {
+                platform
+            } else {
+                scene
+            };
+            // 单聊里「谁」已经够定位；群里补一下是哪个群，否则只看到人名。
+            let who = if place == platform {
+                sender.to_string()
+            } else {
+                format!("{sender}（{place}）")
+            };
+            return Some(clip_text(&format!("{who}：{content}"), 40));
+        }
+    }
+    Some(clip_text(line, 40))
+}
+
 // ---------------------------------------------------------------------------
 // 状态
 // ---------------------------------------------------------------------------
@@ -1043,6 +1079,62 @@ impl State {
             }
         }
         fired
+    }
+
+    /// 让请示和工单状态对齐。返回改动的条数；0 表示本来就是一致的。
+    ///
+    /// 不变量：**一条工单处在「等你拍板」⟺ 它有一条开着的请示草**。这条线只在
+    /// `push_escalation` 里连过一次，之后没有任何回写 —— 用户从面板上完成 / 忽略 /
+    /// 叫停了一张单，或者请示到期了、被新请示顶替了，对话里那张卡片都还挂着，
+    /// 点进去答复却被告知「已经没有这条请示」。这里把两个方向都收掉：
+    ///
+    /// * 开着的请示，但工单已经结束 / 叫停 / 不在 `needs_user` 了 → 撤回；
+    ///   到期了 → 标过期。
+    /// * 处在 `needs_user` 的工单，没有任何开着的请示 → 退回 `unreported`。
+    ///   不能当成完成（它要的答案没人给过），退回去值守会重新接手，要么重问一次，
+    ///   要么按现有证据收尾。
+    pub fn reconcile_escalations(&mut self, now: u64) -> usize {
+        let mut changed = 0;
+        for e in &mut self.escalations {
+            if !e.is_open() {
+                continue;
+            }
+            if e.expired(now) {
+                e.status = escalation::Status::Expired;
+                changed += 1;
+                continue;
+            }
+            // 没有工单的请示（老板直接问的一件事）只看期限。
+            let Some(tid) = e.ticket.clone() else {
+                continue;
+            };
+            let stale = match self.tickets.iter().find(|t| t.id == tid) {
+                None => true,
+                Some(t) => t.status.ended() || t.status == TicketStatus::Stopped,
+            };
+            if stale {
+                e.status = escalation::Status::Withdrawn;
+                changed += 1;
+            }
+        }
+        for t in &mut self.tickets {
+            if t.status != TicketStatus::NeedsUser {
+                continue;
+            }
+            let has_open = self
+                .escalations
+                .iter()
+                .any(|e| e.is_open() && e.ticket.as_deref() == Some(t.id.as_str()));
+            if !has_open {
+                t.status = TicketStatus::Unreported;
+                t.question = None;
+                t.options.clear();
+                t.judgement.escalation = None;
+                t.updated_at = now;
+                changed += 1;
+            }
+        }
+        changed
     }
 
     pub fn enqueue_supervision(&mut self, ev: supervise::Event) {
@@ -1983,6 +2075,85 @@ pub(crate) mod tests {
         assert_eq!(s.withdraw_escalations_of(&id), 1);
         assert!(s.open_escalation_of(&id).is_none());
         assert_eq!(s.withdraw_escalations_of(&id), 0, "已经撤回的不重复算");
+    }
+
+    /// 老板在工单详情里点了「完成」：那张「等你拍板」的卡片要立刻作废。
+    /// 没有这条，对话里的请示卡片会一直挂着，点进去答复却被告知「已经没有这条请示」。
+    #[test]
+    fn closing_a_ticket_retires_its_escalation() {
+        let mut s = State::default();
+        let id = s.open_ticket(&source(), "r", "标题", "任务", vec![]);
+        s.push_escalation(escalation_of(&id));
+        s.ticket_mut(&id).unwrap().status = TicketStatus::NeedsUser;
+
+        // 老板从面板上结束它 —— 只改工单状态，不改请示。
+        s.ticket_mut(&id).unwrap().status = TicketStatus::Done;
+        assert!(s.reconcile_escalations(now_ms()) > 0);
+
+        assert!(s.open_escalation_of(&id).is_none(), "请示要一起收掉");
+    }
+
+    /// 请示没了（过期 / 被顶替 / 撤回），工单不能还挂在「等你拍板」上 ——
+    /// 那个状态里没有任何按钮能点，用户只能看着它永远待办。
+    #[test]
+    fn a_ticket_with_no_open_escalation_leaves_needs_user() {
+        let mut s = State::default();
+        let id = s.open_ticket(&source(), "r", "标题", "任务", vec![]);
+        s.ticket_mut(&id).unwrap().status = TicketStatus::NeedsUser;
+        s.ticket_mut(&id).unwrap().question = Some("选哪个".into());
+
+        s.reconcile_escalations(now_ms());
+
+        let t = s.ticket(&id).unwrap();
+        assert_eq!(
+            t.status,
+            TicketStatus::Unreported,
+            "退回值守，而不是假装做完了"
+        );
+        assert!(t.question.is_none(), "答不了的问句要清掉");
+    }
+
+    /// 到期的请示：标过期，工单跟着退回去。方向两边都要收，缺口在哪边补哪边。
+    #[test]
+    fn an_expired_escalation_releases_its_ticket() {
+        let mut s = State::default();
+        let id = s.open_ticket(&source(), "r", "标题", "任务", vec![]);
+        let mut e = escalation_of(&id);
+        // 过一会儿就到期。
+        e.expires_at = now_ms().saturating_sub(1);
+        s.push_escalation(e);
+        s.ticket_mut(&id).unwrap().status = TicketStatus::NeedsUser;
+
+        s.reconcile_escalations(now_ms());
+
+        assert!(!s.open_escalation_of(&id).is_some());
+        assert_eq!(s.ticket(&id).unwrap().status, TicketStatus::Unreported);
+    }
+
+    /// 一致的时候不动它：巡检每十秒跑一次，不能每次都写盘。
+    #[test]
+    fn reconcile_is_a_no_op_when_everything_lines_up() {
+        let mut s = State::default();
+        let id = s.open_ticket(&source(), "r", "标题", "任务", vec![]);
+        s.push_escalation(escalation_of(&id));
+        s.ticket_mut(&id).unwrap().status = TicketStatus::NeedsUser;
+        assert_eq!(s.reconcile_escalations(now_ms()), 0);
+        assert_eq!(s.ticket(&id).unwrap().status, TicketStatus::NeedsUser);
+    }
+
+    fn escalation_of(ticket_id: &str) -> escalation::Escalation {
+        escalation::Escalation::open(
+            "#1 标题",
+            Some(ticket_id.to_string()),
+            escalation::Brief {
+                situation: "s".into(),
+                proposal: "p".into(),
+                options: Vec::new(),
+                if_silent: "i".into(),
+                refs: Vec::new(),
+            },
+            escalation::DEFAULT_TTL_MS,
+        )
     }
 
     #[test]

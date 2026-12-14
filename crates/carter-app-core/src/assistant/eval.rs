@@ -94,6 +94,12 @@ pub struct Raw {
     pub title: Option<String>,
     pub task: Option<String>,
     pub reason: Option<String>,
+    /// 这条回答是不是 Jev 的选择题路径拼出来的（见 `decision::raw_from_answers`）。
+    ///
+    /// 不是线协议的一部分，只在 `parse_reply` 里置位：选择题路径的 `reason` 是审计
+    /// 措辞（「命中规则 X，置信度 57%」），不能当「这件事为什么会存在」讲给老板听。
+    #[serde(skip)]
+    pub judged_by_jev: bool,
 }
 
 /// 校验之后的决定。
@@ -104,6 +110,10 @@ pub enum Outcome {
         title: String,
         task: String,
         reason: String,
+        /// 写给老板的一句话起因（「为什么会做这件事」）。模型能写就带上；Jev 那条
+        /// 路径写不出来 —— 它的 reason 是「命中规则 X，置信度 57%」这种审计措辞，
+        /// 当起因用只会让汇报里全是决策元数据。空 = 让工单从事件原文里还原。
+        why: Option<String>,
     },
     Attach {
         ticket_id: String,
@@ -264,6 +274,9 @@ pub fn validate(raw: &Raw, settings: &Settings, state: &State) -> Outcome {
                 rule: rule.name,
                 title,
                 task,
+                // 选择题路径写不出「为什么」，让工单从事件原文里还原起因；
+                // 语言模型那条路径的 reason 本来就是写给老板看的一句话。
+                why: (!raw.judged_by_jev).then(|| reason.clone()),
                 reason,
             }
         }
@@ -638,6 +651,7 @@ mod tests {
             title: r.title.clone(),
             task: r.task.clone(),
             reason: r.reason.clone(),
+            judged_by_jev: r.judged_by_jev,
         }
     }
 

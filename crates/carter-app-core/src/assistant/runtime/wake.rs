@@ -180,6 +180,7 @@ pub async fn assess(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
             title,
             task,
             reason,
+            why,
         } => {
             d.rule = Some(rule.clone());
             d.title = Some(title.clone());
@@ -189,10 +190,11 @@ pub async fn assess(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
                 d.verdict = Verdict::Accept;
                 let opened = shell.assistant.with(|s| {
                     let id = s.open_ticket(source, &rule, &title, &task, events.clone());
-                    // 评估写的那句话就是「这件事为什么会存在」。记在工单上，
-                    // 汇报卡片与简报不必再让老板自己从事件原文里拼。
-                    if let Some(t) = s.ticket_mut(&id) {
-                        t.why = reason.clone();
+                    // 起因只收「写给老板的一句话」。没有就留空，让 `Ticket::cause`
+                    // 从事件原文里还原（「16:49，张三在群里说：…」）—— 空着比塞一段
+                    // 「命中规则 X，置信度 57%」强。
+                    if let (Some(t), Some(w)) = (s.ticket_mut(&id), why) {
+                        t.why = w;
                     }
                     id
                 });

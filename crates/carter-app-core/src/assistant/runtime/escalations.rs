@@ -183,17 +183,39 @@ pub async fn answer_escalation(
 }
 
 /// 到期的请示：标过期、记台账。`Hold` 不会自动执行任何动作。
+///
+/// 顺带把「请示 ↔ 工单」的状态对齐一次（见 [`State::reconcile_escalations`]）：
+/// 这条路上跑的是每 10 秒一次的巡检，用户从面板上关掉的单就是在这里被收干净的。
 pub(super) fn expire_escalations_now(shell: &Arc<AppShell>, now: u64) {
-    // 没有到期的就别写盘：这个函数每 10 秒跑一次。
-    let due = shell
-        .assistant
-        .read(|s| s.escalations.iter().any(|e| e.expired(now)));
+    // 没有到期的、也没有对不齐的就别写盘：这个函数每 10 秒跑一次。
+    let due = shell.assistant.read(|s| {
+        s.escalations.iter().any(|e| e.expired(now))
+            || s.tickets.iter().any(|t| {
+                (t.status == TicketStatus::NeedsUser
+                    && !s
+                        .escalations
+                        .iter()
+                        .any(|e| e.is_open() && e.ticket.as_deref() == Some(t.id.as_str())))
+                    || s.escalations.iter().any(|e| {
+                        e.is_open()
+                            && e.ticket.as_deref().is_some_and(|id| {
+                                s.ticket(id).is_none_or(|t| {
+                                    t.status.ended() || t.status == TicketStatus::Stopped
+                                })
+                            })
+                    })
+            })
+    });
     if !due {
         return;
     }
     let fired = shell
         .assistant
-        .with(|s| s.expire_escalations(now))
+        .with(|s| {
+            let fired = s.expire_escalations(now);
+            s.reconcile_escalations(now);
+            fired
+        })
         .unwrap_or_default();
     for e in fired {
         shell.assistant.ledger.append(

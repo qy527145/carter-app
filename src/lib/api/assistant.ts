@@ -181,7 +181,10 @@ export type AssistantTicket = {
   id: string;
   number: number;
   title: string;
+  /** 交给执行会话的原始任务书（含规则正文与事件原文）。**不给老板看**，只在详情里折起来。 */
   task: string;
+  /** 这件事为什么会存在的一句话。没有就从事件原文里还原。 */
+  why?: string;
   rule: string;
   source_id: string;
   source_name: string;

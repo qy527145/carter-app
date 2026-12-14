@@ -53,139 +53,127 @@ pub fn due(state: &State, now: u64) -> bool {
 
 /// 拼一段简报。`None` = 这段时间没有值得说的事。
 ///
-/// **只看这段时间真动过的工单。** 到了点、但这段时间一张工单都没动（没有派出、
-/// 没有收尾、没有替你拍板、没有异常、也没有新请示），就整段不发 —— 简报讲的是
-/// 「这段时间发生了什么」，不是「现在系统里有什么」。之前按全量状态拼，一张很久
-/// 以前做完、一直没划掉的工单会让它每次都发同一段话。
+/// **只看这段时间真动过的工单**，而且**同一张工单最多出现一次** —— 按它在这段时间
+/// 里的最终状态归到一段里。之前按事件类型分段（做完 / 拍板 / 新派出 / 留意），同一件
+/// 事会在三四段里各出现一次，简报一半篇幅是重复的同一句话。
+///
+/// 只讲三种事：要你拍板、做完了、需要留意。派单是过程，老板不需要知道；「替你拍板」
+/// 也不单独成段 —— 单独列出来只是把工单标题再念一遍，它跟着结果说一句就够。
 pub fn compose(state: &State, items: &[FeedItem]) -> Option<String> {
+    use std::collections::HashSet;
+
     // 这段时间里出现过的工作条目。工单状态只用来取标题与结论，是否算数看它有没有条目。
-    let touched: std::collections::HashSet<&str> =
-        items.iter().filter_map(|x| x.ticket.as_deref()).collect();
-    let done: Vec<&FeedItem> = items.iter().filter(|x| x.kind == FeedKind::Close).collect();
-    let decided: Vec<&FeedItem> = items
+    let touched: HashSet<&str> = items.iter().filter_map(|x| x.ticket.as_deref()).collect();
+    let alerts: Vec<&FeedItem> = items.iter().filter(|x| x.kind == FeedKind::Alert).collect();
+    // 这段时间替老板拍过板的工单：结论后面补一句，说明这个结果没经过他点头。
+    let decided: HashSet<&str> = items
         .iter()
         .filter(|x| x.kind == FeedKind::Directive)
+        .filter_map(|x| x.ticket.as_deref())
         .collect();
-    let dispatched: Vec<&FeedItem> = items
-        .iter()
-        .filter(|x| x.kind == FeedKind::Dispatch)
-        .collect();
-    let alerts: Vec<&FeedItem> = items.iter().filter(|x| x.kind == FeedKind::Alert).collect();
-    // 请示也只认这段时间新开的那几条。
-    let open: Vec<_> = items
+    // 请示只认这段时间新开、现在还开着的那几条。
+    let open: Vec<&super::escalation::Escalation> = items
         .iter()
         .filter(|x| x.kind == FeedKind::Escalation)
-        .filter_map(|x| {
-            let id = x.escalation.as_deref()?;
-            state.escalations.iter().find(|e| e.id == id && e.is_open())
+        .filter_map(|x| x.escalation.as_deref())
+        .filter_map(|id| state.escalations.iter().find(|e| e.id == id && e.is_open()))
+        .collect();
+    let finished: Vec<&super::Ticket> = state
+        .tickets
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.status,
+                TicketStatus::Ready | TicketStatus::Done | TicketStatus::Dropped
+            )
         })
+        .filter(|t| !t.ignored && touched.contains(t.id.as_str()))
         .collect();
-    let ready: Vec<_> = state
+    let stuck: Vec<&super::Ticket> = state
         .tickets
         .iter()
-        .filter(|t| t.status == TicketStatus::Ready && !t.ignored)
-        .filter(|t| touched.contains(t.id.as_str()))
-        .collect();
-    let stuck: Vec<_> = state
-        .tickets
-        .iter()
-        .filter(|t| matches!(t.status, TicketStatus::Blocked | TicketStatus::Failed))
+        .filter(|t| {
+            matches!(
+                t.status,
+                TicketStatus::Blocked | TicketStatus::Failed | TicketStatus::Unreported
+            )
+        })
         .filter(|t| touched.contains(t.id.as_str()))
         .collect();
     let running = state.tickets.iter().filter(|t| t.status.running()).count();
 
-    if done.is_empty()
-        && decided.is_empty()
-        && dispatched.is_empty()
-        && alerts.is_empty()
-        && open.is_empty()
-        && ready.is_empty()
-    {
+    if open.is_empty() && finished.is_empty() && stuck.is_empty() && alerts.is_empty() {
         return None;
     }
 
+    // 一张单已经讲过一面，就别在后面的段里再讲一遍。
+    let mut said: HashSet<&str> = HashSet::new();
     let mut s = format!("{BRIEFING_MARK}这段时间的工作\n");
+
     if !open.is_empty() {
-        s.push_str(&format!("\n**等你拍板（{}）**\n", open.len()));
-        for e in open.iter().take(5) {
-            let cause = e
+        s.push_str(&format!("\n**要你拍板（{}）**\n", open.len()));
+        for e in open.iter().take(3) {
+            let t = e
                 .ticket
                 .as_deref()
-                .and_then(|id| state.tickets.iter().find(|t| t.id == id))
-                .and_then(|t| t.cause_short(50));
-            match cause {
-                Some(c) => s.push_str(&format!(
-                    "- {}（起因：{c}）：{}\n",
-                    e.ticket_label,
-                    e.brief.proposal.trim()
-                )),
-                None => s.push_str(&format!(
-                    "- {}：{}\n",
-                    e.ticket_label,
-                    e.brief.proposal.trim()
-                )),
+                .and_then(|id| state.tickets.iter().find(|t| t.id == id));
+            // 有工单就用「这件事为什么会存在」，没有就用它自己的标签。
+            let head = t
+                .and_then(|t| t.cause_short(50))
+                .unwrap_or_else(|| e.ticket_label.clone());
+            s.push_str(&format!("- {head}：{}\n", first_line(&e.brief.proposal)));
+            if let Some(t) = t {
+                said.insert(t.id.as_str());
             }
         }
     }
-    if !ready.is_empty() {
-        s.push_str(&format!("\n**做完了，结果可看（{}）**\n", ready.len()));
-        for t in ready.iter().take(8) {
-            let result = t.summary.as_deref().map(first_line).unwrap_or_default();
-            match (t.cause_short(60), result.is_empty()) {
-                (Some(c), false) => s.push_str(&format!("- {c} → 「{}」：{result}\n", t.title)),
-                (Some(c), true) => s.push_str(&format!("- {c} → 「{}」做完了\n", t.title)),
-                (None, false) => s.push_str(&format!("- 「{}」：{result}\n", t.title)),
-                (None, true) => s.push_str(&format!("- 「{}」做完了\n", t.title)),
+
+    if !finished.is_empty() {
+        s.push_str(&format!("\n**做完了（{}）**\n", finished.len()));
+        for t in finished.iter().take(5) {
+            if !said.insert(t.id.as_str()) {
+                continue;
             }
+            let head = t
+                .cause_short(60)
+                .unwrap_or_else(|| format!("「{}」", t.title));
+            let tail = match t.summary.as_deref().map(first_line) {
+                Some(r) if !r.is_empty() => r,
+                _ => t.status.label().to_string(),
+            };
+            let who = if decided.contains(t.id.as_str()) {
+                "（替你定的）"
+            } else {
+                ""
+            };
+            s.push_str(&format!("- {head} → {tail}{who}\n"));
         }
     }
-    if !decided.is_empty() {
-        s.push_str(&format!("\n**替你拍板（{}）**\n", decided.len()));
-        for x in decided.iter().take(6) {
-            s.push_str(&format!("- {}\n", x.title));
-        }
-    }
-    if !dispatched.is_empty() {
-        s.push_str(&format!("\n**新派出（{}）**\n", dispatched.len()));
-        for x in dispatched.iter().take(6) {
-            // 派单条目只带标题；能对上工单就把「为什么会有这件事」补上 ——
-            // 「派单 · #106 盘点…」本身不说明老板为什么突然要盘这个。
-            let cause = x
-                .ticket
-                .as_deref()
-                .and_then(|id| state.tickets.iter().find(|t| t.id == id))
-                .and_then(|t| t.cause_short(60));
-            let what = x
-                .ticket_label
-                .split_once(' ')
-                .map(|(_, title)| title)
-                .filter(|title| !title.is_empty())
-                .unwrap_or_else(|| x.title.trim_start_matches("派单 · "));
-            match cause {
-                Some(c) => s.push_str(&format!("- {c} → 派出「{what}」，在办。\n")),
-                None => s.push_str(&format!("- 派出「{what}」，在办。\n")),
-            }
-        }
-    }
+
     if !stuck.is_empty() || !alerts.is_empty() {
         s.push_str("\n**需要留意**\n");
-        for t in stuck.iter().take(5) {
-            let cause = t.cause_short(50);
-            match cause {
-                Some(c) => s.push_str(&format!("- {c} → 「{}」{}了\n", t.title, t.status.label())),
-                None => s.push_str(&format!("- 「{}」{}\n", t.title, t.status.label())),
+        for t in stuck.iter().take(3) {
+            if !said.insert(t.id.as_str()) {
+                continue;
             }
+            let head = t
+                .cause_short(50)
+                .unwrap_or_else(|| format!("「{}」", t.title));
+            s.push_str(&format!("- {head} —— {}\n", t.status.label()));
         }
         // 同一件事反复告警（比如一张工单连续几次碰到同一条授权限制）只算一条，
-        // 否则「需要留意」里全是重复的同一句话。
+        // 否则「需要留意」里全是重复的同一句话。已经讲过的工单不再重复。
         let mut rows: Vec<(&str, usize)> = Vec::new();
         for x in &alerts {
+            if x.ticket.as_deref().is_some_and(|id| said.contains(id)) {
+                continue;
+            }
             match rows.iter_mut().find(|(t, _)| *t == x.title.as_str()) {
                 Some(row) => row.1 += 1,
                 None => rows.push((x.title.as_str(), 1)),
             }
         }
-        for (title, n) in rows.into_iter().take(5) {
+        for (title, n) in rows.into_iter().take(3) {
             if n > 1 {
                 s.push_str(&format!("- {title}（×{n}）\n"));
             } else {
@@ -342,17 +330,77 @@ mod tests {
         let text = compose(&s, &items).unwrap();
         assert!(text.starts_with(BRIEFING_MARK));
         assert!(text.contains("做完了"));
-        // 每条都带「为什么会做这件事」：老板没盯工单，只看标题接不上。
+        // 结论行带「为什么会做这件事」：老板没盯工单，只看标题接不上。
         assert!(
-            text.contains("13:18，张三在群里说登录挂了 → 「修登录」：改好了，测试通过"),
+            text.contains("13:18，张三在群里说登录挂了 → 改好了，测试通过"),
             "{text}"
         );
-        assert!(
-            text.contains("13:18，张三在群里说登录挂了 → 派出「修登录」，在办。"),
-            "{text}"
-        );
-        assert!(text.contains("替你拍板"));
+        // 派单是过程，不进简报。
+        assert!(!text.contains("派出"), "{text}");
         assert!(text.contains("现在没有工单在跑"));
+    }
+
+    /// 同一张工单这段时间既有派单、又有拍板、最后还做完了：只讲一次。
+    /// 之前按事件类型分段，同一句话会在一份简报里出现三四遍。
+    #[test]
+    fn one_ticket_is_told_once() {
+        let mut s = State::default();
+        s.ensure_defaults();
+        let id = s.open_ticket(
+            &crate::assistant::tests::source(),
+            "r",
+            "修登录",
+            "x",
+            vec![],
+        );
+        {
+            let t = s.ticket_mut(&id).unwrap();
+            t.status = TicketStatus::Ready;
+            t.summary = Some("改好了".into());
+            t.why = "张三说登录挂了".into();
+        }
+        let items: Vec<FeedItem> = [
+            FeedKind::Dispatch,
+            FeedKind::Directive,
+            FeedKind::Report,
+            FeedKind::Close,
+        ]
+        .into_iter()
+        .map(|k| FeedItem::new(k, FeedActor::Secretary, "同一件事").ticket(&id, "#1 修登录"))
+        .collect();
+        let text = compose(&s, &items).unwrap();
+        assert_eq!(text.matches("张三说登录挂了").count(), 1, "{text}");
+    }
+
+    /// 简报里不许出现决策元数据：规则名、置信度、「Jev 判为接单」。
+    /// 老板要知道的是「谁出了什么事」，不是「哪条规则被命中了几成把握」。
+    #[test]
+    fn the_briefing_reads_like_a_report_not_a_log() {
+        let mut s = State::default();
+        s.ensure_defaults();
+        let id = s.open_ticket(
+            &crate::assistant::tests::source(),
+            "r",
+            "修登录",
+            "x",
+            vec![],
+        );
+        {
+            let t = s.ticket_mut(&id).unwrap();
+            t.status = TicketStatus::Ready;
+            t.summary = Some("改好了".into());
+            // 老工单上可能还留着这种起因；新写法不再产生它。
+            t.why = "13:18，张三在群里说登录挂了".into();
+            t.rule = "重点消息跟进".into();
+        }
+        let items = vec![
+            FeedItem::new(FeedKind::Dispatch, FeedActor::Secretary, "派单 · 修登录")
+                .ticket(&id, "#1 修登录"),
+        ];
+        let text = compose(&s, &items).unwrap();
+        assert!(!text.contains("Jev"), "{text}");
+        assert!(!text.contains("置信度"), "{text}");
+        assert!(!text.contains("重点消息跟进"), "{text}");
     }
 
     /// 同一件事反复告警只列一条，带上次数。否则「需要留意」里全是同一句话。

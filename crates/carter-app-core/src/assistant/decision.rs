@@ -453,7 +453,10 @@ pub fn parse_reply(body: &str, ctx: &Context<'_>) -> Result<Raw, String> {
             return Err(msg);
         }
         if let Some(answers) = answers_in(&v) {
-            return Ok(raw_from_answers(&answers, ctx));
+            let mut raw = raw_from_answers(&answers, ctx);
+            // 选择题路径：`reason` 是给审计看的，别让它变成工单的「起因」。
+            raw.judged_by_jev = true;
+            return Ok(raw);
         }
         if let Some(raw) = raw_in(&v) {
             return Ok(raw);
@@ -528,10 +531,18 @@ fn raw_from_answers(answers: &[Answer], ctx: &Context<'_>) -> Raw {
                     ..Default::default()
                 };
             };
+            // 标题取事件摘要，不取规则名：Jev 是选择题模型，给不出自由文本，但
+            // 「这件事是什么」本来就写在事件里。用规则名当标题，同一条规则接的
+            // 每张单都叫同一个名字。
+            let title = events
+                .lines()
+                .next()
+                .and_then(crate::assistant::headline_from_event)
+                .unwrap_or_else(|| rule.name.clone());
             Raw {
                 decision: ACCEPT.into(),
                 rule: Some(rule.name.clone()),
-                title: Some(rule.name.clone()),
+                title: Some(title),
                 task: Some(format!(
                     "按规则「{}」处理：{}\n\n要处理的事件：\n{events}",
                     rule.name, rule.instruction
@@ -542,6 +553,7 @@ fn raw_from_answers(answers: &[Answer], ctx: &Context<'_>) -> Raw {
                     conf("decision")
                 )),
                 ticket: None,
+                judged_by_jev: true,
             }
         }
         ATTACH => {
@@ -824,7 +836,9 @@ mod tests {
         .unwrap();
         assert_eq!(raw.decision, "accept");
         assert_eq!(raw.rule.as_deref(), Some("修 CI"));
-        assert_eq!(raw.title.as_deref(), Some("修 CI"));
+        // 标题取事件摘要，不取规则名 —— 否则同一条规则接的每张单都叫同一个名字。
+        assert_eq!(raw.title.as_deref(), Some("CI failed on main"));
+        assert_ne!(raw.title.as_deref(), raw.rule.as_deref());
         assert!(raw.task.unwrap().contains("CI failed on main"));
         assert!(raw.reason.unwrap().contains("置信度"));
     }

@@ -605,6 +605,9 @@ pub async fn ticket_action(
             }
         }
     }
+    // 无论哪条动作，都让请示跟着工单走一遍：结束 / 忽略 / 叫停之后，那张「等你
+    // 拍板」的卡片必须立刻作废，而不是等下一次巡检（那时用户已经点进去过一次了）。
+    let _ = shell.assistant.with(|s| s.reconcile_escalations(now_ms()));
     changed(shell);
     launch_queued(shell).await;
     Ok(())
