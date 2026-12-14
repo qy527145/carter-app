@@ -20,6 +20,7 @@ import {
   readMemoryFile,
 } from "../../lib/api";
 import { useT } from "../../lib/i18n";
+import { openSession } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
 
 export function ArchivePage() {
@@ -90,15 +91,9 @@ export function ArchivePage() {
     setBootOpen(false);
     setBusy(true);
     try {
-      const s = await bootstrapMemory();
-      toastOk(
-        t("archive.bootstrapDone", {
-          lines: s.files.reduce((n, f) => n + f.lines, 0),
-        }),
-      );
-      setOpen(null);
-      setBody(null);
-      await load();
+      const id = await bootstrapMemory();
+      toastOk(t("archive.bootstrapStarted"));
+      openSession(id);
     } catch (e) {
       toastError(e);
     } finally {

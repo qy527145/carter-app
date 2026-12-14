@@ -1601,10 +1601,13 @@ const DICT: Record<string, readonly [string, string]> = {
   "archive.bootstrap": ["从历史初始化", "Bootstrap from history"],
   "archive.bootstrapTitle": ["用历史建一版档案？", "Build a first archive from history?"],
   "archive.bootstrapMessage": [
-    "会读最近的历史对话和本机数据（系统、shell、工具链、常用项目），重写四个档案文件。现有内容会先备份到 memory/.versions/，之后仍会由日记整理慢慢修正。",
-    "It reads recent chats and local data (OS, shell, toolchain, frequent projects) and rewrites the four files. Current content is backed up under memory/.versions/ first; later diary consolidation keeps refining it.",
+    "会开一条新的对话：它读最近的历史会话和本机数据（系统、shell、工具链、常用项目），用工具把四个档案文件写出来，你能在旁边看着它做。现有内容会先备份到 memory/.versions/。",
+    "This opens a new chat that reads recent conversations and local data (OS, shell, toolchain, frequent projects) and writes the four files with tools — you can watch it work. Current content is backed up under memory/.versions/ first.",
   ],
-  "archive.bootstrapDone": ["初始化完成，共 {lines} 条", "Bootstrapped {lines} items"],
+  "archive.bootstrapStarted": [
+    "已开一条对话来建立档案，跟着它做完即可",
+    "Opened a chat to build the archive — follow it through",
+  ],
   "archive.footer": [
     "整理只读日记、不重读会话；每次改写前会在 memory/.versions/ 留一份旧版。自动整理在日记写完后进行，这里的按钮只是让它现在就跑。",
     "Consolidation reads only the diary, never the chats, and keeps an old copy under memory/.versions/ before every rewrite. It runs after the diary is written; the button here just makes it run now.",

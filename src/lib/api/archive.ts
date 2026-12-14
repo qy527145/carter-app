@@ -37,5 +37,5 @@ export const memoryProgress = () => invoke<MemoryProgress>("memory_progress");
 
 export const consolidateMemory = () => invoke<MemorySummary>("memory_consolidate");
 
-/** 从历史对话与本机数据建立第一版档案。现有文件会先备份。 */
-export const bootstrapMemory = () => invoke<MemorySummary>("memory_bootstrap");
+/** 从历史对话与本机数据建立第一版档案：开一条会话去做，返回会话 id。 */
+export const bootstrapMemory = () => invoke<string>("memory_bootstrap");

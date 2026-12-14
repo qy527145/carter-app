@@ -167,6 +167,92 @@ fn migrate_old(shell: &AppShell) -> Result<(), String> {
     Ok(())
 }
 
+/// 初始化会话的 id 前缀。`session/turn.rs` 按它认出「这条会话可以写档案」。
+pub const SESSION_PREFIX: &str = "memory-init-";
+
+/// 开一条真实会话来建立档案。返回会话 id，界面切过去让用户看着它做。
+///
+/// 为什么不再走一次隐藏的单轮调用：它要求模型一口气回一个完整 JSON，遇到推理型
+/// 模型把额度全花在思考上就只剩「模型没有给出回答」；而且历史一多，一次请求里
+/// 塞不下也改不动。开成会话之后，模型能先用 `memory_archive list/read` 看现状、
+/// 再分文件写，失败了还能自己重试。
+pub fn start_chat(shell: &std::sync::Arc<AppShell>) -> Result<String, String> {
+    if let Err(e) = migrate_old(shell) {
+        tracing::warn!(error = %e, "档案：旧记忆迁移失败，接着用历史初始化");
+    }
+    let facts = system_facts(shell);
+    let history = history_excerpts();
+    if facts.is_empty() && history.is_empty() {
+        return Err("没有可用的历史对话或个人数据".into());
+    }
+    let task = task_text(&facts, &history);
+    // 工作目录放在家目录：档案与会话都在它下面，模型用绝对路径也走得通。
+    let cwd = crate::paths::home_dir().unwrap_or_else(crate::paths::app_home);
+    let id = format!("{SESSION_PREFIX}{}", crate::protocol::now_ms());
+    let started = crate::session::start_session(
+        shell.clone(),
+        crate::session::SessionOptions {
+            cwd,
+            model: None,
+            resume_latest: false,
+            resume_id: None,
+            new_id: Some(id.clone()),
+            title: Some("建立个人档案".into()),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    if !shell.send(
+        &started.handle.id,
+        crate::protocol::Command::SendPrompt {
+            text: task,
+            id: None,
+            interject: false,
+        },
+    ) {
+        return Err("初始化会话刚起来就退出了".into());
+    }
+    Ok(id)
+}
+
+/// 开给模型的任务书：步骤、四个文件的口径、系统数据与历史摘录。
+fn task_text(facts: &[String], history: &[History]) -> String {
+    let mut s = String::from(
+        "你要在这个会话里建立我的个人档案。这不是普通问答：用 memory_archive 工具把结果写进四个文件，\
+         最后再用一段话汇报你写了什么。\n\n\
+         ## 步骤\n\
+         1. 先 memory_archive list，再 read 四个文件，了解已有内容；已有条目默认保留。\n\
+         2. 从下面的系统数据和历史对话里提炼能核实的东西。不要从一句话推断太多：一句「帮我改个 bug」\
+         不能推出「用户是后端」。\n\
+         3. 用 memory_archive write 写出每个文件的**完整正文**。每行必须以出处结尾：\
+         系统数据用 ^m:system，历史对话用 ^m:<下面那个会话 id>。没有出处的行会被工具丢掉。\n\
+         4. 最后汇报：每个文件多少条，合并 / 删掉了什么。\n\n\
+         ## 文件口径\n\
+         - profile.md 画像：我是谁 —— 角色、技术栈、常用项目、长期方向。写可核对的描述，不写评价。\n\
+         - preferences.md 偏好：怎么跟我协作 —— 表达方式、工具链、提交与测试习惯。\n\
+         - feedback.md 纠正：历史上我明确纠正过的做法，以及以后怎么改。\n\
+         - work.md 手头的事：最近在做什么项目、定了什么。项目用 [名字] 标出来。\n\n\
+         这是初稿，宁少勿多；细节留给以后从日记里慢慢补。\n\n\
+         ## 系统与个人数据（出处 ^m:system）\n\n",
+    );
+    for f in facts {
+        s.push_str("- ");
+        s.push_str(f);
+        s.push('\n');
+    }
+    s.push_str("\n## 历史对话里用户说过的话（出处写 ^m:<会话 id>）\n\n");
+    for h in history {
+        s.push_str(&format!("### ^m:{}（{}，{}）\n", h.id, h.day, h.project));
+        for l in &h.lines {
+            s.push_str("- ");
+            s.push_str(l);
+            s.push('\n');
+        }
+        s.push('\n');
+    }
+    s.push_str("做完之后用一段话告诉我每个文件写了多少条。\n");
+    s
+}
+
 /// 拼给模型的用户消息。
 fn prompt(
     facts: &[String],
