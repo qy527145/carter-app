@@ -687,8 +687,46 @@ mod live_turn {
         dir: std::path::PathBuf,
     }
 
+    /// 测试期间的 `CARTER_APP_HOME`：drop 时恢复原值并放锁。
+    ///
+    /// 会话跑一轮会把用量写进 `usage/`（见 [`crate::usage::record`]）。不隔离的话
+    /// 这些账会落在用户真实的 `~/.carter-app/usage/` 里 —— 用量页上那行
+    /// 「`m` · 0 token · $0」就是这么来的：`m` 是 [`model`] 那个假模型的
+    /// `api_name`，`*-test` 是这些测试的会话 id。
+    ///
+    /// 环境变量是进程级的，必须拿着 [`crate::paths::ENV_LOCK`] 过完整个测试，
+    /// 否则并行的其它测试会把 `CARTER_APP_HOME` 顶掉、账又漏回去。
+    pub(super) struct EnvHome {
+        prev: Option<std::ffi::OsString>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for EnvHome {
+        fn drop(&mut self) {
+            match self.prev.take() {
+                // SAFETY: 锁还在这条 guard 手里，与其它改环境变量的测试串行。
+                Some(v) => unsafe { std::env::set_var("CARTER_APP_HOME", v) },
+                None => unsafe { std::env::remove_var("CARTER_APP_HOME") },
+            }
+        }
+    }
+
+    /// 把 `CARTER_APP_HOME` 指到 `dir`，数据目录（`usage/`、`timeline/` 等）跟着落进临时目录。
+    pub(super) fn isolate_home(dir: &std::path::Path) -> EnvHome {
+        let lock = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("CARTER_APP_HOME");
+        // SAFETY: 与其它改进程级环境变量的测试共用 `paths::ENV_LOCK`。
+        unsafe { std::env::set_var("CARTER_APP_HOME", dir) };
+        EnvHome { prev, _lock: lock }
+    }
+
     /// 一条会话：历史里一句「跑一条很久的命令」，模型第一下就调 `sleep 60`。
-    fn fixture(tag: &str) -> Fixture {
+    ///
+    /// 返回的 [`EnvHome`] 要在测试里绑一个名字拿住（`let (fixture, _env) = …`）：
+    /// 它一 drop，`CARTER_APP_HOME` 就恢复原值了。
+    fn fixture(tag: &str) -> (Fixture, EnvHome) {
         use std::sync::atomic::AtomicU32;
 
         let dir = std::env::temp_dir().join(format!(
@@ -697,6 +735,7 @@ mod live_turn {
             crate::protocol::now_ms()
         ));
         std::fs::create_dir_all(&dir).unwrap();
+        let env = isolate_home(&dir);
 
         let shell = AppShell::new(Config::default());
         let events = shell.subscribe();
@@ -764,24 +803,30 @@ mod live_turn {
             breakdown: None,
             reported: Arc::default(),
         };
-        Fixture {
-            runner,
-            handle,
-            events,
-            provider,
-            dir,
-        }
+        (
+            Fixture {
+                runner,
+                handle,
+                events,
+                provider,
+                dir,
+            },
+            env,
+        )
     }
 
     #[tokio::test(flavor = "multi_thread")]
     pub(super) async fn a_background_action_reaches_the_command_running_inside_the_turn() {
-        let Fixture {
-            mut runner,
-            handle,
-            mut events,
-            dir,
-            ..
-        } = fixture("live-turn");
+        let (
+            Fixture {
+                mut runner,
+                handle,
+                mut events,
+                dir,
+                ..
+            },
+            _env,
+        ) = fixture("live-turn");
         let turn = tokio::spawn(async move { runner.run_one_turn(None).await });
 
         // 工具卡片上的编号必须是**模型给的**那个 —— 界面靠它把按钮送回后端。
@@ -824,6 +869,13 @@ mod live_turn {
         assert!(!result.failed, "转后台不该把这一轮弄失败");
         assert!(result.used_tools);
 
+        // 用量账要落在隔离的数据目录里（`CARTER_APP_HOME` 已指到 `dir`）。
+        // 漏回去的话，用户真实账本会多出「m」那行假模型 —— 用量页上就是这么冒出来的。
+        assert!(
+            dir.join("usage").join("log.jsonl").is_file(),
+            "这一轮的用量明细该记在临时数据目录，而不是 ~/.carter-app"
+        );
+
         handle.background.kill_all();
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -831,13 +883,16 @@ mod live_turn {
     /// 后台任务条上的「终止」：会话把它当「用户终止」，模型会收到与「自己跑完」不同的通知。
     #[tokio::test(flavor = "multi_thread")]
     pub(super) async fn the_terminate_button_kills_a_background_command_as_the_user() {
-        let Fixture {
-            mut runner,
-            handle,
-            mut events,
-            dir,
-            ..
-        } = fixture("kill-bg");
+        let (
+            Fixture {
+                mut runner,
+                handle,
+                mut events,
+                dir,
+                ..
+            },
+            _env,
+        ) = fixture("kill-bg");
         let mut done = handle.background.subscribe();
         let turn = tokio::spawn(async move {
             let r = runner.run_one_turn(None).await;
@@ -886,13 +941,16 @@ mod live_turn {
     /// 它进了历史但不算新的一轮，界面收到 `prompt_injected`。
     #[tokio::test(flavor = "multi_thread")]
     pub(super) async fn a_prompt_sent_mid_turn_rides_the_next_request() {
-        let Fixture {
-            mut runner,
-            handle,
-            mut events,
-            provider,
-            dir,
-        } = fixture("steer-turn");
+        let (
+            Fixture {
+                mut runner,
+                handle,
+                mut events,
+                provider,
+                dir,
+            },
+            _env,
+        ) = fixture("steer-turn");
         let turn = tokio::spawn(async move {
             let r = runner.run_one_turn(None).await;
             (r, runner)
@@ -964,12 +1022,15 @@ mod live_turn {
     /// 先送进去，而不是一直续到目标跑完 —— 那就是「答了选择题没反应，强制停止才发出去」。
     #[test]
     pub(super) fn goal_auto_continue_yields_to_someone_waiting() {
-        let Fixture {
-            mut runner,
-            handle,
-            dir,
-            ..
-        } = fixture("goal-yield");
+        let (
+            Fixture {
+                mut runner,
+                handle,
+                dir,
+                ..
+            },
+            _env,
+        ) = fixture("goal-yield");
         assert!(!runner.someone_waiting(), "没人等就照常继续");
 
         // 轮间到达、还在命令通道里的用户消息：收进队列，并让路。
@@ -1038,12 +1099,15 @@ mod live_turn {
     pub(super) async fn settling_history_draws_cards_for_interrupted_tools() {
         use carter::provider::{Block, Role, WireMessage};
 
-        let Fixture {
-            mut runner,
-            mut events,
-            dir,
-            ..
-        } = fixture("settle-history");
+        let (
+            Fixture {
+                mut runner,
+                mut events,
+                dir,
+                ..
+            },
+            _env,
+        ) = fixture("settle-history");
 
         runner.thread.messages.push(WireMessage::new(
             Role::Assistant,
