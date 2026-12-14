@@ -1,17 +1,18 @@
-//! 个人档案：整理出来的领域文件，以及手动触发整理。
+//! 个人档案：按领域分目录的 Markdown，以及手动触发整理 / 初始化。
 
 use crate::prelude::*;
 
 use carter_app_core::memory;
 
 #[tauri::command]
-pub(crate) fn memory_files() -> Vec<memory::MemoryFile> {
+pub(crate) fn memory_files() -> Vec<memory::MemoryDomain> {
     memory::list()
 }
 
+/// 读某个领域目录下的一篇文章。`dir` 是领域目录名，`file` 是该目录里的文件名。
 #[tauri::command]
-pub(crate) fn memory_file_read(name: String) -> Option<String> {
-    memory::read_file(&name)
+pub(crate) fn memory_file_read(dir: String, file: String) -> Result<String, String> {
+    memory::read_doc(&dir, &file)
 }
 
 #[tauri::command]
@@ -31,8 +32,8 @@ pub(crate) async fn memory_consolidate(
 
 /// 从历史对话与本机数据建立第一版档案：开一条会话去做，返回会话 id。
 ///
-/// 不再走一次隐藏的单轮调用 —— 那个要求模型一口气回完整 JSON，遇到推理型模型
-/// 只会得到「模型没有给出回答」。会话里它可以用 `memory_archive` 分文件读写。
+/// 会话里它用通用的 `read_file` / `write_file` / `bash` 直接写 Markdown —— 记忆不
+/// 再有自己的专用工具。
 ///
 /// **必须是 `async fn`**：`start_session` 要 tokio runtime，Tauri 的同步命令
 /// 不在 runtime 里跑（见 `session::start_session` 开头的检查）。

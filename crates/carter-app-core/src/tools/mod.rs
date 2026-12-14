@@ -44,7 +44,6 @@
 //! 本应用还有一份界面上的开关，存在 `~/.carter-app/settings.json`，在装配之后再挑一遍
 //! （[`filter_tools`]）。界面上要写清楚：这一份 carter CLI 读不到。
 
-pub mod archive;
 pub mod assistant_config;
 pub mod assistant_decide;
 pub mod assistant_push;
@@ -75,7 +74,6 @@ use carter::tools::{BackgroundShells, EmbeddedGrep, PlatformBash, ShellCwd};
 
 use crate::app_settings::AppSettings;
 use crate::skills::Scan;
-use archive::ArchiveTool;
 use assistant_config::{AssistantConfigTool, Kind as ConfigKind};
 use assistant_push::AssistantPushTool;
 use assistant_report::AssistantReportTool;
@@ -154,9 +152,6 @@ pub struct ToolBuildArgs {
     /// 统一长期记忆。给了就把 carter 的 `save_memory`（写 `CARTER.md`）换成本应用
     /// 那一份（写 `assistant.json`），让模型自己记的和对话里确认的是同一张表。
     pub memory: Option<Arc<crate::assistant::AssistantStore>>,
-    /// 这条会话是「建立个人档案」：挂上 `memory_archive`，让它读写四份档案。
-    /// 普通会话不给 —— 档案由日记整理维护，不该在随手聊天里被改。
-    pub archive: bool,
 }
 
 /// 常驻助理某张工单的执行会话的上下文。
@@ -359,7 +354,6 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
         push: push_session,
         peers,
         memory,
-        archive: archive_session,
     } = args;
 
     let seq = Arc::new(AtomicU64::new(0));
@@ -534,11 +528,6 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
             task = task.with_background(agents.clone());
         }
         push(Arc::new(task), &mut tools);
-    }
-
-    // 建立个人档案的那条会话：读写四份档案。挂在快照之后 —— 子 agent 不该改档案。
-    if archive_session {
-        push(Arc::new(ArchiveTool), &mut tools);
     }
 
     push(Arc::new(GoalUpdateTool::new(goal_signal)), &mut tools);

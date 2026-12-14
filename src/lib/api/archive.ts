@@ -1,18 +1,29 @@
 import { invoke } from "@tauri-apps/api/core";
 
 // ---------------------------------------------------------------------------
-// 个人档案：从日记里整理出来的领域文件
+// 个人档案：按领域分目录的 Markdown 记忆
 // ---------------------------------------------------------------------------
 
-/** 一个领域文件的概览。镜像 `memory::MemoryFile`。 */
-export type MemoryFile = {
+/** 领域目录里的一篇。镜像 `memory::Doc`。 */
+export type MemoryDoc = {
+  /** 文件名（不含目录）。 */
   file: string;
+  /** 文章标题：正文第一个 `# `，没有就用文件名。 */
+  title: string;
+  /** 正文字数（不含标题行）。 */
+  chars: number;
+  /** 列表上的一行预览。 */
+  preview: string;
+};
+
+/** 一个领域目录的概览。镜像 `memory::MemoryDomain`。 */
+export type MemoryDomain = {
+  dir: string;
   title: string;
   hint: string;
-  /** 事实行数。 */
-  lines: number;
+  /** 这个目录下全部文章的字数合计。 */
   chars: number;
-  preview: string;
+  docs: MemoryDoc[];
 };
 
 /** 整理进度。镜像 `memory::State`。 */
@@ -21,17 +32,10 @@ export type MemoryProgress = {
   last_day: string;
 };
 
-/** 一次整理的账。镜像 `memory::Summary`。 */
-export type MemorySummary = {
-  days: string[];
-  files: { file: string; lines: number }[];
-  /** 被校验丢掉的行数（没出处、太长、重复）。 */
-  dropped: number;
-};
+export const listMemoryFiles = () => invoke<MemoryDomain[]>("memory_files");
 
-export const listMemoryFiles = () => invoke<MemoryFile[]>("memory_files");
-
-export const readMemoryFile = (name: string) => invoke<string | null>("memory_file_read", { name });
+export const readMemoryFile = (dir: string, file: string) =>
+  invoke<string>("memory_file_read", { dir, file });
 
 export const memoryProgress = () => invoke<MemoryProgress>("memory_progress");
 

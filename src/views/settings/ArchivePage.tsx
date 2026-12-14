@@ -1,12 +1,12 @@
-// 个人档案：从日记里整理出来的四个领域文件。
+// 个人档案：按领域分目录、一篇一个主题的 Markdown 记忆。
 //
-// 为什么不和「日记」放一页：日记是原料（按天、只追加），档案是成品（按领域、
-// 有出处、以后每轮注入）。混在一起会让人分不清哪一份能改、哪一份会被用到。
+// 为什么不和「日记」放一页：日记是原料（按天、只追加），档案是成品（按领域成篇、
+// 以后每轮注入）。混在一起会让人分不清哪一份能改、哪一份会被用到。
 //
 // 这里只读。「整理记忆」是手动触发一次：把上次整理之后的新日记并进来。自动整理
 // 在日记写完（跨天 / 启动补写）后跑，手动只是让它现在就跑。
 
-import { ChevronRight, History, RefreshCw, Sparkles } from "lucide-react";
+import { ChevronRight, FileText, History, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, IconButton } from "../../components/ui/Button";
 import { ConfirmDialog, Loading, Section } from "../../components/ui/Panel";
@@ -14,7 +14,7 @@ import {
   bootstrapMemory,
   consolidateMemory,
   listMemoryFiles,
-  type MemoryFile,
+  type MemoryDomain,
   type MemoryProgress,
   memoryProgress,
   readMemoryFile,
@@ -25,9 +25,10 @@ import { toastError, toastOk } from "../../lib/toast";
 
 export function ArchivePage() {
   const t = useT();
-  const [files, setFiles] = useState<MemoryFile[] | null>(null);
+  const [domains, setDomains] = useState<MemoryDomain[] | null>(null);
   const [progress, setProgress] = useState<MemoryProgress | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [openDir, setOpenDir] = useState<string | null>(null);
+  const [openDoc, setOpenDoc] = useState<string | null>(null);
   const [body, setBody] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [bootOpen, setBootOpen] = useState(false);
@@ -35,11 +36,11 @@ export function ArchivePage() {
   const load = async () => {
     try {
       const [f, p] = await Promise.all([listMemoryFiles(), memoryProgress()]);
-      setFiles(f);
+      setDomains(f);
       setProgress(p);
     } catch (e) {
       toastError(e);
-      setFiles([]);
+      setDomains([]);
     }
   };
 
@@ -47,15 +48,28 @@ export function ArchivePage() {
     void load();
   }, []);
 
-  const toggle = (name: string) => {
-    if (open === name) {
-      setOpen(null);
+  const toggleDir = (dir: string) => {
+    if (openDir === dir) {
+      setOpenDir(null);
+      setOpenDoc(null);
       setBody(null);
       return;
     }
-    setOpen(name);
+    setOpenDir(dir);
+    setOpenDoc(null);
     setBody(null);
-    readMemoryFile(name)
+  };
+
+  const toggleDoc = (dir: string, file: string) => {
+    const key = `${dir}/${file}`;
+    if (openDoc === key) {
+      setOpenDoc(null);
+      setBody(null);
+      return;
+    }
+    setOpenDoc(key);
+    setBody(null);
+    readMemoryFile(dir, file)
       .then(setBody)
       .catch((e) => {
         toastError(e);
@@ -95,12 +109,12 @@ export function ArchivePage() {
   };
 
   const openBootstrap = () => {
-    // 已经有内容时先问一句：初始化会用历史重新写一遍，虽然会备份，但用户该知道。
-    if ((files ?? []).some((f) => f.lines > 0)) setBootOpen(true);
+    // 已经有内容时先问一句：初始化会用历史重新写一遍，用户该知道。
+    if ((domains ?? []).some((d) => d.docs.length > 0)) setBootOpen(true);
     else void bootstrap();
   };
 
-  if (!files) return <Loading />;
+  if (!domains) return <Loading />;
 
   return (
     <Section
@@ -129,43 +143,80 @@ export function ArchivePage() {
       </p>
 
       <div className="space-y-1">
-        {files.map((f) => (
-          <div key={f.file} className="overflow-hidden rounded-lg bg-card">
+        {domains.map((d) => (
+          <div key={d.dir} className="overflow-hidden rounded-lg bg-card">
             <button
               type="button"
-              onClick={() => toggle(f.file)}
+              onClick={() => toggleDir(d.dir)}
               className="flex w-full items-start gap-3 px-3 py-2 text-left hover:bg-hover"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
-                  <span className="text-[12px] font-medium">{f.title}</span>
-                  <span className="text-[10px] text-dim">{f.file}</span>
+                  <span className="text-[12px] font-medium">{d.title}</span>
+                  <span className="text-[10px] text-dim">{d.dir}/</span>
                 </div>
-                <div className="truncate text-[11px] text-dim">{f.hint}</div>
-                {f.lines > 0 && (
-                  <div className="mt-0.5 truncate text-[11px] text-ink/80">{f.preview}</div>
-                )}
+                <div className="truncate text-[11px] text-dim">{d.hint}</div>
               </div>
               <span className="mt-0.5 shrink-0 text-[10px] tabular-nums text-dim">
-                {t("archive.lines", { n: f.lines })}
+                {d.docs.length > 0
+                  ? `${t("archive.docs", { n: d.docs.length })} · ${t("archive.chars", { n: d.chars })}`
+                  : t("archive.emptyDomain")}
               </span>
               <ChevronRight
                 size={12}
                 className={`mt-1 shrink-0 text-dim transition-transform ${
-                  open === f.file ? "rotate-90" : ""
+                  openDir === d.dir ? "rotate-90" : ""
                 }`}
               />
             </button>
-            {open === f.file && (
-              <div className="border-t border-edge px-3 py-2">
-                {body === null ? (
-                  <span className="text-[11px] text-dim">{t("archive.reading")}</span>
-                ) : body.trim() === "" ? (
-                  <span className="text-[11px] text-dim">{t("archive.emptyFile")}</span>
+            {openDir === d.dir && (
+              <div className="border-t border-edge">
+                {d.docs.length === 0 ? (
+                  <div className="px-3 py-2 text-[11px] text-dim">{t("archive.emptyFile")}</div>
                 ) : (
-                  <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-ink">
-                    {body}
-                  </pre>
+                  d.docs.map((doc) => {
+                    const key = `${d.dir}/${doc.file}`;
+                    const isOpen = openDoc === key;
+                    return (
+                      <div key={key} className="border-b border-edge last:border-b-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleDoc(d.dir, doc.file)}
+                          className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-hover"
+                        >
+                          <FileText size={11} className="mt-0.5 shrink-0 text-dim" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[11px] text-ink">{doc.title}</div>
+                            {doc.preview && (
+                              <div className="truncate text-[10px] text-dim">{doc.preview}</div>
+                            )}
+                          </div>
+                          <span className="mt-0.5 shrink-0 text-[10px] tabular-nums text-dim">
+                            {t("archive.chars", { n: doc.chars })}
+                          </span>
+                          <ChevronRight
+                            size={11}
+                            className={`mt-0.5 shrink-0 text-dim transition-transform ${
+                              isOpen ? "rotate-90" : ""
+                            }`}
+                          />
+                        </button>
+                        {isOpen && (
+                          <div className="border-t border-edge px-3 py-2">
+                            {body === null ? (
+                              <span className="text-[11px] text-dim">{t("archive.reading")}</span>
+                            ) : body.trim() === "" ? (
+                              <span className="text-[11px] text-dim">{t("archive.emptyFile")}</span>
+                            ) : (
+                              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-ink">
+                                {body}
+                              </pre>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 )}
               </div>
             )}

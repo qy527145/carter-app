@@ -2,24 +2,21 @@
 //!
 //! 整理器只能看见「日记写出来之后」的事；刚装好应用时档案是空的。这里补一次
 //! 冷启动：读本机能查到的个人数据（系统、shell、工具链、默认模型、常去的项目）
-//! 和已有会话里用户亲口说过的话，让模型抽出四个文件的初稿。
+//! 和已有会话里用户亲口说过的话，让模型写出四个领域目录的初稿。
 //!
-//! 这是一次性的「打底」，不是另一套记忆：每条同样必须带出处 —— 系统数据写
-//! `^m:system`，历史对话写 `^m:<会话 id>`。之后再靠日记整理慢慢修正。
+//! 走一条真实会话，而不是一次隐藏的单轮调用：一条会话能先列目录、逐篇读、分文件写，
+//! 写错了自己重试；用户也能在旁边看着。它用的就是通用文件工具 —— 没有为记忆再做
+//! 一套读写工具。
 //!
-//! 只在用户点「从历史初始化」时跑，不在启动时自动跑：它要扫几十条历史会话，
-//! 花一次模型调用，而且用户应该知道这件事发生了。
+//! 只在用户点「从历史初始化」时跑，不在启动时自动跑：它要扫几十条历史会话，花一次
+//! 模型调用，而且用户应该知道这件事发生了。
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use llm_adapt_core::{Block, Role, WireMessage};
 
-use crate::assistant::eval::ask_with;
 use crate::shell::AppShell;
-
-use super::consolidate;
-use super::{DOMAINS, FileChange, Summary, fact_lines, read_file, write_file};
 
 /// 最多扫几条历史会话。
 const MAX_SESSIONS: usize = 30;
@@ -29,32 +26,6 @@ const MAX_MSGS: usize = 15;
 const MAX_TEXT: usize = 300;
 /// 全部历史摘录的上限（字符）。
 const MAX_TOTAL: usize = 30_000;
-/// 已有档案给模型看的上限（字符）。
-const MAX_EXISTING: usize = 8_000;
-/// 副模型的输出额度。
-const MAX_TOKENS: u32 = 3000;
-
-const SYSTEM: &str = "\
-你在给一个程序员建立「个人档案」的初稿。输入有三部分：系统里能查到的个人数据、\
-历史对话里用户亲口说过的话、已有的档案（可能为空）。
-
-目标不是写总结，而是建立一份以后每次对话都要照着做的底稿：
-- profile.md 画像：他是谁 —— 角色、技术栈、常用项目、长期方向。只写能核实的，不写评价。
-- preferences.md 偏好：怎么跟他协作 —— 表达方式、常用工具链、提交与测试习惯。
-- feedback.md 纠正：历史里他明确纠正过的做法，以及以后怎么改。
-- work.md 手头的事：最近在做什么项目、定了什么。项目用 [名字] 标出来。
-
-规矩：
-- 这是初稿，宁少勿多：先建立能核实的骨架，细节留给以后从日记里慢慢补。
-- 每条必须带出处：系统数据写 ^m:system；历史对话写 ^m:<输入里那个会话 id>。\
-  合并几条时把锚点都带上。
-- 不要从一句话推断太多：一句「帮我改个 bug」不能推出「用户是后端」。
-- 不写一次性的任务细节、不写猜测、不写密钥凭据；不写「用户希望……」这种转述口吻。
-- 一条一行，不超过 80 个字。已有条目默认保留，除非明显过时。
-- 每个文件输出完整正文（不含标题）。没有内容就给空数组；没提到的文件保持原样。
-
-只回一个 JSON 对象，不要代码块、不要解释：
-{\"files\": {\"profile.md\": [\"… ^m:system\"], \"preferences.md\": [], \"feedback.md\": [], \"work.md\": []}}";
 
 /// 一条历史会话摘出来的用户原话。
 struct History {
@@ -64,67 +35,15 @@ struct History {
     lines: Vec<String>,
 }
 
-/// 建初稿。返回写进了哪些文件、各多少条。
-pub async fn run(shell: &std::sync::Arc<AppShell>) -> Result<Summary, String> {
-    // 旧记忆表里的条目先原样搬进档案（带 `^m:<id>` 出处）。搬完模型在「已有档案」
-    // 里看得到它们，可以合并、改写；不搬的话这些知识只留在旧表里，注入时和档案
-    // 各说一遍。
-    if let Err(e) = migrate_old(shell) {
-        tracing::warn!(error = %e, "档案：旧记忆迁移失败，接着用历史初始化");
-    }
-    let facts = system_facts(shell);
-    let history = history_excerpts();
-    if facts.is_empty() && history.is_empty() {
-        return Err("没有可用的历史对话或个人数据".into());
-    }
-    let existing: BTreeMap<&'static str, String> = DOMAINS
-        .iter()
-        .map(|d| (d.file, read_file(d.file).unwrap_or_default()))
-        .collect();
-    let (provider, model) = crate::diary::distill::helper(shell)?;
-    let answer = ask_with(
-        &*provider,
-        &model,
-        SYSTEM,
-        prompt(&facts, &history, &existing),
-        MAX_TOKENS,
-    )
-    .await?;
-    let (files, dropped) = consolidate::parse(&answer)?;
-    if files.is_empty() {
-        return Err("整理模型没有给出可用的条目".into());
-    }
-    let mut summary = Summary {
-        dropped,
-        ..Default::default()
-    };
-    for (name, lines) in files {
-        let old = fact_lines(
-            existing
-                .get(name.as_str())
-                .map(String::as_str)
-                .unwrap_or(""),
-        );
-        if old == lines {
-            continue;
-        }
-        let n = write_file(&name, &lines)?;
-        summary.files.push(FileChange {
-            file: name,
-            lines: n,
-        });
-    }
-    Ok(summary)
-}
-
-/// 旧记忆表里的条目怎么落到四个文件。
+/// 旧记忆表里的条目怎么落到领域目录。上一版的条目一条一行，搬进 `旧记忆.md` 等
+/// 会话把它们改写成文章。
 fn old_lines(memories: &[crate::assistant::memory::Memory]) -> Vec<(&'static str, String)> {
     use crate::assistant::memory::Kind;
     let mut out = Vec::new();
     for m in memories {
-        let file = match m.kind {
-            Kind::Prefer => "preferences.md",
-            Kind::Pitfall | Kind::Fact => "work.md",
+        let dir = match m.kind {
+            Kind::Prefer => "preferences",
+            Kind::Pitfall | Kind::Fact => "work",
         };
         let project = m
             .project
@@ -136,47 +55,47 @@ fn old_lines(memories: &[crate::assistant::memory::Memory]) -> Vec<(&'static str
             Some(p) => format!("[{p}] {}", m.text),
             None => m.text.clone(),
         };
-        out.push((file, format!("{text} ^m:{}", m.id)));
+        out.push((dir, format!("{text} ^m:{}", m.id)));
     }
     out
 }
 
-/// 把旧记忆原样搬进档案。同一条（去掉锚点后文本相同）已经在了就跳过。
+/// 把旧记忆原样搬进对应领域的 `旧记忆.md`。档案里已经提到过的不再搬第二次。
 fn migrate_old(shell: &AppShell) -> Result<(), String> {
     let memories = shell.assistant.read(|s| s.memories.clone());
     if memories.is_empty() {
         return Ok(());
     }
-    let mut by_file: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-    for d in DOMAINS {
-        by_file.insert(d.file, fact_lines(&read_file(d.file).unwrap_or_default()));
-    }
-    for (file, line) in old_lines(&memories) {
-        let lines = by_file.entry(file).or_default();
-        if lines
-            .iter()
-            .any(|l| super::strip_anchors(l) == super::strip_anchors(&line))
-        {
+    let mut by_dir: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+    for (dir, line) in old_lines(&memories) {
+        if crate::memory::mentions(&line) {
             continue;
         }
-        lines.push(line);
+        by_dir.entry(dir).or_default().push(line);
     }
-    for (file, lines) in by_file {
-        write_file(file, &lines)?;
+    for (dir, lines) in by_dir {
+        let mut body = crate::memory::read_doc(dir, "旧记忆.md").unwrap_or_else(|_| {
+            String::from("# 旧记忆\n\n这些是上一版一条一行的旧记录，整理时能并进文章的就并进去，然后删掉这个文件。\n\n")
+        });
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        for l in lines {
+            body.push_str("- ");
+            body.push_str(&l);
+            body.push('\n');
+        }
+        crate::memory::write_doc(dir, "旧记忆.md", &body)?;
     }
     Ok(())
 }
 
-/// 初始化会话的 id 前缀。`session/turn.rs` 按它认出「这条会话可以写档案」。
+/// 初始化会话的 id 前缀。
 pub const SESSION_PREFIX: &str = "memory-init-";
 
 /// 开一条真实会话来建立档案。返回会话 id，界面切过去让用户看着它做。
-///
-/// 为什么不再走一次隐藏的单轮调用：它要求模型一口气回一个完整 JSON，遇到推理型
-/// 模型把额度全花在思考上就只剩「模型没有给出回答」；而且历史一多，一次请求里
-/// 塞不下也改不动。开成会话之后，模型能先用 `memory_archive list/read` 看现状、
-/// 再分文件写，失败了还能自己重试。
 pub fn start_chat(shell: &std::sync::Arc<AppShell>) -> Result<String, String> {
+    crate::memory::migrate_layout();
     if let Err(e) = migrate_old(shell) {
         tracing::warn!(error = %e, "档案：旧记忆迁移失败，接着用历史初始化");
     }
@@ -193,84 +112,55 @@ pub fn start_chat(shell: &std::sync::Arc<AppShell>) -> Result<String, String> {
     Ok(id)
 }
 
-/// 开给模型的任务书：步骤、四个文件的口径、系统数据与历史摘录。
+/// 开给模型的任务书：目录、怎么成篇、系统数据与历史摘录。
 fn task_text(facts: &[String], history: &[History]) -> String {
-    let mut s = String::from(
-        "你要在这个会话里建立我的个人档案。这不是普通问答：用 memory_archive 工具把结果写进四个文件，\
-         最后再用一段话汇报你写了什么。\n\n\
-         ## 步骤\n\
-         1. 先 memory_archive list，再 read 四个文件，了解已有内容；已有条目默认保留。\n\
-         2. 从下面的系统数据和历史对话里提炼能核实的东西。不要从一句话推断太多：一句「帮我改个 bug」\
-         不能推出「用户是后端」。\n\
-         3. 用 memory_archive write 写出每个文件的**完整正文**。每行必须以出处结尾：\
-         系统数据用 ^m:system，历史对话用 ^m:<下面那个会话 id>。没有出处的行会被工具丢掉。\n\
-         4. 最后汇报：每个文件多少条，合并 / 删掉了什么。\n\n\
-         ## 文件口径\n\
-         - profile.md 画像：我是谁 —— 角色、技术栈、常用项目、长期方向。写可核对的描述，不写评价。\n\
-         - preferences.md 偏好：怎么跟我协作 —— 表达方式、工具链、提交与测试习惯。\n\
-         - feedback.md 纠正：历史上我明确纠正过的做法，以及以后怎么改。\n\
-         - work.md 手头的事：最近在做什么项目、定了什么。项目用 [名字] 标出来。\n\n\
-         这是初稿，宁少勿多；细节留给以后从日记里慢慢补。\n\n\
-         ## 系统与个人数据（出处 ^m:system）\n\n",
+    let root = crate::memory::dir();
+    let mut s = String::new();
+    s.push_str(
+        "【建立个人档案】读本机的个人数据和最近的对话，写出第一版档案。\n\
+         这不是普通问答：用普通的文件工具（`bash` / `read_file` / `write_file`）把结果写进\
+         下面几个目录，最后用一段话汇报。\n\n",
     );
+    s.push_str(&format!("档案目录：{}\n\n", root.display()));
+    s.push_str("## 目录\n");
+    for d in crate::memory::DOMAINS {
+        s.push_str(&format!("- `{}/{}`：{}\n", root.display(), d.dir, d.hint));
+    }
+    s.push('\n');
+    s.push_str(&format!(
+        "## 步骤\n\
+         1. 看现状：`find \"{}\" -name '*.md'`（或 `ls -R`），已有的文件逐个读完。\
+         某个领域里可能有 `旧记忆.md` —— 上一版一条一行的旧记录，能并进文章的就并进去，\
+         并完删掉该文件。已有内容默认保留，除非明显过时或与这次材料矛盾。\n",
+        root.display()
+    ));
+    s.push_str(
+        "2. 从下面的系统数据与历史对话里提炼能核实的东西。不要从一句话推断太多：一句\
+         「帮我改个 bug」不能推出「用户是后端」。\n\
+         3. 写：`mkdir -p` 后 `write_file` 覆盖整篇。一篇一个主题，第一行 `# 标题`，\
+         正文用 `##` 分小节。\n\
+         4. 自查：随机挑三段问「下一次对话会用上吗」，答不上来就删；别把历史原话\
+         一条条抄进来，要写成结论。\n\
+         5. 汇报：每个领域写了哪些文件、各多少字，合并或删掉了什么。\n\n",
+    );
+    s.push_str(crate::memory::QUALITY);
+    s.push('\n');
+    s.push_str(crate::memory::SHAPE);
+    s.push('\n');
+    s.push_str(
+        "## 这次的边界\n\
+         这是初稿：先建立能核实的骨架，细节留给以后从日记里慢慢补。宁可只有三五篇真的\
+         有内容的文章，也不要四个目录塞满凑数的段落。\n\n",
+    );
+    s.push_str("## 系统与个人数据\n\n");
     for f in facts {
         s.push_str("- ");
         s.push_str(f);
         s.push('\n');
     }
-    s.push_str("\n## 历史对话里用户说过的话（出处写 ^m:<会话 id>）\n\n");
-    for h in history {
-        s.push_str(&format!("### ^m:{}（{}，{}）\n", h.id, h.day, h.project));
-        for l in &h.lines {
-            s.push_str("- ");
-            s.push_str(l);
-            s.push('\n');
-        }
-        s.push('\n');
-    }
-    s.push_str("做完之后用一段话告诉我每个文件写了多少条。\n");
-    s
-}
-
-/// 拼给模型的用户消息。
-fn prompt(
-    facts: &[String],
-    history: &[History],
-    existing: &BTreeMap<&'static str, String>,
-) -> String {
-    let mut s = String::from("## 已有档案\n\n");
-    for d in DOMAINS {
-        s.push_str(&format!("### {}（{}）\n", d.title, d.file));
-        let text = existing.get(d.file).map(String::as_str).unwrap_or("");
-        let lines = fact_lines(text);
-        if lines.is_empty() {
-            s.push_str("（空）\n");
-        } else {
-            let mut used = 0;
-            for l in lines {
-                // 四个文件平分额度：已有档案再长也不能把历史挤掉。
-                if used + l.chars().count() > MAX_EXISTING / DOMAINS.len() {
-                    break;
-                }
-                used += l.chars().count();
-                s.push_str("- ");
-                s.push_str(&l);
-                s.push('\n');
-            }
-        }
-        s.push('\n');
-    }
-
-    s.push_str("## 系统与个人数据（出处一律写 ^m:system）\n\n");
-    for f in facts {
-        s.push_str("- ");
-        s.push_str(f);
-        s.push('\n');
-    }
-
     s.push_str("\n## 历史对话里用户说过的话\n\n");
     for h in history {
-        s.push_str(&format!("### ^m:{}（{}，{}）\n", h.id, h.day, h.project));
+        s.push_str(&format!("### 会话 {}（{}，{}）\n", h.id, h.day, h.project));
         for l in &h.lines {
             s.push_str("- ");
             s.push_str(l);
@@ -278,7 +168,7 @@ fn prompt(
         }
         s.push('\n');
     }
-    s.push_str("只回 JSON。\n");
+    s.push_str("做完之后用一段话告诉我每个领域写了什么。\n");
     s
 }
 
@@ -448,7 +338,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_prompt_marks_system_facts_and_each_session_with_an_anchor() {
+    fn the_task_text_names_the_dirs_and_carries_the_quality_bar() {
         let facts = vec!["系统：macOS / aarch64".to_string()];
         let history = vec![History {
             id: "abc123".into(),
@@ -456,12 +346,15 @@ mod tests {
             project: "carter-app".into(),
             lines: vec!["以后提交信息用中文".into()],
         }];
-        let existing = BTreeMap::new();
-        let p = prompt(&facts, &history, &existing);
-        assert!(p.contains("系统与个人数据（出处一律写 ^m:system）"));
-        assert!(p.contains("### ^m:abc123（2026-12-10，carter-app）"));
+        let p = task_text(&facts, &history);
+        assert!(p.contains("档案目录："));
+        for d in crate::memory::DOMAINS {
+            assert!(p.contains(d.dir), "缺少领域目录 {}", d.dir);
+        }
+        assert!(p.contains("### 会话 abc123（2026-12-10，carter-app）"));
         assert!(p.contains("- 以后提交信息用中文"));
-        assert!(p.contains("（空）"));
+        assert!(p.contains("什么值得写"), "没有带上准入标准");
+        assert!(p.contains("一篇一个主题"), "没有带上成篇的写法");
     }
 
     #[test]
@@ -471,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn old_memories_land_in_the_right_files_with_their_ids() {
+    fn old_memories_land_in_the_right_dirs() {
         use crate::assistant::memory::{Audience, Kind, Memory};
         let mem = |id: &str, kind: Kind, text: &str, project: Option<&str>| Memory {
             id: id.into(),
@@ -494,14 +387,11 @@ mod tests {
                 Some("/w/carter-app"),
             ),
         ]);
-        assert_eq!(
-            rows[0],
-            ("preferences.md", "回复用中文。 ^m:m1".to_string())
-        );
+        assert_eq!(rows[0], ("preferences", "回复用中文。 ^m:m1".to_string()));
         assert_eq!(
             rows[1],
             (
-                "work.md",
+                "work",
                 "[carter-app] 打包偶发哈希不匹配。 ^m:m2".to_string()
             )
         );

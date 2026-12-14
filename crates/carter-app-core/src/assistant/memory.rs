@@ -732,15 +732,16 @@ fn archive_segment(surface: Surface) -> String {
     }
 }
 
-/// 档案里已有的事实（去重用）。测试里为空。
-fn archived_facts() -> std::collections::HashSet<String> {
+/// 这条记忆的内容已经在档案里了吗（去重用）。测试里一律算没写过。
+fn archived(text: &str) -> bool {
     #[cfg(test)]
     {
-        Default::default()
+        let _ = text;
+        false
     }
     #[cfg(not(test))]
     {
-        crate::memory::fact_set()
+        crate::memory::mentions(text)
     }
 }
 
@@ -759,10 +760,9 @@ pub fn inject(memories: &[Memory], project: Option<&str>, surface: Surface) -> S
     if archive.is_empty() {
         return old_inject(memories, project, surface);
     }
-    let facts = archived_facts();
     let rest: Vec<Memory> = memories
         .iter()
-        .filter(|m| !facts.contains(&crate::memory::strip_anchors(&m.text)))
+        .filter(|m| !archived(&m.text))
         .cloned()
         .collect();
     let mut body = archive;
@@ -801,10 +801,9 @@ pub fn segment(memories: &[Memory], episodes: &[Episode], project: Option<&str>)
     // 档案在前：助理看到的「用户是什么样的人」以日记整理出来的为准，旧表里已经
     // 迁进档案的条目不重复列。
     let archive = archive_segment(Surface::Chat);
-    let facts = archived_facts();
     let rest: Vec<Memory> = memories
         .iter()
-        .filter(|m| !facts.contains(&crate::memory::strip_anchors(&m.text)))
+        .filter(|m| !archived(&m.text))
         .cloned()
         .collect();
     let memories = rest.as_slice();

@@ -337,13 +337,6 @@ impl Runner {
         let is_supervisor = crate::assistant::supervise::is_session(&self.ctx.handle.id);
         // 选题会话：后台自己找资讯的那一条。它要动手检索，但不该碰配置与派单。
         let is_push = crate::assistant::push::is_session(&self.ctx.handle.id);
-        // 建档案与整理日记的那两条会话：只有它们挂 `memory_archive`，别的会话不该改档案。
-        let is_memory_task = self
-            .ctx
-            .handle
-            .id
-            .starts_with(crate::memory::bootstrap::SESSION_PREFIX)
-            || self.ctx.handle.id == crate::memory::consolidate::SESSION_ID;
         // 汇报推起来的那一轮只给一个只读工具：汇报里有外部事件的文字，这一轮只该转述。
         // 不能一个都不给 —— 历史里有 tool_use 时，Anthropic 协议要求请求必须声明 tools。
         let report_turn = crate::assistant::chat::is_report_turn(&self.thread.messages);
@@ -450,7 +443,6 @@ impl Runner {
                 // `save_memory` 写进统一的长期记忆：与建议条、assistant_memory、工单复盘
                 // 共用一张表，所有会话按 cwd 过滤后都读得到。
                 memory: Some(self.ctx.shell.assistant.clone()),
-                archive: is_memory_task,
             },
             &self.ctx.settings,
         );

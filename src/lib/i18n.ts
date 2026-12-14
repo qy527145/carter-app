@@ -1583,8 +1583,8 @@ const DICT: Record<string, readonly [string, string]> = {
   ],
   "archive.title": ["档案", "Archive"],
   "archive.intro": [
-    "从日记里提炼出来的结论，按四个领域分开：我是谁、怎么跟我协作、被纠正过什么、手头在做什么。每一条都带出处，顺着它能回到当天日记里的原话。",
-    "Distilled from the diary into four domains: who I am, how to work with me, what I was corrected on, and what's on my plate. Every line keeps its anchor and points back to the original words in that day's diary.",
+    "从日记里提炼出来的记忆，按四个领域分目录：我是谁、怎么跟我协作、被纠正过什么、手头在做什么。每个目录里可以有多篇文章，一篇一个主题，正文是成段的结论而不是一条条摘录。",
+    "Memory distilled from the diary, in four domain folders: who I am, how to work with me, what I was corrected on, and what's on my plate. Each folder holds several topic articles written as prose conclusions, not a list of one-liners.",
   ],
   "archive.consolidate": ["整理记忆", "Consolidate"],
   "archive.consolidating": ["正在整理…", "Consolidating…"],
@@ -1592,7 +1592,9 @@ const DICT: Record<string, readonly [string, string]> = {
   "archive.noProgress": ["还没整理过", "Not consolidated yet"],
   "archive.emptyFile": ["这个领域还没有内容。", "Nothing in this domain yet."],
   "archive.reading": ["读取中…", "Loading…"],
-  "archive.lines": ["{n} 条", "{n} items"],
+  "archive.docs": ["{n} 篇", "{n} docs"],
+  "archive.chars": ["{n} 字", "{n} chars"],
+  "archive.emptyDomain": ["空", "empty"],
   "archive.nothingNew": ["没有新的日记可整理", "No new diary to consolidate"],
   "archive.consolidateStarted": [
     "已把整理任务交给「记忆整理」会话，跟着它做完即可",
@@ -1605,16 +1607,16 @@ const DICT: Record<string, readonly [string, string]> = {
   "archive.bootstrap": ["从历史初始化", "Bootstrap from history"],
   "archive.bootstrapTitle": ["用历史建一版档案？", "Build a first archive from history?"],
   "archive.bootstrapMessage": [
-    "会开一条新的对话：它读最近的历史会话和本机数据（系统、shell、工具链、常用项目），用工具把四个档案文件写出来，你能在旁边看着它做。现有内容会先备份到 memory/.versions/。",
-    "This opens a new chat that reads recent conversations and local data (OS, shell, toolchain, frequent projects) and writes the four files with tools — you can watch it work. Current content is backed up under memory/.versions/ first.",
+    "会开一条新的对话：它读最近的历史会话和本机数据（系统、shell、工具链、常用项目），用普通的文件工具把四个领域目录写成文章，你能在旁边看着它做。已有内容默认保留。",
+    "This opens a new chat that reads recent conversations and local data (OS, shell, toolchain, frequent projects) and writes the four domain folders with ordinary file tools — you can watch it work. Existing content is kept by default.",
   ],
   "archive.bootstrapStarted": [
     "已开一条对话来建立档案，跟着它做完即可",
     "Opened a chat to build the archive — follow it through",
   ],
   "archive.footer": [
-    "整理只读日记、不重读会话；每次改写前会在 memory/.versions/ 留一份旧版。自动整理在日记写完后进行，这里的按钮只是让它现在就跑。",
-    "Consolidation reads only the diary, never the chats, and keeps an old copy under memory/.versions/ before every rewrite. It runs after the diary is written; the button here just makes it run now.",
+    "整理只读日记、不重读会话，用普通文件工具直接改这些 Markdown。自动整理在日记写完后进行，这里的按钮只是让它现在就跑。",
+    "Consolidation reads only the diary, never the chats, and edits these Markdown files with ordinary file tools. It runs after the diary is written; the button here just makes it run now.",
   ],
   "usage.days.7": ["7 天", "7 days"],
   "usage.days.30": ["30 天", "30 days"],
