@@ -55,20 +55,80 @@ export function MessageList() {
   const contentRef = useRef<HTMLDivElement>(null);
   // 刚进一条会话后的「落定期」：内容还在陆续变高，要一路贴着底部。
   const settleUntil = useRef(0);
+  // 这几帧里滚动条是我们自己在推（见 `scrollToBottom`）：那时离底部还远，
+  // 不能拿它当成「用户翻上去了」，否则第一帧就把跟随关掉了。
+  const chasing = useRef(false);
+  const chaseRaf = useRef(0);
+
+  // 把控制权还给用户：滚轮 / 触摸一动就停。
+  const stopChase = () => {
+    chasing.current = false;
+    if (chaseRaf.current) cancelAnimationFrame(chaseRaf.current);
+    chaseRaf.current = 0;
+  };
+
+  /**
+   * 一路滚到底。
+   *
+   * 每一轮外面套着 `content-visibility: auto`（见 `turns.tsx` 的说明）：屏幕外那几轮
+   * 先按 `contain-intrinsic-size` 的估算高度占位，真滚过去才排出真实高度。所以
+   * `scrollTop = scrollHeight` 一次落到的只是「此刻以为的」底部 —— 底下那几轮一撑开，
+   * 滚动条又在半路。这里落一次之后连着追几帧，追到 gap 归零为止。
+   */
+  const scrollToBottom = (smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stick.current = true;
+    chasing.current = true;
+    if (chaseRaf.current) cancelAnimationFrame(chaseRaf.current);
+    if (smooth) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    else el.scrollTop = el.scrollHeight;
+    // 平滑动画跑之前不插手；跑完了（连着两帧没动）还差一截，后面的帧就直接落。
+    let direct = !smooth;
+    let frames = 0;
+    let idle = 0;
+    let last = el.scrollTop;
+    const tick = () => {
+      chaseRaf.current = 0;
+      if (!chasing.current || !stick.current) return;
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (gap <= 1 || frames > 120) {
+        chasing.current = false;
+        setAway(gap > 400);
+        return;
+      }
+      if (!direct) {
+        idle = el.scrollTop === last ? idle + 1 : 0;
+        last = el.scrollTop;
+        if (idle < 2) {
+          chaseRaf.current = requestAnimationFrame(tick);
+          return;
+        }
+        direct = true;
+      }
+      el.scrollTop = el.scrollHeight;
+      frames += 1;
+      chaseRaf.current = requestAnimationFrame(tick);
+    };
+    chaseRaf.current = requestAnimationFrame(tick);
+  };
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 卸载时停掉追底的那一帧；`stopChase` 只碰 ref
+  useEffect(() => stopChase, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: 贴底跟随只看 turns / streaming 这两下变化，正文不直接读它们
   useEffect(() => {
-    const el = scrollRef.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    if (stick.current && !chasing.current) scrollToBottom();
   }, [turns, streaming]);
 
   // 换会话：直接落到底部，并复位「跟随」—— 上一条会话里翻到中间的状态不该带过来。
+  // 换页（`App` 里 `key={view}`）会把这个列表整个重挂一遍，所以回到对话页走的也是这条。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在换会话时落一次；`scrollToBottom` 只碰 ref
   useEffect(() => {
     stick.current = true;
     setAway(false);
     settleUntil.current = performance.now() + SETTLE_MS;
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    scrollToBottom();
     if (sessionId && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       contentRef.current?.animate(
         [
@@ -83,13 +143,13 @@ export function MessageList() {
   // 助理对话的往期原话、图片都是后来才长出来的，且画在本期**上面**：只在换会话那一刻
   // 滚一次，内容一长出来就又停在中间了。只在落定期内跟随 —— 平时用户展开一张工具卡片，
   // 不该被拽去底部。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 观察器只挂在挂载时那一个容器上；`scrollToBottom` 只碰 ref
   useEffect(() => {
     const content = contentRef.current;
     if (!content) return;
     const ro = new ResizeObserver(() => {
-      const el = scrollRef.current;
-      if (el && stick.current && performance.now() < settleUntil.current) {
-        el.scrollTop = el.scrollHeight;
+      if (stick.current && !chasing.current && performance.now() < settleUntil.current) {
+        scrollToBottom();
       }
     });
     ro.observe(content);
@@ -99,17 +159,14 @@ export function MessageList() {
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
+    // 自己推的那几帧不算用户的意图：中间帧离底部还远，但那不代表他想往下翻。
+    if (chasing.current) return;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
     stick.current = gap < 48;
     setAway(gap > 400);
   };
 
-  const toBottom = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    stick.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  };
+  const toBottom = () => scrollToBottom(true);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -119,6 +176,9 @@ export function MessageList() {
       <div
         ref={scrollRef}
         onScroll={onScroll}
+        // 追底的那几帧用户一动滚轮就让他接管，别跟他抢。
+        onWheel={stopChase}
+        onTouchStart={stopChase}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-6 [overflow-anchor:none]"
       >
         <div ref={contentRef} className="mx-auto max-w-3xl">
