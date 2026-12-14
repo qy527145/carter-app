@@ -239,9 +239,20 @@ fn doc_view(file: &str, text: &str) -> Doc {
             .lines()
             .map(str::trim)
             .find(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(plain)
             .map(|l| l.chars().take(80).collect())
             .unwrap_or_default(),
     }
+}
+
+/// 列表预览用的一行纯文本：去掉列表符号和行内 Markdown 记号，别让 `**…**` 跑到界面上。
+fn plain(line: &str) -> String {
+    line.trim_start_matches(['-', '>', '#', ' '])
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "")
+        .trim()
+        .to_string()
 }
 
 /// 档案往哪一层注入。

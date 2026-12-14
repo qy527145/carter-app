@@ -1590,6 +1590,10 @@ const DICT: Record<string, readonly [string, string]> = {
   "archive.consolidating": ["正在整理…", "Consolidating…"],
   "archive.progress": ["已整理到 {day}", "Consolidated through {day}"],
   "archive.noProgress": ["还没整理过", "Not consolidated yet"],
+  "archive.nothingYet": [
+    "还没有档案。点「从历史初始化」先建一版，或者等今天过完后自动整理。",
+    "No archive yet. Use “Bootstrap from history” for a first version, or wait until today's diary is consolidated.",
+  ],
   "archive.emptyFile": ["这个领域还没有内容。", "Nothing in this domain yet."],
   "archive.reading": ["读取中…", "Loading…"],
   "archive.docs": ["{n} 篇", "{n} docs"],
