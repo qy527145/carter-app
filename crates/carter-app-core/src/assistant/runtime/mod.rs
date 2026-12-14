@@ -101,6 +101,9 @@ pub async fn run(shell: Arc<AppShell>) {
     } else if let Err(e) = super::chat::ensure(&shell) {
         tracing::warn!(error = %e, "助理：开不出助理对话");
     }
+    // 上次退出时没来得及整理的日记，现在补上。记录早就落盘了，这里只是把原料
+    // 压成文字；没有待整理的记录时不会开模型（见 `diary::catch_up`）。
+    tokio::spawn(crate::diary::catch_up(shell.clone()));
 
     let mut ticker = tokio::time::interval(TICK);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

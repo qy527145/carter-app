@@ -35,7 +35,6 @@ import { AskForm } from "../AskForm";
 import { BackgroundTasksBar } from "../BackgroundTasksBar";
 import { Composer } from "../Composer";
 import { GoalBar } from "../GoalBar";
-import { MemorySuggestBar } from "../MemorySuggestBar";
 import { ModePill } from "../ModePill";
 import { TeamTodoDock } from "../TeamTodoDock";
 import { UpdateNotice } from "../UpdateNotice";
@@ -419,7 +418,6 @@ export function ChatView() {
           <GoalBar />
           {/* 后台任务还在跑：前台这一轮可能已经结束了，这里要一直提醒到它跑完。 */}
           <BackgroundTasksBar />
-          <MemorySuggestBar />
           <ComposerOrTicketNotice />
         </>
       )}

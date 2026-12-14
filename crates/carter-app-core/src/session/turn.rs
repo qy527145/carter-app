@@ -133,6 +133,12 @@ impl Runner {
     /// 所有「用户亲自打字」的会话都做：主对话、助理对话、用户打开工单会话直接说话。
     /// 助理派出工单时推起来的轮次（`unattended`）、汇报推起来的一轮、侧边聊天与值守
     /// 不做 —— 那些要么没人在看、要么话不是用户说的。
+    ///
+    /// ## 现在只提「纠正」
+    ///
+    /// 判断一条偏好值不值得长期记住，需要一整天的视野（见 `diary`）。所以这里不再
+    /// 直接产出长期记忆，只把「用户其实在立规矩」的纠正候选交给当天日记，整理时
+    /// 一起看。日记为主，它只做补充。
     pub(super) fn spawn_memory_suggest(&mut self, user_text: &str, turn: u32, turn_start: usize) {
         use crate::memory_suggest as ms;
         let ticket =
@@ -143,7 +149,7 @@ impl Runner {
             || unattended
             || crate::assistant::is_injected(user_text)
             || user_text.starts_with(crate::peers::PEER_MARK)
-            || !ms::worth_checking(user_text)
+            || !ms::is_correction(user_text)
         {
             return;
         }
@@ -167,7 +173,13 @@ impl Runner {
                 .collect::<Vec<_>>()
                 .join("\n")
         });
-        let shell = self.ctx.shell.clone();
+        let project = crate::diary::project_label(&self.ctx.cwd);
+        let ticket_no = ticket.as_ref().and_then(|(id, _)| {
+            self.ctx
+                .shell
+                .assistant
+                .read(|s| s.find_ticket(id).map(|t| t.number))
+        });
         let session_id = self.ctx.handle.id.clone();
         let user_text = user_text.to_string();
         tokio::spawn(async move {
@@ -183,16 +195,69 @@ impl Runner {
             .await
             {
                 Ok(candidates) if !candidates.is_empty() => {
-                    emit(
-                        &shell,
-                        &session_id,
-                        SessionEvent::MemorySuggestion { candidates },
-                    );
+                    let rec = crate::diary::Record {
+                        session: session_id,
+                        ticket: ticket_no,
+                        project,
+                        day: crate::diary::day_of(crate::protocol::now_ms()),
+                        ts: crate::protocol::now_ms(),
+                        turn,
+                        user: String::new(),
+                        reply: String::new(),
+                        corrections: candidates.into_iter().map(|c| c.content).collect(),
+                    };
+                    if let Err(e) = crate::diary::pending::append(&crate::diary::dir(), &rec) {
+                        tracing::warn!(error = %e, "日记：纠正候选没记下来");
+                    }
                 }
                 Ok(_) => {}
-                Err(e) => tracing::debug!("记忆建议没生成出来：{e}"),
+                Err(e) => tracing::debug!("纠正候选没生成出来：{e}"),
             }
         });
+    }
+
+    /// 轮末把这一轮留下一份原料，等这一天结束后再压成日记（见 `diary`）。
+    ///
+    /// 这里**不调模型**：采集只管如实记下，值不值得写、写成什么，推迟到整理时。
+    /// 记录先落盘，应用中途被关掉也不丢，下次启动补写。
+    ///
+    /// 只记用户亲自打字的会话（与记忆建议同一道门槛）。工单自动执行的那几轮由
+    /// 助理自己的流水（`assistant/feed.rs`）负责，不混进个人日记。
+    pub(super) fn spawn_diary_capture(&mut self, user_text: &str, turn: u32, turn_start: usize) {
+        let ticket =
+            crate::assistant::runtime::ticket_for_session(&self.ctx.shell, &self.ctx.handle);
+        let unattended = ticket.as_ref().is_some_and(|(_, u)| *u);
+        if self.fixed_system.is_some()
+            || crate::assistant::supervise::is_session(&self.ctx.handle.id)
+            || unattended
+            || crate::assistant::is_injected(user_text)
+            || user_text.starts_with(crate::peers::PEER_MARK)
+        {
+            return;
+        }
+        let messages = self.thread.messages.get(turn_start..).unwrap_or_default();
+        let reply = crate::memory_suggest::reply_text(messages);
+        let ticket_no = ticket.as_ref().and_then(|(id, _)| {
+            self.ctx
+                .shell
+                .assistant
+                .read(|s| s.find_ticket(id).map(|t| t.number))
+        });
+        let now = crate::protocol::now_ms();
+        let rec = crate::diary::Record {
+            session: self.ctx.handle.id.clone(),
+            ticket: ticket_no,
+            project: crate::diary::project_label(&self.ctx.cwd),
+            day: crate::diary::day_of(now),
+            ts: now,
+            turn,
+            user: user_text.to_string(),
+            reply,
+            corrections: Vec::new(),
+        };
+        if let Err(e) = crate::diary::pending::append(&crate::diary::dir(), &rec) {
+            tracing::warn!(error = %e, "日记：这一轮没记下来");
+        }
     }
 
     /// 这一轮的系统提示。主会话每轮现算（技能会变、目标会变），侧边会话是固定部分

@@ -605,6 +605,9 @@ impl Runner {
         // 只有用户的话才开新的一期。
         if !crate::assistant::is_injected(&raw) {
             self.close_episode(false).await;
+            // 应用一直开着、跨过了午夜：这一天已经结束，把前一天的日记补上。
+            // 没有待整理的记录时它只读一次文件，不开模型。
+            tokio::spawn(crate::diary::catch_up(self.ctx.shell.clone()));
         }
         // 用户亲口说话了：这一轮不再是哪封信的回信，跨会话的跳数从头数。
         if !crate::assistant::is_injected(&raw)
@@ -745,6 +748,7 @@ impl Runner {
             && !result.user_cancelled
             && let Some(raw) = raw.as_deref()
         {
+            self.spawn_diary_capture(raw, turn, turn_start);
             self.spawn_memory_suggest(raw, turn, turn_start);
         }
         self.drive_goal(result, git).await;
