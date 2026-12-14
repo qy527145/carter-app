@@ -307,6 +307,11 @@ pub fn run() {
             diary_read,
             diary_pending,
             diary_write,
+            // 个人档案
+            memory_files,
+            memory_file_read,
+            memory_progress,
+            memory_consolidate,
             save_assistant_source,
             delete_assistant_source,
             poll_assistant_source,

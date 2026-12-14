@@ -8,6 +8,7 @@
 // 明暗两个主题下「选中 = 比周围亮」的关系一致，不需要分隔线。
 
 import {
+  BookMarked,
   BookOpen,
   Brain,
   Cable,
@@ -35,6 +36,7 @@ import { SETTINGS_TAB_KEY } from "../../lib/settingsTab";
 import { useStore } from "../../store";
 import { AboutPage } from "./AboutPage";
 import { AppearancePage } from "./AppearancePage";
+import { ArchivePage } from "./ArchivePage";
 import { CapturesPage } from "./CapturesPage";
 import { ChangesPage } from "./ChangesPage";
 import { ChannelsPage } from "./ChannelsPage";
@@ -86,6 +88,7 @@ export const GROUPS = [
       { id: "sessions", label: "会话", icon: MessagesSquare },
       { id: "memory", label: "记忆", icon: Brain },
       { id: "diary", label: "日记", icon: BookOpen },
+      { id: "archive", label: "档案", icon: BookMarked },
       { id: "changes", label: "变更", icon: FileDiff },
       { id: "captures", label: "报文", icon: Radio },
       { id: "usage", label: "用量", icon: ChartColumn },
@@ -235,6 +238,7 @@ export function SettingsPage() {
             {tab === "sessions" && <SessionsPage />}
             {tab === "memory" && <MemoryPage />}
             {tab === "diary" && <DiaryPage />}
+            {tab === "archive" && <ArchivePage />}
             {tab === "appearance" && <AppearancePage />}
             {tab === "extensions" && <ExtensionsPage />}
             {tab === "about" && <AboutPage />}

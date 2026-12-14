@@ -277,7 +277,7 @@ pub async fn flush_due(
 ///
 /// 后台没有会话，最后一环「会话模型」用不上，跳过它。没有可用模型就静默返回 ——
 /// 日记不该挡住应用启动。
-pub(super) fn helper(shell: &AppShell) -> Result<(Arc<dyn LlmProvider>, ModelInfo), String> {
+pub(crate) fn helper(shell: &AppShell) -> Result<(Arc<dyn LlmProvider>, ModelInfo), String> {
     use crate::scene_models as sm;
     let config = shell.config.load_full();
     let app = crate::app_settings::AppSettings::load();
@@ -305,15 +305,17 @@ pub(super) fn helper(shell: &AppShell) -> Result<(Arc<dyn LlmProvider>, ModelInf
 pub async fn catch_up(shell: Arc<AppShell>) {
     let today = super::day_of(crate::protocol::now_ms());
     let dir = super::dir();
-    if pending::due_days(&dir, &today).is_empty() {
-        return;
+    if !pending::due_days(&dir, &today).is_empty() {
+        let Ok((provider, model)) = helper(&shell) else {
+            tracing::info!("日记：没有可用的整理模型，待整理的记录先留着");
+            return;
+        };
+        let n = flush_due(&dir, &*provider, &model, &today).await;
+        if n > 0 {
+            tracing::info!(lines = n, "日记：补写了上次没来得及整理的记录");
+        }
     }
-    let Ok((provider, model)) = helper(&shell) else {
-        tracing::info!("日记：没有可用的整理模型，待整理的记录先留着");
-        return;
-    };
-    let n = flush_due(&dir, &*provider, &model, &today).await;
-    if n > 0 {
-        tracing::info!(lines = n, "日记：补写了上次没来得及整理的记录");
-    }
+    // 日记写完之后顺手把新日记并进档案。没有新日记时它只读一次进度文件，不开模型。
+    // 单独放在 `due` 判断外面：上一次可能日记写成了、整理却失败了，积压要在下次补上。
+    crate::memory::consolidate::run_due(&shell).await;
 }

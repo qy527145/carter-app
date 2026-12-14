@@ -42,6 +42,7 @@ pub mod history;
 pub mod images;
 pub mod input;
 pub mod inspect;
+pub mod memory;
 pub mod memory_suggest;
 pub mod models_sync;
 pub mod net;

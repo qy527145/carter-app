@@ -21,6 +21,7 @@
 export const EVENT_NAME = "carter://event";
 
 export * from "./api/app";
+export * from "./api/archive";
 export * from "./api/assistant";
 export * from "./api/catalog";
 export * from "./api/channels";
