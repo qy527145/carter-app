@@ -16,13 +16,17 @@ use crate::session::start_session;
 use crate::shell::AppShell;
 
 /// 到点就跑一轮选题。失败不抛给调用方 —— 这是后台行为，没人接着。
-pub async fn run_push(shell: &Arc<AppShell>) {
+///
+/// `force` = 用户刚在界面上点了「找一条」：跳过间隔判断，但**不**跳过总开关与
+/// 每日上限 —— 关着就是关着，点一下也不该把它打开。
+pub async fn run_push(shell: &Arc<AppShell>, force: bool) {
     if shell.assistant.is_pushing() {
         return;
     }
     let Some(digest) = shell.assistant.read(|s| {
         let now = now_ms();
-        push::due(s, now).then(|| push::digest(s, now))
+        let ready = force || push::due(s, now);
+        ready.then(|| push::digest(s, now))
     }) else {
         return;
     };

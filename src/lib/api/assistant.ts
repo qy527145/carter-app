@@ -594,6 +594,16 @@ export function sendAssistantBriefing(): Promise<boolean> {
   return invoke<boolean>("send_assistant_briefing");
 }
 
+/**
+ * 让秘书现在就找一条推给你。
+ *
+ * 只踢起那一轮检索：推出什么会以一条消息出现在助理对话里；没有值得推的就什么都不发。
+ * 跳过间隔判断，但**不**跳过总开关与每日上限 —— 关着就是关着。
+ */
+export function pushAssistantNow(): Promise<void> {
+  return invoke<void>("push_assistant_now");
+}
+
 /** 决策台账。`ticket` 给了就只看那一张。 */
 export function getAssistantLedger(ticket?: string | null, limit?: number): Promise<LedgerEntry[]> {
   return invoke<LedgerEntry[]>("get_assistant_ledger", {

@@ -185,7 +185,7 @@ pub async fn tick(shell: &Arc<AppShell>) {
     detect_stalls(shell);
     launch_queued(shell).await;
     run_supervise(shell).await;
-    run_push(shell).await;
+    run_push(shell, false).await;
     send_briefing(shell, now, false);
 }
 
@@ -1332,7 +1332,8 @@ use escalations::{expire_escalations_now, finish_verification, on_supervisor_idl
 use launch::fail;
 pub use launch::launch_queued;
 pub use panel::*;
-use push::{on_push_idle, run_push};
+use push::on_push_idle;
+pub use push::run_push;
 pub use view::*;
 pub use wake::*;
 

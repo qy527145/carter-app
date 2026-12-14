@@ -20,6 +20,7 @@ import {
   MessageSquare,
   Scale,
   Search,
+  Sparkles,
   Square,
   X,
 } from "lucide-react";
@@ -33,6 +34,7 @@ import {
   assistantTicketAction,
   type FeedItem,
   getAssistantFeed,
+  pushAssistantNow,
   sendAssistantBriefing,
 } from "../../lib/api";
 import {
@@ -165,6 +167,29 @@ function DeskBar() {
         >
           <Megaphone size={12} />
           {tr("汇报一下", "Summarise")}
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            pushAssistantNow()
+              .then(() =>
+                toastOk(
+                  tr(
+                    "让它去找了，有值得看的会推一条到对话里",
+                    "It's looking; anything worth reading lands in the chat",
+                  ),
+                ),
+              )
+              .catch(toastError)
+          }
+          className="flex items-center gap-1 rounded-full px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+          title={tr(
+            `让${name}现在去找一条值得看的推给你（需要先在设置里打开主动推送）`,
+            `Ask ${name} to find one thing worth reading (turn pushes on in settings first)`,
+          )}
+        >
+          <Sparkles size={12} />
+          {tr("找一条", "Find one")}
         </button>
         <button
           type="button"

@@ -323,6 +323,7 @@ pub fn run() {
             get_assistant_ledger,
             get_assistant_feed,
             send_assistant_briefing,
+            push_assistant_now,
             approve_assistant_decision,
             dismiss_assistant_decision,
             new_assistant_episode,

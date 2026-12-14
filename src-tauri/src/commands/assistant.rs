@@ -148,6 +148,19 @@ pub(crate) async fn send_assistant_briefing(
     ))
 }
 
+/// 让秘书现在就找一条推给你。跳过间隔判断，但不跳过总开关与每日上限。
+///
+/// 选题是异步的（要检索），所以这里只负责把它踢起来；推出什么会以一条消息出现在
+/// 助理对话里，没有值得推的就什么都不发。
+#[tauri::command]
+pub(crate) async fn push_assistant_now(shell: State<'_, Arc<AppShell>>) -> Result<(), String> {
+    let shell = shell.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        assistant::run_push(&shell, true).await;
+    });
+    Ok(())
+}
+
 /// 决策台账。`ticket` 给了就只看那一张；`limit` 默认 100。
 #[tauri::command]
 pub(crate) fn get_assistant_ledger(
