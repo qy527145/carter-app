@@ -189,28 +189,7 @@ pub fn start_chat(shell: &std::sync::Arc<AppShell>) -> Result<String, String> {
     // 工作目录放在家目录：档案与会话都在它下面，模型用绝对路径也走得通。
     let cwd = crate::paths::home_dir().unwrap_or_else(crate::paths::app_home);
     let id = format!("{SESSION_PREFIX}{}", crate::protocol::now_ms());
-    let started = crate::session::start_session(
-        shell.clone(),
-        crate::session::SessionOptions {
-            cwd,
-            model: None,
-            resume_latest: false,
-            resume_id: None,
-            new_id: Some(id.clone()),
-            title: Some("建立个人档案".into()),
-        },
-    )
-    .map_err(|e| e.to_string())?;
-    if !shell.send(
-        &started.handle.id,
-        crate::protocol::Command::SendPrompt {
-            text: task,
-            id: None,
-            interject: false,
-        },
-    ) {
-        return Err("初始化会话刚起来就退出了".into());
-    }
+    crate::session::start_task(shell.clone(), &id, "建立个人档案", cwd, task)?;
     Ok(id)
 }
 

@@ -66,20 +66,13 @@ export function ArchivePage() {
   const consolidate = async () => {
     setBusy(true);
     try {
-      const s = await consolidateMemory();
-      if (s.days.length === 0) {
+      const id = await consolidateMemory();
+      if (!id) {
         toastOk(t("archive.nothingNew"));
       } else {
-        toastOk(
-          t("archive.done", {
-            days: s.days.length,
-            lines: s.files.reduce((n, f) => n + f.lines, 0),
-          }),
-        );
+        toastOk(t("archive.consolidateStarted"));
+        openSession(id);
       }
-      setOpen(null);
-      setBody(null);
-      await load();
     } catch (e) {
       toastError(e);
     } finally {

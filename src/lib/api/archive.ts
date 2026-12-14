@@ -35,7 +35,8 @@ export const readMemoryFile = (name: string) => invoke<string | null>("memory_fi
 
 export const memoryProgress = () => invoke<MemoryProgress>("memory_progress");
 
-export const consolidateMemory = () => invoke<MemorySummary>("memory_consolidate");
+/** 手动整理：把还没读过的日记交给「记忆整理」会话，返回会话 id；没有新日记返回 null。 */
+export const consolidateMemory = () => invoke<string | null>("memory_consolidate");
 
 /** 从历史对话与本机数据建立第一版档案：开一条会话去做，返回会话 id。 */
 export const bootstrapMemory = () => invoke<string>("memory_bootstrap");

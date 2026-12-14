@@ -1594,6 +1594,10 @@ const DICT: Record<string, readonly [string, string]> = {
   "archive.reading": ["读取中…", "Loading…"],
   "archive.lines": ["{n} 条", "{n} items"],
   "archive.nothingNew": ["没有新的日记可整理", "No new diary to consolidate"],
+  "archive.consolidateStarted": [
+    "已把整理任务交给「记忆整理」会话，跟着它做完即可",
+    "Handed consolidation to the “Memory curator” chat — follow it through",
+  ],
   "archive.done": [
     "整理了 {days} 天，共 {lines} 条",
     "Consolidated {days} days into {lines} items",

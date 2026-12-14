@@ -213,16 +213,79 @@ pub async fn run(shell: &Arc<AppShell>) -> Result<Summary, String> {
 }
 
 /// 启动 / 跨天时叫一次：没有新日记就不开模型。
+/// 整理会话的固定 id：自动与手动都发到这一条里。
+///
+/// 用固定 id 而不是每次新开：整理是连续的事，模型看得到上一轮做了什么（尤其是
+/// 「上一轮没整理完」）。会话本身是普通的对话，可以在侧栏里打开、追问、纠正。
+pub const SESSION_ID: &str = "memory-curator";
+pub const SESSION_TITLE: &str = "记忆整理";
+
+/// 手动整理：把还没读过的日记交给整理会话。返回会话 id；没有新日记返回 `None`。
+pub fn open(shell: &Arc<AppShell>) -> Result<Option<String>, String> {
+    let state = super::load_state();
+    let days = days_since(&state.last_day);
+    if days.is_empty() {
+        return Ok(None);
+    }
+    send(shell, &days)?;
+    Ok(Some(SESSION_ID.to_string()))
+}
+
+/// 自动触发：有新日记就把任务书投进整理会话。
+///
+/// 不再走一次隐藏的单轮 JSON 调用 —— 整理要读几天的日记、合并四个文件，一条
+/// 会话可以分文件写、写错了自己重试，也看得见。
 pub async fn run_due(shell: &Arc<AppShell>) {
     let state = super::load_state();
-    if days_since(&state.last_day).is_empty() {
+    let days = days_since(&state.last_day);
+    if days.is_empty() {
         return;
     }
-    match run(shell).await {
-        Ok(s) if !s.days.is_empty() => {
-            tracing::info!(days = s.days.len(), files = s.files.len(), "档案：整理完成");
-        }
-        Ok(_) => {}
-        Err(e) => tracing::warn!(error = %e, "档案：整理失败，进度不推进"),
+    if let Err(e) = send(shell, &days) {
+        tracing::warn!(error = %e, "档案：整理会话没起来，下次再试");
     }
+}
+
+fn send(shell: &Arc<AppShell>, days: &[String]) -> Result<(), String> {
+    // 上一轮还在整理：别把同一批日记再塞一遍。等它跑完，下一次启动 / 跨天再补。
+    if shell.busy_sessions().iter().any(|id| id == SESSION_ID) {
+        return Ok(());
+    }
+    let prompt = task_text(days);
+    crate::session::start_task(
+        shell.clone(),
+        SESSION_ID,
+        SESSION_TITLE,
+        crate::paths::app_home(),
+        prompt,
+    )?;
+    Ok(())
+}
+
+/// 整理任务书：读哪几天的日记、写哪四个文件、最后怎么标记进度。
+pub fn task_text(days: &[String]) -> String {
+    let last = days.last().cloned().unwrap_or_default();
+    let mut s = String::from(
+        "【整理记忆】把下面这几天的新日记并进个人档案。\n\n\
+         ## 步骤\n\
+         1. 用 memory_archive read 读四个文件，已有内容默认保留。\n\
+         2. 用 read 打开下面的日记原文（每行带 ^s: 出处）。\n\
+         3. 合并重复、淘汰被推翻的；每条事实必须从日记行复制至少一个 ^s: 锚点。\n\
+         4. 用 memory_archive write 写出每个文件的**完整正文**（不含标题）。\n\
+         5. 四个文件都写完后，调用 memory_archive mark，last_day 填 ",
+    );
+    s.push_str(&format!("{last}。\n\n"));
+    s.push_str(
+        "## 文件口径\n\
+         - profile.md 画像：我是谁 —— 角色、技术栈、常用项目、长期方向。\n\
+         - preferences.md 偏好：怎么跟我协作 —— 表达方式、工具链、提交与测试习惯。\n\
+         - feedback.md 纠正：我被纠正过、或我纠正过你的做法，以后怎么改。\n\
+         - work.md 手头的事：在做什么、定了什么、放弃了什么；项目用 [名字] 标出来。\n\n\
+         只在真的有事可记时写；这几天没有值得进档案的东西，就直接 mark，不要硬凑。\n\n\
+         ## 要整理的日记\n\n",
+    );
+    for d in days {
+        s.push_str(&format!("- {d}：{}\n", crate::diary::day_path(d).display()));
+    }
+    s
 }

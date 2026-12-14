@@ -209,6 +209,48 @@ fn watch_background(shell: &Arc<AppShell>, handle: &Arc<SessionHandle>) {
         }));
 }
 
+/// 起一条（或复用）任务会话，把一份任务书送进去。返回会话 id。
+///
+/// 后台任务（建档案、整理日记）都走这一条。它们需要一条**真实会话**：可以多轮、
+/// 能用工具、写错了能自己重试，而不是一次隐藏的单轮调用 —— 那种调用要求模型一口气
+/// 回完整 JSON，遇到推理型模型只会得到「模型没有给出回答」。
+///
+/// 会话已存在就直接往里投递；任务之间因此能看到上一轮做过什么（比如「上一轮已经
+/// 问过、还没回」）。
+pub fn start_task(
+    shell: Arc<AppShell>,
+    id: &str,
+    title: &str,
+    cwd: PathBuf,
+    prompt: String,
+) -> Result<String, String> {
+    if shell.session(id).is_none() {
+        start_session(
+            shell.clone(),
+            SessionOptions {
+                cwd,
+                model: None,
+                resume_latest: false,
+                resume_id: None,
+                new_id: Some(id.to_string()),
+                title: Some(title.to_string()),
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    if !shell.send(
+        id,
+        Command::SendPrompt {
+            text: prompt,
+            id: None,
+            interject: false,
+        },
+    ) {
+        return Err(format!("任务会话 {id} 刚起来就退出了"));
+    }
+    Ok(id.to_string())
+}
+
 /// 新建 / 续接一个会话。返回的句柄立即可以投递命令。
 ///
 /// **必须在 tokio runtime 上下文里调用** —— 它要 spawn 会话任务。同步的 Tauri 命令

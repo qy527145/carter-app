@@ -20,7 +20,8 @@ work.md 手头的事），每行一条事实，必须以出处锚点结尾。
 - read：读某个文件的完整正文。
 - write：用**完整正文**覆盖某个文件；lines 是字符串数组，每条不带“- ”前缀，\
   必须以 ^m:<来源> 或 ^s:<会话>#<轮次> 结尾。系统数据写 ^m:system，历史对话写 \
-  ^m:<那个会话的 id>。没有出处的行会被丢弃，并在回执里告诉你丢了几条。";
+  ^m:<那个会话的 id>。没有出处的行会被丢弃，并在回执里告诉你丢了几条。
+- mark：整理结束后记下进度：last_day=YYYY-MM-DD。下次从这里之后接着整理。";
 
 #[async_trait::async_trait]
 impl Tool for ArchiveTool {
@@ -38,8 +39,8 @@ impl Tool for ArchiveTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["list", "read", "write"],
-                    "description": "list / read / write"
+                    "enum": ["list", "read", "write", "mark"],
+                    "description": "list / read / write / mark"
                 },
                 "file": {
                     "type": "string",
@@ -50,6 +51,10 @@ impl Tool for ArchiveTool {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "write 必填：文件的完整正文，每条一条事实，不带“- ”前缀"
+                },
+                "last_day": {
+                    "type": "string",
+                    "description": "mark 必填：整理进度，YYYY-MM-DD"
                 }
             },
             "required": ["action"]
@@ -129,7 +134,30 @@ impl Tool for ArchiveTool {
                     Err(e) => ToolResult::err(format!("memory_archive: 写盘失败：{e}")),
                 }
             }
-            _ => ToolResult::err("memory_archive: action 只支持 list / read / write"),
+            "mark" => {
+                let day = args
+                    .get("last_day")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let b = day.as_bytes();
+                let ok = b.len() == 10
+                    && b[4] == b'-'
+                    && b[7] == b'-'
+                    && day.chars().all(|c| c.is_ascii_digit() || c == '-');
+                if !ok {
+                    return ToolResult::err("memory_archive: mark 需要 last_day=YYYY-MM-DD");
+                }
+                let mut state = memory::load_state();
+                if day > state.last_day.as_str() {
+                    state.last_day = day.to_string();
+                    if let Err(e) = memory::save_state(&state) {
+                        return ToolResult::err(format!("memory_archive: 记进度失败：{e}"));
+                    }
+                }
+                ToolResult::ok(format!("整理进度已记到 {day}"))
+            }
+            _ => ToolResult::err("memory_archive: action 只支持 list / read / write / mark"),
         }
     }
 }
