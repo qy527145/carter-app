@@ -66,6 +66,12 @@ struct History {
 
 /// 建初稿。返回写进了哪些文件、各多少条。
 pub async fn run(shell: &std::sync::Arc<AppShell>) -> Result<Summary, String> {
+    // 旧记忆表里的条目先原样搬进档案（带 `^m:<id>` 出处）。搬完模型在「已有档案」
+    // 里看得到它们，可以合并、改写；不搬的话这些知识只留在旧表里，注入时和档案
+    // 各说一遍。
+    if let Err(e) = migrate_old(shell) {
+        tracing::warn!(error = %e, "档案：旧记忆迁移失败，接着用历史初始化");
+    }
     let facts = system_facts(shell);
     let history = history_excerpts();
     if facts.is_empty() && history.is_empty() {
@@ -109,6 +115,56 @@ pub async fn run(shell: &std::sync::Arc<AppShell>) -> Result<Summary, String> {
         });
     }
     Ok(summary)
+}
+
+/// 旧记忆表里的条目怎么落到四个文件。
+fn old_lines(memories: &[crate::assistant::memory::Memory]) -> Vec<(&'static str, String)> {
+    use crate::assistant::memory::Kind;
+    let mut out = Vec::new();
+    for m in memories {
+        let file = match m.kind {
+            Kind::Prefer => "preferences.md",
+            Kind::Pitfall | Kind::Fact => "work.md",
+        };
+        let project = m
+            .project
+            .as_deref()
+            .and_then(|p| Path::new(p).file_name())
+            .map(|s| s.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty());
+        let text = match project {
+            Some(p) => format!("[{p}] {}", m.text),
+            None => m.text.clone(),
+        };
+        out.push((file, format!("{text} ^m:{}", m.id)));
+    }
+    out
+}
+
+/// 把旧记忆原样搬进档案。同一条（去掉锚点后文本相同）已经在了就跳过。
+fn migrate_old(shell: &AppShell) -> Result<(), String> {
+    let memories = shell.assistant.read(|s| s.memories.clone());
+    if memories.is_empty() {
+        return Ok(());
+    }
+    let mut by_file: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+    for d in DOMAINS {
+        by_file.insert(d.file, fact_lines(&read_file(d.file).unwrap_or_default()));
+    }
+    for (file, line) in old_lines(&memories) {
+        let lines = by_file.entry(file).or_default();
+        if lines
+            .iter()
+            .any(|l| super::strip_anchors(l) == super::strip_anchors(&line))
+        {
+            continue;
+        }
+        lines.push(line);
+    }
+    for (file, lines) in by_file {
+        write_file(file, &lines)?;
+    }
+    Ok(())
 }
 
 /// 拼给模型的用户消息。
@@ -347,5 +403,42 @@ mod tests {
     fn clips_long_lines() {
         assert_eq!(clip("  短  ", 10), "短");
         assert_eq!(clip(&"长".repeat(20), 5), "长长长长长…");
+    }
+
+    #[test]
+    fn old_memories_land_in_the_right_files_with_their_ids() {
+        use crate::assistant::memory::{Audience, Kind, Memory};
+        let mem = |id: &str, kind: Kind, text: &str, project: Option<&str>| Memory {
+            id: id.into(),
+            text: text.into(),
+            source: String::new(),
+            kind,
+            audience: Audience::default(),
+            project: project.map(str::to_string),
+            confidence: 100,
+            evidence: Vec::new(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let rows = old_lines(&[
+            mem("m1", Kind::Prefer, "回复用中文。", None),
+            mem(
+                "m2",
+                Kind::Pitfall,
+                "打包偶发哈希不匹配。",
+                Some("/w/carter-app"),
+            ),
+        ]);
+        assert_eq!(
+            rows[0],
+            ("preferences.md", "回复用中文。 ^m:m1".to_string())
+        );
+        assert_eq!(
+            rows[1],
+            (
+                "work.md",
+                "[carter-app] 打包偶发哈希不匹配。 ^m:m2".to_string()
+            )
+        );
     }
 }
