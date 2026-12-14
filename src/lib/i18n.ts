@@ -505,6 +505,8 @@ const DICT: Record<string, readonly [string, string]> = {
   "settings.tab.decision": ["工单判定", "Ticket judgement"],
   "settings.tab.sessions": ["会话", "Sessions"],
   "settings.tab.memory": ["记忆", "Memory"],
+  "settings.tab.diary": ["日记", "Diary"],
+  "settings.tab.archive": ["档案", "Archive"],
   "settings.tab.changes": ["变更", "Changes"],
   "settings.tab.captures": ["报文", "Captures"],
   "settings.tab.usage": ["用量", "Usage"],
@@ -816,6 +818,7 @@ const DICT: Record<string, readonly [string, string]> = {
   "turn.took": ["用时 {d}", "Took {d}"],
   "turn.autoContinue": ["自动继续", "Auto-continued"],
   "turn.copyAnswer": ["复制回答", "Copy answer"],
+  "turn.retry": ["重试", "Retry"],
   "turn.regenerate": ["重新生成", "Regenerate"],
   "turn.regenerateTip": [
     "沿用同样的上下文重写这条回复",
