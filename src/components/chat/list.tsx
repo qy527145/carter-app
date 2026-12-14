@@ -29,6 +29,18 @@ import { TurnList } from "./turns";
 
 const SETTLE_MS = 1500;
 
+/**
+ * 每条会话上次停在**离底部多远**。
+ *
+ * 不存 `scrollTop`：屏幕外那几轮按估算高度占位，同一个位置换个时机量出来的像素
+ * 值就不一样。离底部的距离只取决于下面那几轮 —— 它们都露过脸，
+ * `contain-intrinsic-size: auto` 记着真实高度，所以这个数换个时机量还是同一处。
+ *
+ * 只在本次运行里有效：重启后从头开始贴底，跟聊天软件一致。
+ */
+const scrollMemory = new Map<string, number | "bottom">();
+const AT_BOTTOM = 48;
+
 export function MessageList() {
   const t = useT();
   const stored = useStore((s) => s.turns);
@@ -59,12 +71,29 @@ export function MessageList() {
   // 不能拿它当成「用户翻上去了」，否则第一帧就把跟随关掉了。
   const chasing = useRef(false);
   const chaseRaf = useRef(0);
+  // 正在还原到「离底部多远」。往期原话是异步画上来的，上面一长高人就往下漂 ——
+  // 落定期里每长一次就按这个数再校一次。
+  const restoreGap = useRef<number | null>(null);
+  // 上面那次校准自己动了滚动条：这时的 scroll 事件不算用户意图。
+  const applying = useRef(false);
 
-  // 把控制权还给用户：滚轮 / 触摸一动就停。
+  // 把控制权还给用户：滚轮 / 触摸一动就停，还原也就不再管他了。
   const stopChase = () => {
     chasing.current = false;
+    restoreGap.current = null;
     if (chaseRaf.current) cancelAnimationFrame(chaseRaf.current);
     chaseRaf.current = 0;
+  };
+
+  /** 摆到「离底部 gap」的位置。 */
+  const holdGap = (gap: number) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    applying.current = true;
+    el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - gap);
+    requestAnimationFrame(() => {
+      applying.current = false;
+    });
   };
 
   /**
@@ -80,6 +109,7 @@ export function MessageList() {
     if (!el) return;
     stick.current = true;
     chasing.current = true;
+    restoreGap.current = null;
     if (chaseRaf.current) cancelAnimationFrame(chaseRaf.current);
     if (smooth) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     else el.scrollTop = el.scrollHeight;
@@ -121,14 +151,23 @@ export function MessageList() {
     if (stick.current && !chasing.current) scrollToBottom();
   }, [turns, streaming]);
 
-  // 换会话：直接落到底部，并复位「跟随」—— 上一条会话里翻到中间的状态不该带过来。
+  // 换会话：回到这条会话上次停的地方。上次就在底部（或者没来过）才落到底部 ——
+  // 人滚上去是为了看某段历史，切个页面回来就被拽回底部，等于白翻。
   // 换页（`App` 里 `key={view}`）会把这个列表整个重挂一遍，所以回到对话页走的也是这条。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在换会话时落一次；`scrollToBottom` 只碰 ref
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在换会话时落一次；其余几个都只碰 ref
   useEffect(() => {
-    stick.current = true;
-    setAway(false);
     settleUntil.current = performance.now() + SETTLE_MS;
-    scrollToBottom();
+    const memo = sessionId ? scrollMemory.get(sessionId) : undefined;
+    if (typeof memo === "number" && memo >= AT_BOTTOM) {
+      stick.current = false;
+      restoreGap.current = memo;
+      setAway(memo > 400);
+      holdGap(memo);
+    } else {
+      restoreGap.current = null;
+      setAway(false);
+      scrollToBottom();
+    }
     if (sessionId && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       contentRef.current?.animate(
         [
@@ -148,9 +187,9 @@ export function MessageList() {
     const content = contentRef.current;
     if (!content) return;
     const ro = new ResizeObserver(() => {
-      if (stick.current && !chasing.current && performance.now() < settleUntil.current) {
-        scrollToBottom();
-      }
+      if (performance.now() > settleUntil.current) return;
+      if (restoreGap.current !== null) holdGap(restoreGap.current);
+      else if (stick.current && !chasing.current) scrollToBottom();
     });
     ro.observe(content);
     return () => ro.disconnect();
@@ -160,9 +199,14 @@ export function MessageList() {
     const el = scrollRef.current;
     if (!el) return;
     // 自己推的那几帧不算用户的意图：中间帧离底部还远，但那不代表他想往下翻。
-    if (chasing.current) return;
+    if (chasing.current || applying.current) return;
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-    stick.current = gap < 48;
+    // 记下这条会话停在哪 —— 换会话、换页回来还坐在这儿。
+    if (sessionId) {
+      scrollMemory.set(sessionId, gap < AT_BOTTOM ? "bottom" : gap);
+      restoreGap.current = null;
+    }
+    stick.current = gap < AT_BOTTOM;
     setAway(gap > 400);
   };
 
