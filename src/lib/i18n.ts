@@ -761,6 +761,7 @@ const DICT: Record<string, readonly [string, string]> = {
   "sec.handOver": ["交给{name}", "Hand to {name}"],
   "sec.yourDecision": ["你的批示：{text}", "Your call: {text}"],
   "sec.briefingTitle": ["{name}的简报 · {title}", "{name}'s briefing · {title}"],
+  "sec.pushTitle": ["{name}推给你一条", "{name} sent you one"],
   "assistant.example.ci": [
     "帮我盯着主干 CI，挂了就看看原因，能修就修",
     "Watch the main-branch CI; when it fails, look into it and fix it if you can",

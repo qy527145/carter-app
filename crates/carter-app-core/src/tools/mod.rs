@@ -46,6 +46,7 @@
 
 pub mod assistant_config;
 pub mod assistant_decide;
+pub mod assistant_push;
 pub mod assistant_report;
 pub mod assistant_ticket;
 pub mod control;
@@ -74,6 +75,7 @@ use carter::tools::{BackgroundShells, EmbeddedGrep, PlatformBash, ShellCwd};
 use crate::app_settings::AppSettings;
 use crate::skills::Scan;
 use assistant_config::{AssistantConfigTool, Kind as ConfigKind};
+use assistant_push::AssistantPushTool;
 use assistant_report::AssistantReportTool;
 use assistant_ticket::{
     AssistantMemoryTool, AssistantRecallTool, AssistantTicketTool, Kind as TicketKind,
@@ -140,6 +142,10 @@ pub struct ToolBuildArgs {
     /// 这条会话是「值守」本身：只挂值守那一套工具（读、验证、判断、请示、收尾）。
     /// 与 `assistant_chat` 互斥 —— 值守不跟人说话，也不直接改配置。
     pub supervise: Option<Arc<crate::shell::AppShell>>,
+    /// 这条会话是「选题」本身：只挂 `assistant_push`。它要去外网找资讯，所以另外给
+    /// 了 bash / 技能 / MCP（见 `build_tools` 里对它的分支），但**不给**配置与派单 ——
+    /// 选题不该顺手改助理的设置。
+    pub push: Option<Arc<crate::shell::AppShell>>,
     /// 挂上跨会话的三个工具（`list_sessions` / `send_message` / `read_session`）。
     /// 只有主对话给：子 agent、侧边聊天都不该替这条会话对外说话。
     pub peers: Option<Arc<crate::shell::AppShell>>,
@@ -345,6 +351,7 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
         assistant,
         assistant_chat,
         supervise,
+        push: push_session,
         peers,
         memory,
     } = args;
@@ -415,6 +422,12 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
             );
         }
         return tools;
+    }
+
+    // 选题会话：通用装配照走（bash / 技能 / MCP 都得有，不然拿什么检索），另给唯一
+    // 一个出口 `assistant_push`。不挂配置、不挂派单 —— 找资讯不该顺手改助理的设置。
+    if let Some(shell) = push_session {
+        push(Arc::new(AssistantPushTool::new(shell)), &mut tools);
     }
 
     // `ask_user_question` 由 carter 注册（`ui_tx` 给它一条通道，`UiEvent::AskUser`

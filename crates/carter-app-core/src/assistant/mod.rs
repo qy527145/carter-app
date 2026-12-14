@@ -55,6 +55,7 @@ pub mod feed;
 pub mod ledger;
 pub mod memory;
 pub mod metrics;
+pub mod push;
 pub mod runtime;
 pub mod source;
 pub mod supervise;
@@ -166,6 +167,8 @@ pub struct Settings {
     pub supervisor: SupervisorSettings,
     /// 秘书给老板的定期简报。
     pub briefing: briefing::BriefingSettings,
+    /// 主动推送：按画像自己找资讯，挑高度匹配的推给老板。默认关。
+    pub push: push::PushSettings,
     /// 秘书的名字。默认「卡特」，用户可以改。界面上的「和 X 说话」「X 在做什么」、
     /// 系统提示里的自称、工作台里的称呼都跟着它走。
     pub name: String,
@@ -290,6 +293,7 @@ impl Default for Settings {
             paused: false,
             supervisor: SupervisorSettings::default(),
             briefing: briefing::BriefingSettings::default(),
+            push: push::PushSettings::default(),
             name: DEFAULT_NAME.to_string(),
             daily_cost_usd: 0.0,
         }
@@ -912,6 +916,11 @@ pub struct State {
     pub obligations: Vec<Obligation>,
     /// 上次发简报的时间。
     pub last_briefing_at: u64,
+    /// 主动推给老板的资讯（新的在前，最多 [`push::MAX_PUSHES`] 条）。
+    pub pushes: Vec<push::PushItem>,
+    /// 上次跑选题轮的时间。与 `pushes` 分开记：空跑的一轮也要把时钟往前拨，
+    /// 否则每十秒一拍都去检索一次。
+    pub last_push_at: u64,
     /// 上次因为「今日预算用完」在面板上出声的时间。见 [`Settings::daily_cost_usd`]。
     pub cost_warned_at: u64,
     /// 同类工单跑成之后留下的做法（按规则名一条，最多 [`MAX_PLAYBOOKS`] 条）。
@@ -1407,6 +1416,8 @@ pub struct AssistantStore {
     pub feed: Arc<feed::Feed>,
     /// 值守那一轮正在跑（同一时刻只跑一批）。
     supervising: std::sync::atomic::AtomicBool,
+    /// 选题那一轮正在跑。与值守分开：两者互不等待，但各自同一时刻只跑一个。
+    pushing: std::sync::atomic::AtomicBool,
     /// 当前这一批事件。值守轮结束时按它判断哪些处理掉了。
     pub(crate) batch: Mutex<Vec<supervise::Event>>,
     /// 助理在跑的执行会话：句柄 + 跑完要不要关（自己开的关，借用户开着的那条不关）。
@@ -1480,6 +1491,7 @@ impl AssistantStore {
             read_only,
             inner: Mutex::new(state),
             supervising: std::sync::atomic::AtomicBool::new(false),
+            pushing: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::default(),
             workers: Mutex::default(),
             user_open: Mutex::default(),
@@ -1638,6 +1650,27 @@ impl AssistantStore {
 
     pub fn is_supervising(&self) -> bool {
         self.supervising.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// 占住选题那一轮。返回 `false` = 上一轮还没结束（检索可能很慢，别叠着跑）。
+    pub(crate) fn claim_push(&self) -> bool {
+        self.pushing
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_ok()
+    }
+
+    pub(crate) fn release_push(&self) {
+        self.pushing
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_pushing(&self) -> bool {
+        self.pushing.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

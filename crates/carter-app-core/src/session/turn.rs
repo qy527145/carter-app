@@ -335,6 +335,8 @@ impl Runner {
     pub(super) fn turn_tools(&self, system: &[SystemSeg]) -> carter::tools::ToolRegistry {
         let is_chat = self.ctx.handle.id == crate::assistant::CHAT_SESSION_ID;
         let is_supervisor = crate::assistant::supervise::is_session(&self.ctx.handle.id);
+        // 选题会话：后台自己找资讯的那一条。它要动手检索，但不该碰配置与派单。
+        let is_push = crate::assistant::push::is_session(&self.ctx.handle.id);
         // 汇报推起来的那一轮只给一个只读工具：汇报里有外部事件的文字，这一轮只该转述。
         // 不能一个都不给 —— 历史里有 tool_use 时，Anthropic 协议要求请求必须声明 tools。
         let report_turn = crate::assistant::chat::is_report_turn(&self.thread.messages);
@@ -435,6 +437,7 @@ impl Runner {
                 }),
                 assistant_chat: (is_chat && !is_supervisor).then(|| self.ctx.shell.clone()),
                 supervise: is_supervisor.then(|| self.ctx.shell.clone()),
+                push: is_push.then(|| self.ctx.shell.clone()),
                 peers: (self.ctx.include_task && !is_chat && !is_supervisor)
                     .then(|| self.ctx.shell.clone()),
                 // `save_memory` 写进统一的长期记忆：与建议条、assistant_memory、工单复盘

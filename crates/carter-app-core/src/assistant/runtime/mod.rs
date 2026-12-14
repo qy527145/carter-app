@@ -185,6 +185,7 @@ pub async fn tick(shell: &Arc<AppShell>) {
     detect_stalls(shell);
     launch_queued(shell).await;
     run_supervise(shell).await;
+    run_push(shell).await;
     send_briefing(shell, now, false);
 }
 
@@ -637,6 +638,9 @@ async fn watch(shell: Arc<AppShell>) {
                 }
                 SessionEvent::Idle if session_id == supervise::SESSION_ID => {
                     on_supervisor_idle(&shell).await;
+                }
+                SessionEvent::Idle if session_id == crate::assistant::push::SESSION_ID => {
+                    on_push_idle(&shell);
                 }
                 SessionEvent::ToolStarted { name, args, .. } => {
                     on_tool_started(&shell, &session_id, &name, &args);
@@ -1316,6 +1320,7 @@ fn clip(s: &str, max: usize) -> String {
 mod escalations;
 mod launch;
 pub mod panel;
+mod push;
 pub mod view;
 pub mod wake;
 
@@ -1327,6 +1332,7 @@ use escalations::{expire_escalations_now, finish_verification, on_supervisor_idl
 use launch::fail;
 pub use launch::launch_queued;
 pub use panel::*;
+use push::{on_push_idle, run_push};
 pub use view::*;
 pub use wake::*;
 

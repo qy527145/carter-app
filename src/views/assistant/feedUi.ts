@@ -38,6 +38,7 @@ export const KIND_ICON: Record<FeedKind, typeof Bot> = {
   action: ShieldAlert,
   alert: TriangleAlert,
   briefing: Megaphone,
+  push: Sparkles,
 };
 
 export const ACTOR_LABEL: Record<FeedActor, string> = {

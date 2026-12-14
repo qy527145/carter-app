@@ -56,6 +56,18 @@ export type AssistantSettings = {
   supervisor: SupervisorSettings;
   /** 定期简报：多久汇报一次（分钟），0 = 不定期发。 */
   briefing: { every_minutes: number };
+  /**
+   * 主动推送：按画像自己找资讯，挑高度匹配的推给你。
+   *
+   * 默认关 —— 会主动打扰人的功能不该默认打开。`topics` 是手写的兴趣主题，
+   * 空 = 只按长期记忆里的画像判断。
+   */
+  push: {
+    enabled: boolean;
+    every_minutes: number;
+    daily_max: number;
+    topics: string[];
+  };
   /** 秘书的名字。默认「卡特」，用户可以改；界面上所有称呼都跟着它。 */
   name: string;
   /**
@@ -92,7 +104,8 @@ export type FeedKind =
   | "close"
   | "action"
   | "alert"
-  | "briefing";
+  | "briefing"
+  | "push";
 
 export type FeedActor = "boss" | "secretary" | "worker" | "system";
 

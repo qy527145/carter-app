@@ -59,6 +59,8 @@ pub enum FeedKind {
     Alert,
     /// 秘书给老板发了一次简报。
     Briefing,
+    /// 秘书主动推给老板的一条资讯（见 [`super::push`]）。
+    Push,
 }
 
 /// 这条是谁做的。

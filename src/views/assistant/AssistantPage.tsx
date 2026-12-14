@@ -59,6 +59,7 @@ import { useStore } from "../../store";
 import { RulesSection, SourcesSection } from "./AssistantSettings";
 import { Disclosure, FAILURES_TO_SHOW } from "./bits";
 import { DecisionActions } from "./DecisionActions";
+import { PushSection } from "./PushSection";
 import { EscalationCard, SuperviseSection } from "./SuperviseSection";
 
 // ---------------------------------------------------------------------------
@@ -148,6 +149,7 @@ export function AssistantPage() {
         />
         <RulesSection settings={a.settings} />
         <SuperviseSection a={a} />
+        <PushSection settings={a.settings} />
         <MemoryLink name={name} count={(a.memories ?? []).length} />
         <HistorySection decisions={a.decisions} ended={ended} />
       </div>

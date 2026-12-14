@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::protocol::Command;
+use crate::protocol::{AppEvent, Command};
 use crate::session::{SessionOptions, StartedSession, start_session};
 use crate::shell::AppShell;
 use crate::timeline::ReportTag;
@@ -332,6 +332,35 @@ pub fn push_briefing(shell: &Arc<AppShell>, text: String) -> bool {
         ),
     );
     record(shell, text, None)
+}
+
+/// 主动推给老板的一条资讯。
+///
+/// 三条腿一起走：进**助理对话**（老板读到的是这一条，追问直接接在后面，上下文自然连贯）、
+/// 进**工作流**（工作台上看得见推过什么）、发一条**系统通知**（他不在这个页面时也知道）。
+/// 正文只由 [`super::push::PushItem::text`] 生成一份，不各写一遍。
+pub fn push_item(shell: &Arc<AppShell>, p: &super::push::PushItem) -> bool {
+    use super::feed::{FeedActor, FeedItem, FeedKind};
+    let mut item = FeedItem::new(
+        FeedKind::Push,
+        FeedActor::Secretary,
+        format!("推给你 · {}", p.title),
+    )
+    .body(p.summary.clone())
+    .tone("blue");
+    if let Some(first) = p.links.first() {
+        item.body = format!("{}\n\n{}", p.summary.trim(), first.url.trim());
+    }
+    super::runtime::feed(shell, item);
+    let name = shell
+        .assistant
+        .read(|s| s.settings.display_name().to_string());
+    shell.emit(AppEvent::AssistantAlert {
+        ticket_id: String::new(),
+        title: format!("{name}推了一条 · {}", p.title),
+        body: super::clip_text(&p.summary, 160),
+    });
+    record(shell, p.text(), None)
 }
 
 /// 事后记的一笔（已答复、已结束、已忽略、工单来信）的归属：绑工单，不给回答框。

@@ -38,6 +38,8 @@ import {
   escalationIdOf,
   isBriefing,
   LegacyReportTurn,
+  PUSH_MARK,
+  PushTurn,
 } from "./secretary";
 
 // ---------------------------------------------------------------------------
@@ -726,6 +728,8 @@ function TurnViewImpl({
   if (turn.role === "user") {
     // 秘书的定期简报。
     if (isBriefing(turn.text)) return wrap(<BriefingTurn text={turn.text} />);
+    // 助理主动推的一条资讯：一条消息，不是工单汇报 —— 追问就是普通对话。
+    if (turn.text.startsWith(PUSH_MARK)) return wrap(<PushTurn text={turn.text} />);
     // 秘书记进来的东西：不是老板说的话，不画成用户气泡，也不给重试 / 分叉。
     if (turn.text.startsWith(REPORT_MARK)) {
       // 请示：秘书在问老板。答复交给秘书，不直接碰工单。

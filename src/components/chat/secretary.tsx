@@ -42,6 +42,8 @@ export function isBriefing(text: string): boolean {
 }
 export const REPORT_MARK = "【助理汇报】";
 export const DETAILS_MARK = "【详情】";
+/** 助理主动推的一条资讯。与汇报分开：它不是「哪张工单的结局」，是一条可以接着聊的消息。 */
+export const PUSH_MARK = "【推送】";
 
 /** 正文末尾的「（请示 esc_…）」。 */
 export function escalationIdOf(text: string): string | null {
@@ -345,6 +347,33 @@ export function BriefingTurn({ text }: { text: string }) {
         }
       />
       {body && <div className="mt-1.5">{<MarkdownBlock text={body} />}</div>}
+    </div>
+  );
+}
+
+/** 助理主动推的一条资讯。读起来像一句话，不像一份报告；追问直接接在下面。 */
+export function PushTurn({ text }: { text: string }) {
+  const t = useT();
+  const name = useSecretaryName();
+  const rest = text.slice(PUSH_MARK.length);
+  const cut = rest.indexOf("\n");
+  const title = cut < 0 ? rest : rest.slice(0, cut);
+  const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
+  return (
+    <div className="rounded-xl border border-edge bg-card px-3.5 py-3">
+      <CardHead
+        tone="blue"
+        icon={<Megaphone size={12} className="shrink-0" />}
+        title={t("sec.pushTitle", { name })}
+        action={
+          <Inline onClick={() => void openAssistantDesk()}>
+            {t("assistant.watch", { name })}
+            <ArrowUpRight size={11} />
+          </Inline>
+        }
+      />
+      <p className="mt-1.5 text-[14px] font-medium leading-relaxed text-ink">{title}</p>
+      {body && <div className="mt-1">{<MarkdownBlock text={body} />}</div>}
     </div>
   );
 }
