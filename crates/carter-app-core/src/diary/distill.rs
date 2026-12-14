@@ -277,7 +277,7 @@ pub async fn flush_due(
 ///
 /// 后台没有会话，最后一环「会话模型」用不上，跳过它。没有可用模型就静默返回 ——
 /// 日记不该挡住应用启动。
-fn helper(shell: &AppShell) -> Result<(Arc<dyn LlmProvider>, ModelInfo), String> {
+pub(super) fn helper(shell: &AppShell) -> Result<(Arc<dyn LlmProvider>, ModelInfo), String> {
     use crate::scene_models as sm;
     let config = shell.config.load_full();
     let app = crate::app_settings::AppSettings::load();

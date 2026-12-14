@@ -35,6 +35,9 @@ pub mod distill;
 pub mod pending;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::Serialize;
 
 pub use distill::{catch_up, flush_due};
 pub use pending::Record;
@@ -105,6 +108,88 @@ pub fn days() -> Vec<String> {
     out.sort();
     out.reverse();
     out
+}
+
+/// 日记列表里的一行。只带概览，正文按需再读（`read_day`）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DiaryDay {
+    pub day: String,
+    /// 这一天的日记有多少字。
+    pub chars: usize,
+    /// 事实行数（`- ` 开头的行）。
+    pub lines: usize,
+    /// 第一行事实，列表上让人一眼看出那天干了什么。
+    pub preview: String,
+}
+
+/// 还没整理成日记的原料有多少。
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct PendingView {
+    pub records: usize,
+    /// 这些记录覆盖了哪几天（旧的在前）。
+    pub days: Vec<String>,
+}
+
+/// 日记列表，新的在前。
+pub fn list() -> Vec<DiaryDay> {
+    days()
+        .into_iter()
+        .filter_map(|day| {
+            let text = read_day(&day)?;
+            let lines = text.lines().filter(|l| l.starts_with("- ")).count();
+            let preview = text
+                .lines()
+                .find(|l| l.starts_with("- "))
+                .map(|l| l.trim_start_matches("- ").to_string())
+                .unwrap_or_default();
+            Some(DiaryDay {
+                day,
+                chars: text.chars().count(),
+                lines,
+                preview,
+            })
+        })
+        .collect()
+}
+
+/// 待整理原料的概览。
+pub fn pending_view() -> PendingView {
+    let records = pending::load(&dir());
+    let mut days: Vec<String> = records.iter().map(|r| r.day.clone()).collect();
+    days.retain(|d| !d.is_empty());
+    days.sort();
+    days.dedup();
+    PendingView {
+        records: records.len(),
+        days,
+    }
+}
+
+/// 手动整理：把还没写进日记的原料压成日记。返回写了几行。
+///
+/// `day` 给了就只整理那一天；没给就把所有待整理的都整理掉，**包括今天**。
+/// 自动补写只在「这一天过去之后」发生（见 [`catch_up`]）；手动触发是用户主动
+/// 要现在看到，所以今天也整理。
+pub async fn write_now(
+    shell: &Arc<crate::shell::AppShell>,
+    day: Option<String>,
+) -> Result<usize, String> {
+    let (provider, model) = distill::helper(shell)?;
+    let dir = dir();
+    if let Some(day) = day {
+        return distill::flush_day(&dir, &*provider, &model, &day).await;
+    }
+    let today = day_of(crate::protocol::now_ms());
+    let mut days = pending::due_days(&dir, &today);
+    if pending::load(&dir).iter().any(|r| r.day == today) {
+        days.push(today);
+    }
+    days.dedup();
+    let mut total = 0;
+    for d in days {
+        total += distill::flush_day(&dir, &*provider, &model, &d).await?;
+    }
+    Ok(total)
 }
 
 #[cfg(test)]

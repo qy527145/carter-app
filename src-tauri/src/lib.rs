@@ -302,6 +302,11 @@ pub fn run() {
             test_decision_model,
             save_assistant_memory,
             get_assistant_episode,
+            // 个人日记
+            diary_list,
+            diary_read,
+            diary_pending,
+            diary_write,
             save_assistant_source,
             delete_assistant_source,
             poll_assistant_source,
