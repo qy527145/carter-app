@@ -87,7 +87,13 @@ export function selectionIn(el: Element | null): boolean {
   return el.contains(sel.anchorNode) && sel.toString().trim().length > 0;
 }
 
-function isEditable(target: EventTarget | null): boolean {
+/**
+ * 右键落在不在输入框里。
+ *
+ * 输入框的右键是剪切 / 复制 / 粘贴，交给系统；组件自己挂的菜单要先用它让一步，
+ * 否则会盖住系统菜单。
+ */
+export function isEditableTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el || typeof el.closest !== "function") return false;
   return !!el.closest('input, textarea, [contenteditable=""], [contenteditable="true"]');
@@ -140,7 +146,7 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       if (e.defaultPrevented) return; // 组件已经开了自己的菜单
-      if (isEditable(e.target) || hasSelection()) return;
+      if (isEditableTarget(e.target) || hasSelection()) return;
       e.preventDefault();
       // 开发期唯一的例外：默认菜单里那个「检查元素」还有用，留一个入口。
       // 正式包里不挂 —— 用户不需要看见 WebView 的内部概念。

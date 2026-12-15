@@ -837,6 +837,8 @@ const DICT: Record<string, readonly [string, string]> = {
   "turn.autoContinue": ["自动继续", "Auto-continued"],
   "turn.copyAnswer": ["复制回答", "Copy answer"],
   "turn.speak": ["朗读", "Read aloud"],
+  "turn.speakSelection": ["朗读选中文字", "Read selection"],
+  "turn.copyAll": ["复制全文", "Copy all"],
   "turn.speakTip": [
     "把这条回答读出来（DeepSeek 语音合成，边合成边播）",
     "Read this reply aloud (DeepSeek TTS, streams while synthesizing)",
@@ -1365,6 +1367,11 @@ const DICT: Record<string, readonly [string, string]> = {
   "cua.empty": ["当前没有可操作的窗口。", "No operable windows right now."],
   "cua.allowed": ["已允许", "Allowed"],
   "cua.denied": ["已拒绝", "Denied"],
+  "cua.autoApprove": ["不再询问，直接允许所有程序", "Don't ask — allow every program"],
+  "cua.autoApproveHint": [
+    "打开后模型可以操作任意程序，不再弹出确认。",
+    "The model may then act on any program without a prompt.",
+  ],
   "cua.allowedCount": ["已允许 {n} / {total}", "{n} of {total} allowed"],
   "cua.windows": ["{n} 个窗口", "{n} windows"],
   "cua.refresh": ["刷新窗口列表", "Refresh windows"],

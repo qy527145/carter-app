@@ -54,6 +54,7 @@ import { QuoteBlock } from "../ui/Quote";
 import { assistantActionSlots, forkTarget, mergeAssistantRuns } from "./changes";
 import { CollapsibleBody } from "./collapsible";
 import { type AssistantTurnT, ItemView, ProcessGroup, segmentsOf } from "./fragments";
+import { useMessageMenu, useSpeakReady } from "./messageMenu";
 import {
   BriefingTurn,
   CompletionTurn,
@@ -255,16 +256,17 @@ function AssistantTurn({
 
   // 朗读：配了工具接口才出现。与输入框上的麦克风同一条规矩 —— 没配就不显示，
   // 而不是给一个点下去只会报错的按钮。
-  const settings = useStore((s) => s.settings);
-  const speakReady =
-    !!settings?.tts_enabled &&
-    !!settings.tool_api_key.trim() &&
-    !!settings.tool_api_base_url.trim();
+  const speakReady = useSpeakReady();
   // 每条回答一个稳定 id：按钮靠它认「现在读的是不是我」。`useId` 在组件重渲染
   // 之间不变，也不依赖轮次号（侧边聊天、历史消息里轮次号不一定有）。
   const speakId = useId();
   const voiced = useSpeak(speakId);
   const speaking = voiced.status !== "idle";
+  // 选中的一段单独一个播放 id：读一段与读全文是两个动作。共用一个的话，读着
+  // 选中那段时回答下面的按钮会显示成「停止朗读」，点下去却是换读全文。
+  const pickedSpeakId = `${speakId}:pick`;
+  const pickedVoiced = useSpeak(pickedSpeakId);
+  const pickedSpeaking = pickedVoiced.status !== "idle";
 
   const doCopy = async () => {
     // 成功才打勾；失败时 copyText 自己会 toast。
@@ -282,7 +284,9 @@ function AssistantTurn({
         icon: <Copy size={12} />,
         onSelect: () => void copyText(answer),
       });
-      if (speakReady) {
+      // 选中了字就不在这里再给一条全文朗读：同一份菜单里两个「朗读」读的东西
+      // 不一样，是在让人选错。那一段的朗读在下面选中那一组里。
+      if (speakReady && !picked) {
         entries.push({
           label: speaking ? tr("turn.stopSpeaking") : tr("turn.speak"),
           icon: <Volume2 size={12} />,
@@ -314,23 +318,32 @@ function AssistantTurn({
     if (entries.length === 0 && !picked) return;
     e.preventDefault();
     // 选中的一段在最前面：这一刻右键的意图就是它。分隔线之后才是整轮的常规动作。
+    const pickedEntries: MenuEntry[] = picked
+      ? [
+          {
+            label: tr("turn.quoteSelection"),
+            icon: <Quote size={12} />,
+            onSelect: () => quoteToComposer(picked),
+          },
+          {
+            label: tr("turn.copySelection"),
+            icon: <Copy size={12} />,
+            onSelect: () => void copyText(picked),
+          },
+        ]
+      : [];
+    // 「朗读」读的是圈出来的那几句，不是整条回答 —— 圈字本身就是在说「读这几句」。
+    if (picked && speakReady) {
+      pickedEntries.push({
+        label: pickedSpeaking ? tr("turn.stopSpeaking") : tr("turn.speakSelection"),
+        icon: <Volume2 size={12} />,
+        onSelect: () => void speak(pickedSpeakId, picked),
+      });
+    }
     menu.open(
       { x: e.clientX, y: e.clientY },
       picked
-        ? [
-            {
-              label: tr("turn.quoteSelection"),
-              icon: <Quote size={12} />,
-              onSelect: () => quoteToComposer(picked),
-            },
-            {
-              label: tr("turn.copySelection"),
-              icon: <Copy size={12} />,
-              onSelect: () => void copyText(picked),
-            },
-            ...(entries.length > 0 ? (["separator"] as const) : []),
-            ...entries,
-          ]
+        ? [...pickedEntries, ...(entries.length > 0 ? (["separator"] as const) : []), ...entries]
         : entries,
     );
   };
@@ -675,8 +688,10 @@ function ReportTurn({ mark, text }: { mark: string; text: string }) {
   const title = cut < 0 ? rest : rest.slice(0, cut);
   const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
   const event = mark === EVENT_MARK;
+  // 右键作用在这张卡说的话上：标题 + 正文，标记（【助理汇报】）不算内容。
+  const onMenu = useMessageMenu(rest);
   return (
-    <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
+    <div onContextMenu={onMenu} className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
       <div className="flex items-center gap-1.5 text-xs font-medium text-tone-blue">
         {event ? (
           <Radar size={12} className="shrink-0" />

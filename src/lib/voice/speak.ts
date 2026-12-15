@@ -70,6 +70,23 @@ let sampleRate = 24_000;
 let endAt = 0;
 let nodes: AudioBufferSourceNode[] = [];
 let currentId: string | null = null;
+/**
+ * 当前这段读的是哪一截文字。
+ *
+ * 同一个 `id` 可能先后读不同的文字：右键选中一段读一段，换一段选中再点「朗读」
+ * 还是这条消息的 id。那种情况是「换一段读」，不是「再点一次停掉」—— 不比对文字
+ * 的话，第二段会直接静默。
+ */
+let currentText: string | null = null;
+/**
+ * **这一次**真正在后端跑的那一段的 id，事件靠它认领。
+ *
+ * 界面按钮认的是调用方给的稳定 id（一条消息一个），但那不能拿来过滤事件：同一段
+ * 被换掉重读时，前一次被取消的 `done` 还在路上，两台 id 一样就分不清是谁的 ——
+ * 旧的 `done` 会把新的那段当成已播完，顺手把它停掉。每次开口给一串新号码即可。
+ */
+let runId: string | null = null;
+let runSeq = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let unlisten: (() => void) | null = null;
 /** 订阅只建一份。两次点击同时进来时，靠这个 promise 合并成一次 `listen`。 */
@@ -110,6 +127,8 @@ function settle(error: string | null = null) {
   clearTimer();
   stopNodes();
   currentId = null;
+  currentText = null;
+  runId = null;
   set({ id: null, status: "idle", error });
   if (error) toastError(error);
   if (ended !== null) {
@@ -151,6 +170,10 @@ export async function beginStream(id: string): Promise<void> {
   }
   carry = null;
   currentId = id;
+  // 流式会话的文字是一段段送的，没有「这一整段」可比，换一条会话就该重新开口。
+  currentText = null;
+  // 会话本身就是一次长连接，id 由调用方一次定死，直接拿它认事件。
+  runId = id;
   set({ id, status: "loading", error: null });
   try {
     await ttsOpen(id);
@@ -255,8 +278,8 @@ function push(pcmB64: string) {
 }
 
 function onEvent(ev: SpeakEvent) {
-  // 只认当前这一段：用户点了别的消息时，前一段的尾巴还在路上。
-  if (ev.id !== currentId) return;
+  // 只认这一次开口：用户点了别的消息、或换了一段重读时，前一段的尾巴还在路上。
+  if (ev.id !== runId) return;
   switch (ev.kind) {
     case "start":
       stopNodes();
@@ -298,7 +321,9 @@ async function ensureStyles() {
  */
 export async function speak(id: string, text: string): Promise<void> {
   await ensureStyles();
-  if (currentId === id) {
+  // 同一条消息、同一段文字 = 再点一次「朗读」，停掉。换了一段文字（右键重新选
+  // 中的一截）就往下走，重新开口。
+  if (currentId === id && currentText === text) {
     await stop();
     return;
   }
@@ -309,12 +334,16 @@ export async function speak(id: string, text: string): Promise<void> {
     void stopSpeaking().catch(() => {});
   }
   currentId = id;
+  currentText = text;
+  // 事件用这一次开口专属的号码，与按钮认的 `id` 分开（见 `runId` 的说明）。
+  const run = `${id}#${++runSeq}`;
+  runId = run;
   set({ id, status: "loading", error: null });
   try {
-    await speakText(text, id);
+    await speakText(text, run);
   } catch (e) {
     // 事件里通常已经带过一遍原因；这里补的是「命令本身就没走通」那种情况。
-    if (currentId === id) settle(state.error ?? String(e));
+    if (runId === run) settle(state.error ?? String(e));
   }
 }
 

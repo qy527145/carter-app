@@ -30,6 +30,7 @@ import { Markdown } from "../Markdown";
 import { ReadingModal } from "../ReadingModal";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { useMessageMenu } from "./messageMenu";
 
 export const BRIEFING_MARK = "【简报】";
 /** 老版本写进历史的简报标记，仍然要认得。 */
@@ -107,8 +108,10 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
   const ticketLabel = title.split(" · ").slice(1).join(" · ");
   // 标题由后端按中文模板写成（「这件不用做 · #3 …」），这里只认前缀决定配色。
   const dropped = title.startsWith("这件不用做");
+  // 右键复制 / 朗读的是卡片上摊开的那段汇总；详情在弹窗里，另有一份。
+  const onMenu = useMessageMenu(summary);
   return (
-    <div className="rounded-xl border border-edge bg-card px-3.5 py-3">
+    <div onContextMenu={onMenu} className="rounded-xl border border-edge bg-card px-3.5 py-3">
       <CardHead
         tone={dropped ? "dim" : "green"}
         icon={
@@ -174,10 +177,19 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const name = useSecretaryName();
+  // 卡片上摊开的三段（情况 / 提案 / 不处理会怎样）。找不到这份请示时只剩正文。
+  const onMenu = useMessageMenu(
+    e
+      ? [e.brief.situation, e.brief.proposal, e.brief.if_silent].filter(Boolean).join("\n\n")
+      : fallback,
+  );
 
   if (!e) {
     return (
-      <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5 text-sm text-dim">
+      <div
+        onContextMenu={onMenu}
+        className="rounded-xl border border-edge bg-card px-3.5 py-2.5 text-sm text-dim"
+      >
         <div className="mb-1 flex items-center gap-1.5 text-xs font-medium">
           <HandHelping size={12} />
           {t("sec.escalationTitle", { name })}
@@ -214,6 +226,7 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
 
   return (
     <div
+      onContextMenu={onMenu}
       className={`rounded-xl border bg-card px-3.5 py-3 ${
         open ? "border-tone-orange/45" : "border-edge"
       }`}
@@ -328,8 +341,9 @@ export function BriefingTurn({ text }: { text: string }) {
   const title = cut < 0 ? rest : rest.slice(0, cut);
   const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
   const preview = plainPreview(body);
+  const onMenu = useMessageMenu(body);
   return (
-    <div className="rounded-xl border border-edge bg-card px-3.5 py-3">
+    <div onContextMenu={onMenu} className="rounded-xl border border-edge bg-card px-3.5 py-3">
       <CardHead
         tone="blue"
         icon={<Megaphone size={12} className="shrink-0" />}
@@ -371,8 +385,10 @@ export function PushTurn({ text }: { text: string }) {
   const cut = rest.indexOf("\n");
   const title = cut < 0 ? rest : rest.slice(0, cut);
   const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
+  // 一张推送就是「一句话 + 一段正文」，标题也算这张卡说的话。
+  const onMenu = useMessageMenu([title, body].filter(Boolean).join("\n\n"));
   return (
-    <div className="rounded-xl border border-edge bg-card px-3.5 py-3">
+    <div onContextMenu={onMenu} className="rounded-xl border border-edge bg-card px-3.5 py-3">
       <CardHead
         tone="blue"
         icon={<Megaphone size={12} className="shrink-0" />}
@@ -399,8 +415,9 @@ export function LegacyReportTurn({ title, body }: { title: string; body: string 
   const t = useT();
   const name = useSecretaryName();
   const [open, setOpen] = useState(false);
+  const onMenu = useMessageMenu([title, body].filter(Boolean).join("\n\n"));
   return (
-    <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
+    <div onContextMenu={onMenu} className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
       <CardHead
         tone="dim"
         icon={<Bot size={12} className="shrink-0" />}
