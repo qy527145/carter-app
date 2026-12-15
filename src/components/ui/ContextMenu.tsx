@@ -95,16 +95,44 @@ function isEditable(target: EventTarget | null): boolean {
 
 type OpenState = OpenAt & { entries: MenuEntry[]; key: number };
 
+/**
+ * 此刻文档里的选区（多段都留下）。
+ *
+ * 菜单一打开就要把焦点收过来（方向键 / Esc 得有地方可去），而 WebKit 在焦点离开
+ * 正文的那一下会把选区高亮抹掉 —— 右键「引用这段」，抬头一看那段字已经不亮了，
+ * 人就不知道自己引的是不是它。开菜单时先存一份，焦点进去之后放回去。
+ */
+function captureSelection(): Range[] {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return [];
+  return Array.from({ length: sel.rangeCount }, (_, i) => sel.getRangeAt(i).cloneRange());
+}
+
+function restoreSelection(ranges: Range[]): void {
+  if (ranges.length === 0) return;
+  const sel = window.getSelection();
+  if (!sel) return;
+  // 菜单开着时底层列表可能重渲染过一帧，锚点已经不在文档里了就放弃 —— 硬塞一个
+  // 游离节点会抛 IndexSizeError，而这一下只是「让高亮回来」，不值得为它崩。
+  const alive = ranges.filter((r) => r.startContainer.isConnected);
+  if (alive.length === 0) return;
+  sel.removeAllRanges();
+  for (const r of alive) sel.addRange(r);
+}
+
 export function ContextMenuProvider({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<OpenState | null>(null);
   // 同一位置连开两次也要重新测尺寸（上一次的 entries 可能已经换了），
   // 所以用递增 key 强制重挂载，而不是依赖坐标是否变化。
   const seq = useRef(0);
+  // 开菜单那一刻的选区（见 `captureSelection`）。
+  const kept = useRef<Range[]>([]);
 
   const close = useCallback(() => setMenu(null), []);
 
   const open = useCallback((at: OpenAt, entries: MenuEntry[]) => {
     if (entries.length === 0) return;
+    kept.current = captureSelection();
     setMenu({ ...at, entries, key: ++seq.current });
   }, []);
 
@@ -163,6 +191,7 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
             y={menu.y}
             align={menu.align}
             entries={menu.entries}
+            keep={kept.current}
             onClose={close}
           />,
           document.body,
@@ -176,8 +205,9 @@ function Menu({
   y,
   align = "start",
   entries,
+  keep,
   onClose,
-}: OpenAt & { entries: MenuEntry[]; onClose: () => void }) {
+}: OpenAt & { entries: MenuEntry[]; keep: Range[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; origin: string } | null>(null);
   // 打开后的一小段时间里忽略 mouseup：右键按下弹出菜单、手一松，光标正好落在
@@ -226,8 +256,15 @@ function Menu({
   const byKeyboard = useRef(prevFocus.current?.matches(":focus-visible") ?? false).current;
   const visible = pos !== null;
   useEffect(() => {
-    if (visible) ref.current?.focus({ preventScroll: true });
-  }, [visible]);
+    // 焦点收进来之后把正文里的选区放回去：菜单开着的时候，被右键选中的那一截
+    // 要一直是亮的（见 `captureSelection`）。同步放一次，下一帧再放一次 ——
+    // WebKit 抹高亮的时机不完全跟焦点同步。
+    if (!visible) return;
+    ref.current?.focus({ preventScroll: true });
+    restoreSelection(keep);
+    const raf = requestAnimationFrame(() => restoreSelection(keep));
+    return () => cancelAnimationFrame(raf);
+  }, [visible, keep]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: byKeyboard 在意唤起时就定死了，进依赖只是让菜单挂载时多跑一遍
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -331,6 +368,9 @@ function Menu({
         role="menu"
         tabIndex={-1}
         onKeyDown={onKeyDown}
+        // 菜单里悬停 / 方向键换项都会挪一次焦点，每次都把选区放回去 —— 否则高亮
+        // 只在菜单刚开的那一下在，鼠标一动又没了。
+        onFocus={() => restoreSelection(keep)}
         // 定位算好之前先藏着，避免在最角落闪一帧。
         style={{
           left: pos?.left ?? x,

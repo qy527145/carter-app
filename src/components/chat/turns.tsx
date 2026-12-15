@@ -321,10 +321,7 @@ function AssistantTurn({
             {
               label: tr("turn.quoteSelection"),
               icon: <Quote size={12} />,
-              onSelect: () => {
-                window.getSelection()?.removeAllRanges();
-                quoteToComposer(picked);
-              },
+              onSelect: () => quoteToComposer(picked),
             },
             {
               label: tr("turn.copySelection"),
@@ -510,10 +507,9 @@ function UserTurn({
 
   // 引用之后把选区收掉：留着那一截高亮，看起来像「还选中着、随时会再引一次」，
   // 而光标已经去了输入框。
-  const quotePicked = (picked: string) => {
-    window.getSelection()?.removeAllRanges();
-    quoteToComposer(picked);
-  };
+  // 引用之后不去动选区：那一截该一直是亮的 —— 高亮一面是「引的就是这几句」的
+  // 凭据，另一面人还可能接着引下一段。焦点挪到输入框时浏览器自己会收起它。
+  const quotePicked = (picked: string) => quoteToComposer(picked);
 
   // 这条会话是不是某张工单的执行会话：按会话 id 认（工单上记着它的执行会话），
   // 不读任务书里写了什么。
