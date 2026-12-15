@@ -26,6 +26,7 @@ export * from "./api/assistant";
 export * from "./api/catalog";
 export * from "./api/channels";
 export * from "./api/connectors";
+export * from "./api/cua";
 export * from "./api/diary";
 export * from "./api/input";
 export * from "./api/inspect";

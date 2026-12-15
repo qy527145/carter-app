@@ -38,6 +38,7 @@ pub mod catalog;
 pub mod changes;
 pub mod config_edit;
 pub mod connectors;
+pub mod cua;
 pub mod diary;
 pub mod history;
 pub mod images;

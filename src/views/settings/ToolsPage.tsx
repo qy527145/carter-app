@@ -14,11 +14,17 @@ import { Banner, Card, Collapse } from "../../components/ui/Panel";
 import {
   type AppSettings,
   type BashTimeoutSettings,
+  type CuaApp,
+  type CuaStatus,
+  cuaStatus,
   getBashTimeout,
+  listCuaApps,
+  listCuaGrants,
   listTools,
   type OnTimeout,
   setAppSettings,
   setBashTimeout,
+  setCuaGrant,
   type ToolRow,
 } from "../../lib/api";
 import { useT } from "../../lib/i18n";
@@ -140,6 +146,78 @@ function BashTimeoutRow() {
   );
 }
 
+/// 电脑操作的授权表。
+///
+/// 契约层默认拒绝：授权表里没有的应用一律 `APP_ACCESS_DENIED`。所以这张表就是
+/// 用户唯一能点「同意」的地方 —— 少了它，模型每次都会撞墙而用户无从下手。
+type CuaRow = { app: CuaApp; allow: boolean };
+
+async function loadCua(): Promise<{ status: CuaStatus; rows: CuaRow[] }> {
+  const status = await cuaStatus();
+  if (!status.supported) return { status, rows: [] };
+  const [apps, grants] = await Promise.all([listCuaApps(), listCuaGrants()]);
+  const allow = new Map(grants.map((g) => [g.app, g.allow] as const));
+  return {
+    status,
+    rows: apps.map((app) => ({ app, allow: allow.get(app.id) ?? false })),
+  };
+}
+
+function CuaSection() {
+  const t = useT();
+  const state = useAsync(loadCua, []);
+
+  if (!state.data) return null;
+  const { status } = state.data;
+
+  return (
+    <div className="mt-8">
+      <div className="mb-2 text-sm text-ink">{t("cua.title")}</div>
+      {!status.supported ? (
+        <Banner kind="warn">{status.reason ?? t("cua.unsupported")}</Banner>
+      ) : (
+        <>
+          <div className="mb-3 text-xs leading-relaxed text-dim">{t("cua.intro")}</div>
+          <div className="space-y-2">
+            {state.data.rows.length === 0 && (
+              <div className="text-xs text-dim">{t("cua.empty")}</div>
+            )}
+            {state.data.rows.map(({ app, allow }) => (
+              <Card key={app.id} className="flex items-center gap-2">
+                <span className="mono text-xs text-dim">{app.id}</span>
+                <span className="truncate text-sm text-ink">{app.name}</span>
+                <span className="ml-auto flex items-center gap-2">
+                  <span className="text-[11px] text-dim">
+                    {allow ? t("cua.allowed") : t("cua.denied")}
+                  </span>
+                  <Switch
+                    checked={allow}
+                    onChange={(v) => {
+                      void setCuaGrant(app.id, v).then(() => state.reload());
+                    }}
+                    label={app.name}
+                  />
+                </span>
+              </Card>
+            ))}
+          </div>
+          <div className="mt-3 flex items-center gap-2 text-[11px] text-dim">
+            <button
+              onClick={() => state.reload()}
+              className="underline transition-colors hover:text-ink"
+            >
+              {t("cua.refresh")}
+            </button>
+            <span className="mono truncate">
+              {t("cua.path")}: {status.grants_path}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function ToolsPage() {
   const t = useT();
   // 会话 cwd 只影响 `skill` 那一行的说明：它要指出项目级目录在不在扫描范围里。
@@ -200,6 +278,8 @@ export function ToolsPage() {
           )}
         </AsyncBody>
       </div>
+
+      <CuaSection />
     </>
   );
 }

@@ -346,6 +346,12 @@ pub fn run() {
             fetch_upstream_models,
             // 工具
             list_tools,
+            // 电脑操作
+            cua_status,
+            list_cua_apps,
+            list_cua_grants,
+            set_cua_grant,
+            revoke_cua_grant,
             // 技能
             list_skills,
             read_skill,
