@@ -99,6 +99,18 @@ fn children(auto: &IUIAutomation, el: &IUIAutomationElement) -> Vec<IUIAutomatio
         .collect()
 }
 
+/// 只有这几类控件值得读 Value：别的去问一遍只是白白多一次跨进程调用。
+fn value_bearing(control_type: i32) -> bool {
+    matches!(
+        control_type,
+        50004 // edit
+        | 50030 // document
+        | 50003 // combo_box
+        | 50020 // text
+        | 50029 // data_item
+    )
+}
+
 fn describe(el: &IUIAutomationElement, index: usize) -> Value {
     // 单独读每个属性：某些自定义控件会拒绝其中一两个，不能让整棵树跟着塌。
     let name = unsafe { el.CurrentName() }
@@ -107,9 +119,13 @@ fn describe(el: &IUIAutomationElement, index: usize) -> Value {
     let automation_id = unsafe { el.CurrentAutomationId() }
         .map(|b| b.to_string())
         .unwrap_or_default();
-    let role = unsafe { el.CurrentControlType() }
-        .map(|c| control_type_name(c.0))
-        .unwrap_or("unknown");
+    let control_type = unsafe { el.CurrentControlType() }.map(|c| c.0).unwrap_or(0);
+    let role = control_type_name(control_type);
+    let value = if value_bearing(control_type) {
+        read_value(el)
+    } else {
+        None
+    };
     let enabled = unsafe { el.CurrentIsEnabled() }
         .map(|b| b.as_bool())
         .unwrap_or(true);
@@ -125,6 +141,7 @@ fn describe(el: &IUIAutomationElement, index: usize) -> Value {
         "automation_id": automation_id,
         "enabled": enabled,
         "offscreen": offscreen,
+        "value": value,
         "rect": {
             "x": rect.left,
             "y": rect.top,
@@ -132,6 +149,15 @@ fn describe(el: &IUIAutomationElement, index: usize) -> Value {
             "height": rect.bottom - rect.top,
         },
     })
+}
+
+/// 当前文本。只读控件也读 —— 模型需要知道输入框里已经有什么。
+fn read_value(el: &IUIAutomationElement) -> Option<String> {
+    let pattern =
+        unsafe { el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }.ok()?;
+    unsafe { pattern.CurrentValue() }
+        .ok()
+        .map(|b| b.to_string())
 }
 
 fn bstr(text: &str) -> windows::core::BSTR {
