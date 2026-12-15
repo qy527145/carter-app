@@ -3,11 +3,11 @@
 // 整块默认折起来。它不是日常要看的东西 —— 日常只有「有没有事等我」和「它在盯什么」。
 // 头一行把当前口径说完（授权内自己定 · 每 4 小时汇报 · 授权与台账），要改才展开。
 
-import { Check, ChevronRight, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Input, Segmented, Textarea } from "../../components/ui/Input";
-import { Badge, Card, Collapse, Section } from "../../components/ui/Panel";
+import { Badge, Banner, Card, Collapse, Section } from "../../components/ui/Panel";
 import {
   ACTION_CLASS_LABEL,
   type ActionClass,
@@ -330,10 +330,10 @@ function withRule(p: Policy, scope: CharterScope, patch: Partial<PolicyRule>): P
     rules.push(r);
   }
   Object.assign(r, patch);
-  return { ...p, rules: rules.filter((x) => x.scope.kind === "global" || hasContent(x)) };
+  return { ...p, rules };
 }
 
-function setCell(
+function setCellValue(
   p: Policy,
   scope: CharterScope,
   action: ActionClass,
@@ -359,18 +359,6 @@ function inherited(p: Policy, scope: CharterScope, action: ActionClass): PolicyV
   return p.baseline[action] ?? baselineOf(action);
 }
 
-const VERDICT_STYLE: Record<PolicyVerdict, { label: string; cls: string }> = {
-  allow: {
-    label: tr("允许", "Allow"),
-    cls: "bg-tone-blue/12 text-tone-blue ring-1 ring-tone-blue/25",
-  },
-  ask: { label: tr("问我", "Ask"), cls: "bg-ink/[0.045] text-dim ring-1 ring-edge" },
-  deny: {
-    label: tr("禁止", "Deny"),
-    cls: "bg-tone-orange/15 text-tone-orange ring-1 ring-tone-orange/30",
-  },
-};
-
 const WINDOW_TERMS: { id: string; label: string; until: () => number }[] = [
   {
     id: "tonight",
@@ -393,173 +381,294 @@ function splitList(s: string): string[] {
     .filter(Boolean);
 }
 
-const CELL_STYLE: Record<PolicyVerdict, string> = {
-  allow: "text-tone-blue hover:bg-tone-blue-soft",
-  ask: "text-dim hover:bg-ink/[0.05]",
-  deny: "text-tone-orange hover:bg-tone-orange-soft",
+const TRI_LABEL: Record<PolicyVerdict, string> = {
+  allow: tr("允许", "Allow"),
+  ask: tr("问我", "Ask"),
+  deny: tr("禁止", "Deny"),
 };
 
-function Glyph({ v }: { v: PolicyVerdict }) {
-  if (v === "allow") return <Check size={10} />;
-  if (v === "deny") return <X size={10} />;
-  return <span className="text-[9px] leading-none">?</span>;
-}
+const TRI_STYLE: Record<PolicyVerdict, string> = {
+  allow: "text-tone-blue",
+  ask: "text-ink",
+  deny: "text-tone-orange",
+};
 
-function Counts({ counts }: { counts: Record<PolicyVerdict, number> }) {
-  const items: { v: PolicyVerdict; cls: string }[] = [
-    { v: "allow", cls: "bg-tone-blue" },
-    { v: "ask", cls: "bg-ink/25" },
-    { v: "deny", cls: "bg-tone-orange" },
-  ];
+function TriState({
+  value,
+  onChange,
+}: {
+  value: PolicyVerdict;
+  onChange: (v: PolicyVerdict) => void;
+}) {
+  const opts: PolicyVerdict[] = ["allow", "ask", "deny"];
   return (
-    <span className="inline-flex items-center gap-2.5">
-      {items.map(({ v, cls }) => (
-        <span
+    <div className="inline-flex shrink-0 rounded-md bg-ink/[0.045] p-0.5" role="group">
+      {opts.map((v) => (
+        <button
           key={v}
-          title={VERDICT_STYLE[v].label}
-          className="inline-flex items-center gap-1 text-[10px] text-dim"
+          type="button"
+          aria-pressed={value === v}
+          onClick={() => onChange(v)}
+          className={`rounded px-2 py-0.5 text-[10px] transition-colors ${
+            value === v
+              ? `bg-elevated font-medium shadow-soft ${TRI_STYLE[v]}`
+              : "text-dim hover:text-ink"
+          }`}
         >
-          <span className={`size-1.5 rounded-full ${cls}`} />
-          {counts[v]}
-        </span>
+          {TRI_LABEL[v]}
+        </button>
       ))}
-    </span>
+    </div>
   );
 }
 
-function Group({ label, note, cols }: { label: string; note: string; cols: number }) {
+function needsCondition(r: PolicyRule, a: ActionClass): boolean {
+  const c = r.conditions;
+  const noCondition =
+    c.push_branches.length === 0 &&
+    c.message_targets.length === 0 &&
+    c.delete_paths.length === 0 &&
+    c.spend_per_action === null;
   return (
-    <tr>
-      <td colSpan={cols} className="bg-ink/[0.018] px-3 pb-1 pt-2.5">
-        <span className="text-[10px] font-medium tracking-wider text-dim/70">{label}</span>
-        <span className="ml-2 text-[10px] text-dim/60">{note}</span>
-      </td>
-    </tr>
+    IRREVERSIBLE_ACTIONS.includes(a) &&
+    r.overrides[a] === "allow" &&
+    noCondition &&
+    r.quota.per_hour === null &&
+    r.quota.per_day === null
   );
 }
 
-function Row({
+function ActionRow({
   a,
+  scope,
   p,
-  columns,
-  focusScope,
   busy,
-  onCycle,
+  onSet,
 }: {
   a: ActionClass;
+  scope: CharterScope;
   p: Policy;
-  columns: CharterScope[];
-  focusScope: CharterScope;
   busy: boolean;
-  onCycle: (scope: CharterScope, a: ActionClass) => void;
+  onSet: (a: ActionClass, v: PolicyVerdict) => void;
 }) {
+  const rule = ruleOf(p, scope);
+  const ov = rule?.overrides[a];
+  const shown = ov ?? inherited(p, scope, a);
   const risky = IRREVERSIBLE_ACTIONS.includes(a);
+  const isDefault = scope.kind === "global";
   return (
-    <tr className="border-b border-edge/60 last:border-0">
-      <td className="relative py-0.5 pl-3 pr-2">
-        <span
-          aria-hidden
-          className={`absolute left-0 top-1/2 h-3 w-[2px] -translate-y-1/2 rounded-full ${
-            risky ? "bg-tone-orange/60" : "bg-tone-blue/40"
-          }`}
-        />
-        <span className="text-[11px] text-ink/90">{ACTION_CLASS_LABEL[a]}</span>
-      </td>
-      {columns.map((s) => {
-        const ov = ruleOf(p, s)?.overrides[a];
-        const shown = ov ?? inherited(p, s, a);
-        const on = scopeKey(s) === scopeKey(focusScope);
-        return (
-          <td
-            key={scopeKey(s)}
-            className={`px-0.5 py-0.5 text-center ${on ? "bg-ink/[0.025]" : ""}`}
+    <div className="flex items-center gap-3 px-3 py-1.5">
+      <span
+        aria-hidden
+        className={`size-1.5 shrink-0 rounded-full ${risky ? "bg-tone-orange" : "bg-tone-blue"}`}
+      />
+      <span className="min-w-0 flex-1 truncate text-[12px]">{ACTION_CLASS_LABEL[a]}</span>
+      <TriState value={shown} onChange={(v) => onSet(a, v)} />
+      <span className="w-14 shrink-0 text-right text-[10px]">
+        {ov && !isDefault ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onSet(a, inherited(p, scope, a))}
+            className="text-dim hover:text-ink"
           >
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onCycle(s, a)}
-              aria-label={`${ACTION_CLASS_LABEL[a]} · ${scopeName(s)} · ${VERDICT_STYLE[shown].label}`}
-              className={`relative inline-flex w-[72px] items-center justify-center gap-1 rounded-[5px] py-1 text-[10px] transition-colors ${CELL_STYLE[shown]} ${
-                on ? "" : "opacity-60 hover:opacity-100"
-              }`}
-            >
-              <Glyph v={shown} />
-              <span>{VERDICT_STYLE[shown].label}</span>
-              {ov && (
-                <span
-                  aria-hidden
-                  className="absolute right-1 top-1 size-[3px] rounded-full bg-ink/30"
-                />
-              )}
-            </button>
-          </td>
-        );
-      })}
-    </tr>
+            {tr("跟随默认", "Default")}
+          </button>
+        ) : (
+          <span className="text-dim/50">{isDefault ? "" : tr("默认", "Default")}</span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+function DetailFields({
+  p,
+  scope,
+  rule,
+  onChange,
+}: {
+  p: Policy;
+  scope: CharterScope;
+  rule?: PolicyRule;
+  onChange: (next: Policy) => void;
+}) {
+  const [branches, setBranches] = useState(rule?.conditions.push_branches.join(", ") ?? "");
+  const [targets, setTargets] = useState(rule?.conditions.message_targets.join(", ") ?? "");
+  const [paths, setPaths] = useState(rule?.conditions.delete_paths.join(", ") ?? "");
+  const [spend, setSpend] = useState(
+    rule?.conditions.spend_per_action == null ? "" : String(rule.conditions.spend_per_action),
+  );
+  const [perHour, setPerHour] = useState(
+    rule?.quota.per_hour == null ? "" : String(rule.quota.per_hour),
+  );
+  const [perDay, setPerDay] = useState(
+    rule?.quota.per_day == null ? "" : String(rule.quota.per_day),
+  );
+  const [checks, setChecks] = useState(rule?.checks.join("\n") ?? "");
+
+  const conditions = (push: Partial<PolicyRule["conditions"]> = {}) => ({
+    push_branches: splitList(branches),
+    message_targets: splitList(targets),
+    delete_paths: splitList(paths),
+    spend_per_action: spend.trim() === "" ? null : Number(spend),
+    ...push,
+  });
+
+  const field = (
+    label: string,
+    value: string,
+    set: (v: string) => void,
+    placeholder: string,
+    patch: (v: string) => Partial<PolicyRule>,
+  ) => (
+    <label className="space-y-1">
+      <span className="block text-[10px] text-dim">{label}</span>
+      <Input
+        value={value}
+        onChange={(e) => {
+          set(e.target.value);
+          onChange(withRule(p, scope, patch(e.target.value)));
+        }}
+        placeholder={placeholder}
+        className="text-[11px]"
+      />
+    </label>
+  );
+
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {field(
+          tr("推送只允许这些分支", "Push only to these branches"),
+          branches,
+          setBranches,
+          "main, release/*",
+          (v) => ({ conditions: conditions({ push_branches: splitList(v) }) }),
+        )}
+        {field(
+          tr("发消息只允许这些对象", "Message only these targets"),
+          targets,
+          setTargets,
+          tr("群名 / 人名", "group / person"),
+          (v) => ({ conditions: conditions({ message_targets: splitList(v) }) }),
+        )}
+        {field(
+          tr("删除只允许这些路径", "Delete only under these paths"),
+          paths,
+          setPaths,
+          "/tmp/build, target/",
+          (v) => ({ conditions: conditions({ delete_paths: splitList(v) }) }),
+        )}
+        {field(
+          tr("单次花钱上限（美元）", "Spend cap per action (USD)"),
+          spend,
+          setSpend,
+          "10",
+          (v) => ({
+            conditions: conditions({
+              spend_per_action: v.trim() === "" ? null : Number(v),
+            }),
+          }),
+        )}
+        {field(tr("每小时最多自动几次", "At most per hour"), perHour, setPerHour, "3", (v) => ({
+          quota: {
+            per_hour: v.trim() === "" ? null : Number(v),
+            per_day: perDay.trim() === "" ? null : Number(perDay),
+          },
+        }))}
+        {field(tr("每天最多自动几次", "At most per day"), perDay, setPerDay, "10", (v) => ({
+          quota: {
+            per_hour: perHour.trim() === "" ? null : Number(perHour),
+            per_day: v.trim() === "" ? null : Number(v),
+          },
+        }))}
+      </div>
+      <label className="space-y-1">
+        <span className="block text-[10px] text-dim">
+          {tr("验证命令，一行一条；核对证据时会跑", "Verification commands, one per line")}
+        </span>
+        <Textarea
+          value={checks}
+          onChange={(e) => {
+            setChecks(e.target.value);
+            onChange(
+              withRule(p, scope, {
+                checks: e.target.value
+                  .split("\n")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              }),
+            );
+          }}
+          placeholder="cargo test / bun run check"
+          rows={2}
+          className="text-[11px]"
+        />
+      </label>
+    </div>
   );
 }
 
 function PolicyTable({ policy }: { policy?: Policy }) {
   const name = useSecretaryName();
-  const p = policy ?? emptyPolicy();
+  const incoming = policy ?? emptyPolicy();
+  const [draft, setDraft] = useState<Policy>(incoming);
+  const [scopeSel, setScopeSel] = useState("global");
   const [busy, setBusy] = useState(false);
-  const [focus, setFocus] = useState("global");
   const [details, setDetails] = useState(false);
+  const dirtyRef = useRef(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(incoming);
+  dirtyRef.current = dirty;
 
-  const save = (next: Policy, ok: string) => {
+  // 其他地方（比如助理事件）带来新表时，只在本地没有未保存改动时同步。
+  useEffect(() => {
+    if (!dirtyRef.current) setDraft(policy ?? emptyPolicy());
+  }, [policy]);
+
+  const columns: CharterScope[] = [
+    { kind: "global" },
+    ...draft.rules.filter((r) => r.scope.kind !== "global").map((r) => r.scope),
+  ];
+  const scope: CharterScope = columns.find((s) => scopeKey(s) === scopeSel) ?? { kind: "global" };
+  const rule = ruleOf(draft, scope);
+  const all = [...SAFE_ACTIONS, ...RISKY_ACTIONS];
+
+  const violations: { action: ActionClass; scope: CharterScope }[] = [];
+  for (const r of draft.rules) {
+    for (const a of all) {
+      if (needsCondition(r, a)) violations.push({ action: a, scope: r.scope });
+    }
+  }
+
+  const setCell = (a: ActionClass, v: PolicyVerdict) => {
+    const fallback = inherited(draft, scope, a);
+    const next = setCellValue(draft, scope, a, v === fallback ? undefined : v);
+    setDraft(next);
+  };
+
+  const addProject = (path: string) => {
+    const s: CharterScope = { kind: "project", value: path };
+    setDraft(withRule(draft, s, { label: path }));
+    setScopeSel(scopeKey(s));
+  };
+
+  const save = () => {
+    const cleaned: Policy = {
+      ...draft,
+      rules: draft.rules.filter((r) => r.scope.kind === "global" || hasContent(r)),
+    };
     setBusy(true);
-    saveAssistantPolicy(next)
-      .then(() => toastOk(ok))
+    saveAssistantPolicy(cleaned)
+      .then((saved) => {
+        setDraft(saved);
+        toastOk(tr("授权表已保存", "Permissions saved"));
+      })
       .catch(toastError)
       .finally(() => setBusy(false));
   };
 
-  const columns: CharterScope[] = [
-    { kind: "global" },
-    ...p.rules.filter((r) => r.scope.kind !== "global").map((r) => r.scope),
-  ];
-  const focusScope: CharterScope = columns.find((s) => scopeKey(s) === focus) ?? { kind: "global" };
-  const focusRule = ruleOf(p, focusScope);
-  const all = [...SAFE_ACTIONS, ...RISKY_ACTIONS];
-  const counts = all.reduce(
-    (acc, a) => {
-      const v = ruleOf(p, focusScope)?.overrides[a] ?? inherited(p, focusScope, a);
-      acc[v] += 1;
-      return acc;
-    },
-    { allow: 0, ask: 0, deny: 0 } as Record<PolicyVerdict, number>,
-  );
-
-  const summary: string[] = [];
-  const cond = focusRule?.conditions;
-  if (cond?.push_branches.length)
-    summary.push(`${tr("分支", "branches")} ${cond.push_branches.join(", ")}`);
-  if (cond?.message_targets.length)
-    summary.push(`${tr("对象", "targets")} ${cond.message_targets.join(", ")}`);
-  if (cond?.delete_paths.length)
-    summary.push(`${tr("路径", "paths")} ${cond.delete_paths.join(", ")}`);
-  if (cond?.spend_per_action != null) summary.push(`$${cond.spend_per_action}`);
-  if (focusRule?.quota.per_hour != null) summary.push(`${focusRule.quota.per_hour}/h`);
-  if (focusRule?.quota.per_day != null) summary.push(`${focusRule.quota.per_day}/d`);
-  if (focusRule?.checks.length)
-    summary.push(tr(`${focusRule.checks.length} 条验证`, `${focusRule.checks.length} checks`));
-
-  const cycle = (scope: CharterScope, a: ActionClass) => {
-    const cur = ruleOf(p, scope)?.overrides[a];
-    const fallback = inherited(p, scope, a);
-    const shown = cur ?? fallback;
-    const nextShown: PolicyVerdict = shown === "allow" ? "ask" : shown === "ask" ? "deny" : "allow";
-    const next = nextShown === fallback ? undefined : nextShown;
-    save(setCell(p, scope, a, next), tr("已改这一格", "Cell updated"));
-  };
-
-  const addProject = (path: string) => {
-    const scope: CharterScope = { kind: "project", value: path };
-    setFocus(scopeKey(scope));
-    save(withRule(p, scope, { label: path }), tr("已加一个项目例外", "Project exception added"));
-  };
-
-  const openWindow = (w: {
+  const addWindow = (w: {
     scope: CharterScope;
     actions: ActionClass[];
     until: number;
@@ -582,105 +691,90 @@ function PolicyTable({ policy }: { policy?: Policy }) {
 
   return (
     <div className="mt-1 space-y-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-0">
-          <div className="text-[13px] font-medium">{tr("授权表", "Permissions")}</div>
-          <div className="text-[11px] text-dim">
-            {tr(
-              `${name}能自己决定什么、什么必须问你`,
-              `What ${name} may decide alone and what must come to you`,
-            )}
-          </div>
+      <div>
+        <div className="text-[13px] font-medium">{tr("授权表", "Permissions")}</div>
+        <div className="text-[11px] text-dim">
+          {tr(
+            `${name}能自己决定什么、什么必须问你`,
+            `What ${name} may decide alone and what must come to you`,
+          )}
         </div>
-        <div className="ml-auto">
-          <Counts counts={counts} />
-        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1">
+        {columns.map((s) => {
+          const on = scopeKey(s) === scopeKey(scope);
+          return (
+            <button
+              key={scopeKey(s)}
+              type="button"
+              onClick={() => setScopeSel(scopeKey(s))}
+              title={scopeName(s)}
+              className={`rounded-md px-2.5 py-1 text-[11px] ${
+                on ? "bg-ink/[0.08] font-medium text-ink" : "text-dim hover:text-ink"
+              }`}
+            >
+              {shortName(s)}
+            </button>
+          );
+        })}
+        <AddProject disabled={busy} onAdd={addProject} />
       </div>
 
       <Card className="overflow-hidden p-0">
-        <table className="w-full table-fixed border-collapse">
-          <colgroup>
-            <col />
-            {columns.map((s) => (
-              <col key={scopeKey(s)} className="w-[88px]" />
-            ))}
-          </colgroup>
-          <thead>
-            <tr>
-              <th className="border-b border-edge px-3 py-2 text-left text-[10px] font-medium tracking-wider text-dim/70">
-                {tr("动作", "Action")}
-              </th>
-              {columns.map((s) => {
-                const on = scopeKey(s) === scopeKey(focusScope);
-                return (
-                  <th
-                    key={scopeKey(s)}
-                    className={`border-b border-edge px-0.5 py-1 ${on ? "bg-ink/[0.035]" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setFocus(scopeKey(s))}
-                      title={scopeName(s)}
-                      className={`w-full truncate rounded px-1 py-1 text-[10px] ${
-                        on ? "font-medium text-ink" : "text-dim hover:text-ink"
-                      }`}
-                    >
-                      {shortName(s)}
-                    </button>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            <Group
-              label={tr("仓库里", "In the repo")}
-              note={tr("默认自己决定", "Decided alone by default")}
-              cols={columns.length + 1}
-            />
-            {SAFE_ACTIONS.map((a) => (
-              <Row
-                key={a}
-                a={a}
-                p={p}
-                columns={columns}
-                focusScope={focusScope}
-                busy={busy}
-                onCycle={cycle}
-              />
-            ))}
-            <Group
-              label={tr("对外、收不回的", "Outward-facing")}
-              note={tr(
-                "默认问你；放开要带条件或次数上限",
-                "Asked by default; a grant needs a condition or quota",
-              )}
-              cols={columns.length + 1}
-            />
-            {RISKY_ACTIONS.map((a) => (
-              <Row
-                key={a}
-                a={a}
-                p={p}
-                columns={columns}
-                focusScope={focusScope}
-                busy={busy}
-                onCycle={cycle}
-              />
-            ))}
-          </tbody>
-        </table>
+        <div className="flex items-center justify-between gap-2 border-b border-edge px-3 py-1.5 text-[10px] tracking-wider text-dim/70">
+          <span>{tr("仓库里", "In the repo")}</span>
+          <span>{tr("默认自己决定", "Decided alone by default")}</span>
+        </div>
+        <div className="divide-y divide-edge/60">
+          {SAFE_ACTIONS.map((a) => (
+            <ActionRow key={a} a={a} scope={scope} p={draft} busy={busy} onSet={setCell} />
+          ))}
+        </div>
+        <div className="flex items-center justify-between gap-2 border-y border-edge bg-ink/[0.018] px-3 py-1.5 text-[10px] tracking-wider text-dim/70">
+          <span>{tr("对外、收不回的", "Outward-facing")}</span>
+          <span>
+            {tr(
+              "默认问你；放开要带条件或次数上限",
+              "Asked by default; a grant needs a condition or quota",
+            )}
+          </span>
+        </div>
+        <div className="divide-y divide-edge/60">
+          {RISKY_ACTIONS.map((a) => (
+            <ActionRow key={a} a={a} scope={scope} p={draft} busy={busy} onSet={setCell} />
+          ))}
+        </div>
       </Card>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <AddProject disabled={busy} onAdd={addProject} />
-        <span className="text-[10px] text-dim">
+      <p className="text-[10px] text-dim">
+        {tr(
+          "项目例外只覆盖你改过的格子，没改的继续跟随默认",
+          "A project exception only overrides the cells you changed",
+        )}
+      </p>
+
+      {violations.length > 0 && (
+        <Banner
+          kind="error"
+          action={
+            <Button
+              size="sm"
+              onClick={() => {
+                setScopeSel(scopeKey(violations[0].scope));
+                setDetails(true);
+              }}
+            >
+              {tr("去填条件", "Fix")}
+            </Button>
+          }
+        >
           {tr(
-            "项目例外只覆盖你改过的格子，没改的继续跟随默认",
-            "A project exception only overrides the cells you changed",
+            `「${violations.map((v) => ACTION_CLASS_LABEL[v.action]).join("」「")}」要放开，至少给它一个条件或次数上限`,
+            `A grant for ${violations.map((v) => ACTION_CLASS_LABEL[v.action]).join(", ")} needs at least one condition or quota`,
           )}
-        </span>
-      </div>
+        </Banner>
+      )}
 
       <div>
         <button
@@ -693,150 +787,69 @@ function PolicyTable({ policy }: { policy?: Policy }) {
             className={`shrink-0 text-dim transition-transform ${details ? "rotate-90" : ""}`}
           />
           <span className="shrink-0 text-[11px] font-medium">
-            {tr("细则", "Details")} · {shortName(focusScope)}
+            {tr("条件与验证", "Conditions & checks")} · {shortName(scope)}
           </span>
           <span className="min-w-0 flex-1 truncate text-[10px] text-dim">
-            {summary.length ? summary.join(" · ") : tr("没有额外条件", "No extra conditions")}
+            {tr(
+              "条件对上才自己动手，对不上就回来问你",
+              "A grant only applies when its conditions match",
+            )}
           </span>
         </button>
         <Collapse open={details}>
           <div className="mt-2">
-            <RuleDetails
-              key={scopeKey(focusScope)}
-              p={p}
-              scope={focusScope}
-              rule={focusRule}
-              busy={busy}
-              onSave={save}
+            <DetailFields
+              key={scopeKey(scope)}
+              p={draft}
+              scope={scope}
+              rule={rule}
+              onChange={setDraft}
             />
           </div>
         </Collapse>
       </div>
 
-      <WindowsBox p={p} scope={focusScope} busy={busy} onOpen={openWindow} onClose={closeWindow} />
+      <div className="flex items-center justify-end gap-2">
+        {dirty && (
+          <span className="text-[10px] text-dim">{tr("有未保存的改动", "Unsaved changes")}</span>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy || !dirty}
+          onClick={() => setDraft(incoming)}
+        >
+          {tr("撤销", "Discard")}
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busy || !dirty || violations.length > 0}
+          onClick={save}
+        >
+          {tr("保存", "Save")}
+        </Button>
+      </div>
+
+      <WindowsBox
+        windows={incoming.windows}
+        scope={scope}
+        busy={busy}
+        onOpen={addWindow}
+        onClose={closeWindow}
+      />
     </div>
   );
 }
 
-function RuleDetails({
-  p,
-  scope,
-  rule,
-  busy,
-  onSave,
-}: {
-  p: Policy;
-  scope: CharterScope;
-  rule?: PolicyRule;
-  busy: boolean;
-  onSave: (next: Policy, ok: string) => void;
-}) {
-  const [branches, setBranches] = useState(rule?.conditions.push_branches.join(", ") ?? "");
-  const [targets, setTargets] = useState(rule?.conditions.message_targets.join(", ") ?? "");
-  const [paths, setPaths] = useState(rule?.conditions.delete_paths.join(", ") ?? "");
-  const [spend, setSpend] = useState(
-    rule?.conditions.spend_per_action == null ? "" : String(rule.conditions.spend_per_action),
-  );
-  const [perHour, setPerHour] = useState(
-    rule?.quota.per_hour == null ? "" : String(rule.quota.per_hour),
-  );
-  const [perDay, setPerDay] = useState(
-    rule?.quota.per_day == null ? "" : String(rule.quota.per_day),
-  );
-  const [checks, setChecks] = useState(rule?.checks.join("\n") ?? "");
-
-  const apply = () => {
-    const next = withRule(p, scope, {
-      conditions: {
-        push_branches: splitList(branches),
-        message_targets: splitList(targets),
-        delete_paths: splitList(paths),
-        spend_per_action: spend.trim() === "" ? null : Number(spend),
-      },
-      quota: {
-        per_hour: perHour.trim() === "" ? null : Number(perHour),
-        per_day: perDay.trim() === "" ? null : Number(perDay),
-      },
-      checks: checks
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean),
-    });
-    onSave(next, tr("细节已保存", "Details saved"));
-  };
-
-  const field = (label: string, value: string, set: (v: string) => void, placeholder: string) => (
-    <label className="space-y-1">
-      <span className="block text-[10px] text-dim">{label}</span>
-      <Input
-        value={value}
-        onChange={(e) => set(e.target.value)}
-        placeholder={placeholder}
-        className="text-[11px]"
-      />
-    </label>
-  );
-
-  return (
-    <Card className="space-y-2 p-2.5">
-      <div className="grid gap-2 sm:grid-cols-2">
-        {field(
-          tr("推送只允许这些分支", "Push only to these branches"),
-          branches,
-          setBranches,
-          "main, release/*",
-        )}
-        {field(
-          tr("发消息只允许这些对象", "Message only these targets"),
-          targets,
-          setTargets,
-          tr("群名 / 人名", "group / person"),
-        )}
-        {field(
-          tr("删除只允许这些路径", "Delete only under these paths"),
-          paths,
-          setPaths,
-          "/tmp/build, target/",
-        )}
-        {field(tr("单次花钱上限（美元）", "Spend cap per action (USD)"), spend, setSpend, "10")}
-        {field(tr("每小时最多自动几次", "At most per hour"), perHour, setPerHour, "3")}
-        {field(tr("每天最多自动几次", "At most per day"), perDay, setPerDay, "10")}
-      </div>
-      <label className="space-y-1">
-        <span className="block text-[10px] text-dim">
-          {tr("验证命令，一行一条；核对证据时会跑", "Verification commands, one per line")}
-        </span>
-        <Textarea
-          value={checks}
-          onChange={(e) => setChecks(e.target.value)}
-          placeholder="cargo test / bun run check"
-          rows={2}
-          className="text-[11px]"
-        />
-      </label>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] text-dim">
-          {tr(
-            "条件对上才自己动手，对不上就回来问你",
-            "A grant only applies when its conditions match",
-          )}
-        </span>
-        <Button size="sm" disabled={busy} onClick={apply}>
-          {tr("保存细则", "Save details")}
-        </Button>
-      </div>
-    </Card>
-  );
-}
-
 function WindowsBox({
-  p,
+  windows,
   scope,
   busy,
   onOpen,
   onClose,
 }: {
-  p: Policy;
+  windows: Policy["windows"];
   scope: CharterScope;
   busy: boolean;
   onOpen: (w: { scope: CharterScope; actions: ActionClass[]; until: number; note: string }) => void;
@@ -902,9 +915,9 @@ function WindowsBox({
         </Button>
         <span className="text-[10px] text-dim">{shortName(scope)}</span>
       </div>
-      {p.windows.length > 0 && (
+      {windows.length > 0 && (
         <div className="space-y-1 border-t border-edge pt-2">
-          {p.windows.map((w) => (
+          {windows.map((w) => (
             <div key={w.id} className="flex flex-wrap items-center gap-2 text-[11px]">
               <Badge tone="orange">{w.actions.map((a) => ACTION_CLASS_LABEL[a]).join("、")}</Badge>
               <span className="text-dim">{scopeName(w.scope)}</span>
