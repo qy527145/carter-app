@@ -49,8 +49,12 @@ const MAX_ATTEMPTS: u32 = 3;
 const BACKOFF_MS: [u64; 2] = [800, 2_000];
 /// 额度花光、正文为空的时候模型就是这么回的 —— 单独拿出来判，好让调用方放大重问。
 const EMPTY_ANSWER: &str = "模型没有给出回答";
-/// 已有工单最多列多少张给评估看（最近的）。
-const MAX_TICKETS_IN_PROMPT: usize = 20;
+/// 已有工单最多列几张给评估挑。粗筛按结构与内容打分，把二十来张压到这几张；
+/// 列得少，每一张的证据就能写得全 —— 判断「这是不是它的后续」靠的是那张单现在
+/// 在做什么，不是它的开单事件。
+const MAX_CANDIDATES: usize = 5;
+/// 一张候选的正文截多长（字符）。工单的任务说明可能很长，评估只要认得出是哪件事。
+const MAX_EVIDENCE_CHARS: usize = 180;
 /// 「最近处理过的事件」回头看多久：24 小时。再久就不该按重复处理 —— 同一句话隔一天
 /// 又说一遍，那是新的事。
 pub const RECAP_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
@@ -69,12 +73,19 @@ const SYSTEM: &str = "\
 3. 对照每一条启用的规则，确认三件事：事件针对的确实是规则说的那种对象；确实需要有人去做一件具体的事；\
 要做的方向已经确定，不需要先替用户做设计或产品决定。
 4. 三件事都成立、且恰好一条规则覆盖它，才接单。拿不准就忽略 —— 不要为了凑数接单，也不要追问用户。
-5. 事件明确指向下面「已有工单」里的某一张（同一个 PR、同一个问题、那张工单的后续），就送进那张工单（attach），\
-不要为同一件事再开一张。只是主题相近不算明确指向。这个名单里包括已叫停的工单：\
-同一来源又出现明确相关的事件时，用 attach 把那张叫停的工单唤醒，不要另开一张。\
+5. 事件明确属于下面「已有工单」里某一张**正在交付的东西**（同一个 PR / issue、同一份文件、\
+那张工单的后续），就送进那张工单（attach），不要为同一件事再开一张。判断标准是**交付物**，不是话题：\
+同一个群、同一个人、同一个主题，都不算。\
+同一份交付物又出了新情况、或者对它有新的要求 → attach；要做的是另一件独立的事 → accept 开新单。\
+原理很简单：attach 只能把事件排进那张单的待办，不会改写它的验收标准；把一件独立的事塞进去，\
+执行者会按旧标准收工，汇报里说「做完了」，而这件事根本没被检查过 —— 比重复开单更难发现。\
+6. attach 不会打断正在跑的那一轮：事件排进待办，要等这张单下一次开工才看得到。\
+所以同一份交付物上的**急事**（现在就得停手处理的），如果那张单正忙，attach 等于压后，\
+可以把「先停下手里的事」写进 task；但那仍然是 attach，不是新单。\
+叫停的工单同样可以 attach 唤醒：同一来源的相关事件会把它叫回来，相关就 attach，别另开。\
 已完成 / 无需处理的是终态：**另一条**消息按新单处理 —— 该做就 accept 开一张新的；\
 同一条消息的重报仍然按第 2 步算重复。
-6. 一批事件最多开一张工单。几行说的是同一件事，合起来算一件。
+7. 一批事件最多开一张工单。几行说的是同一件事，合起来算一件。
 
 只回一个 JSON 对象，不要代码块、不要解释：
 {\"decision\": \"accept\" | \"attach\" | \"duplicate\" | \"ignore\",
@@ -175,39 +186,180 @@ pub fn recent_tickets(state: &State) -> Vec<&Ticket> {
     recent
 }
 
+/// 一张候选工单，以及它为什么进候选。
+///
+/// `signals` 是给模型看的**证据**，不是评分本身：模型要知道「凭什么把这两件事放一起」，
+/// 才能判断这是同一份交付物的后续，还是只是撞了词。
+pub struct Candidate<'a> {
+    pub ticket: &'a Ticket,
+    pub score: u32,
+    pub signals: Vec<&'static str>,
+}
+
+/// 粗筛：从在途工单里挑出最可能与这批事件相关的几张。
+///
+/// 纯确定性、零成本。打分的每一项都来自已经存在的字段（观察源 id、八段格式里的
+/// 发送者 / 会话、工单正文），不调模型、不读盘。分高的排前面；分都是 0 时按
+/// `updated_at` 补齐最近几张 —— 宁可多列一张给模型排除，也不要让它因为候选为空
+/// 只能另开。
+pub fn candidates<'a>(state: &'a State, source_id: &str, events: &[String]) -> Vec<Candidate<'a>> {
+    let lines: Vec<&str> = events.iter().map(String::as_str).collect();
+    let new_text = events.join("\n");
+    let mut out: Vec<Candidate<'a>> = live_tickets(state)
+        .into_iter()
+        .map(|t| {
+            let mut score = 0;
+            let mut signals = Vec::new();
+            if !source_id.is_empty() && t.source_id == source_id {
+                score += 6;
+                signals.push("同一观察源");
+            }
+            // 它自己说过在等这个来源 / 等的东西：这是最强的一条证据。
+            if let Some(w) = &t.wait
+                && w.source_id == source_id
+                && (w.keywords.is_empty()
+                    || w.keywords.iter().any(|k| {
+                        lines
+                            .iter()
+                            .any(|l| l.to_lowercase().contains(&k.to_lowercase()))
+                    }))
+            {
+                score += 8;
+                signals.push("这张单在等这条");
+            }
+            // 同一发送者 / 同一会话：八段格式里现成的字段，与开单事件比。
+            if let Some(first) = t.events.first()
+                && shares_field(first, &new_text, 6)
+            {
+                score += 4;
+                signals.push("同一发送者");
+            }
+            if let Some(first) = t.events.first()
+                && shares_field(first, &new_text, 7)
+            {
+                score += 4;
+                signals.push("同一会话");
+            }
+            // 内容相近：拿标题与任务说明比新事件，防止「同来源但完全另一件事」被顶上来。
+            let own = format!("{} {}", t.title, t.task);
+            if lines.iter().any(|l| contains_most(&own, l)) {
+                score += 3;
+                signals.push("内容相近");
+            }
+            Candidate {
+                ticket: t,
+                score,
+                signals,
+            }
+        })
+        .collect();
+    out.sort_by_key(|c| {
+        (
+            std::cmp::Reverse(c.score),
+            std::cmp::Reverse(c.ticket.updated_at),
+        )
+    });
+    out.truncate(MAX_CANDIDATES);
+    out
+}
+
+/// 两条八段格式的行在某一段上取值相同。取不到就不算 —— 缺字段不是「相同」。
+fn shares_field(a: &str, b: &str, idx: usize) -> bool {
+    let at = |s: &str| -> Option<String> {
+        s.split('|')
+            .nth(idx)
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .map(str::to_string)
+    };
+    let Some(x) = at(a) else {
+        return false;
+    };
+    // 新事件可能是一批行，逐行比。
+    b.lines().filter_map(at).any(|y| y == x)
+}
+
+/// `needle` 的大部分字（按相邻两字的组合）都出现在 `hay` 里。
+///
+/// 中文没有空格可切，按字符二元组比是最便宜的近似：短句「导出改成 CSV」会被整句
+/// 认出来，凑巧撞几个常用字不会。
+fn contains_most(hay: &str, needle: &str) -> bool {
+    use std::collections::HashSet;
+    let grams = |s: &str| -> HashSet<(char, char)> {
+        let chars: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
+        chars.windows(2).map(|w| (w[0], w[1])).collect()
+    };
+    let hay = grams(hay);
+    let needle = grams(needle);
+    // 两三个字的一句话凑不出有意义的二元组，任何两条都能撞上 —— 不参与打分。
+    if needle.len() < 2 {
+        return false;
+    }
+    let hit = needle.iter().filter(|g| hay.contains(g)).count();
+    hit * 2 >= needle.len() // 一半以上
+}
+
+/// 一行证据：换行压成空格，超长截断。工单正文可能很长，模型只要认得出是哪件事。
+fn evidence(s: &str) -> String {
+    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= MAX_EVIDENCE_CHARS {
+        return one;
+    }
+    let cut: String = one.chars().take(MAX_EVIDENCE_CHARS).collect();
+    format!("{cut}…")
+}
+
 /// 拼评估的用户消息：规则、已有工单、最近处理过的事件、事件。
-pub fn prompt(settings: &Settings, state: &State, source_name: &str, events: &[String]) -> String {
+pub fn prompt(
+    settings: &Settings,
+    state: &State,
+    source_id: &str,
+    source_name: &str,
+    events: &[String],
+) -> String {
     let mut s = String::new();
     s.push_str("## 启用的接单规则\n\n");
     for r in settings.enabled_rules() {
         s.push_str(&format!("- {}：{}\n", r.name.trim(), r.instruction.trim()));
     }
 
-    s.push_str("\n## 已有工单\n\n");
+    s.push_str("\n## 已有工单（按与这批事件的相关程度排序；做的是同一份交付物就 attach）\n\n");
     // 只列还能被唤醒的：已完成 / 无需处理是终态，列出来模型就会把新事件送进去 ——
     // 而那张工单不会再跑任何东西，事件等于没发生。叫停的不一样：同一来源的相关
     // 事件应当把它唤醒（见 `TicketStatus::terminal`）。
-    let live = live_tickets(state);
-    if live.is_empty() {
+    let cands = candidates(state, source_id, events);
+    if cands.is_empty() {
         s.push_str("（没有）\n");
     }
-    for t in live.into_iter().take(MAX_TICKETS_IN_PROMPT) {
-        let first = t.events.first().map(String::as_str).unwrap_or("");
-        // 叫停的单单独提醒一句：只看状态标签，模型容易把它当成已结束而另开一张。
-        let hint = if t.status == TicketStatus::Stopped {
-            "（已叫停；同一来源的相关事件会唤醒它，相关就 attach，别另开）"
+    for c in cands {
+        let t = c.ticket;
+        let signals = if c.signals.is_empty() {
+            String::new()
         } else {
-            ""
+            format!("  相关：{}", c.signals.join("、"))
         };
         s.push_str(&format!(
-            "- #{} {}（{}，来源：{}）开单事件：{}{}\n",
+            "- #{} {}（{}，来源：{}）{signals}\n",
             t.number,
             t.title,
             t.status.label(),
-            t.source_name,
-            first,
-            hint
+            t.source_name
         ));
+        s.push_str(&format!("  任务：{}\n", evidence(&t.task)));
+        // 最新一条比起开单事件更能说明它现在做到哪了。
+        if let Some(last) = t.events.last() {
+            s.push_str(&format!("  最新一条：{}\n", evidence(last)));
+        }
+        if let Some(sum) = t.summary.as_deref().filter(|x| !x.trim().is_empty()) {
+            s.push_str(&format!("  上次汇报：{}\n", evidence(sum)));
+        }
+        if let Some(w) = &t.wait {
+            s.push_str(&format!("  在等：{}\n", evidence(&w.note)));
+        }
+        // 叫停的单单独提醒一句：只看状态标签，模型容易把它当成已结束而另开一张。
+        if t.status == TicketStatus::Stopped {
+            s.push_str("  （已叫停；同一来源的相关事件会唤醒它，相关就 attach，别另开）\n");
+        }
     }
 
     s.push_str("\n## 最近处理过的事件（最近 24 小时开过单的；同一条消息的重报不要开新单）\n\n");
@@ -250,6 +402,24 @@ fn nonempty(v: &Option<String>) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+/// 把这次 attach 带进来的要求补进工单的验收标准。
+///
+/// 不补的话，执行者按开单时那份标准收工 —— 汇报里写着「做完了」，而这次的要求
+/// 根本没被检查过。这比重复开一张单更难发现：重复至少还看得见。
+///
+/// 空的、已经存在的都不加。返回是否真的补了一条。
+pub fn extend_acceptance(ticket: &mut Ticket, task: &str) -> bool {
+    let task = task.trim();
+    if task.is_empty() {
+        return false;
+    }
+    if ticket.acceptance.iter().any(|a| a.trim() == task) {
+        return false;
+    }
+    ticket.acceptance.push(task.to_string());
+    true
 }
 
 /// 把模型的回答落成一个能执行的决定。说不通的一律降成忽略，并写明为什么。
@@ -443,8 +613,8 @@ fn decision_format() -> ResponseFormat {
             "properties": {
                 "decision": {
                     "type": "string",
-                    "enum": ["accept", "attach", "ignore"],
-                    "description": "accept=开新工单，attach=送进已有工单，ignore=不处理"
+                    "enum": ["accept", "attach", "duplicate", "ignore"],
+                    "description": "accept=开新工单，attach=送进已有工单，duplicate=同一条消息重报，ignore=不处理"
                 },
                 "rule": {
                     "type": ["string", "null"],
@@ -567,7 +737,7 @@ async fn stream_text_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assistant::{Rule, Settings, State, TicketStatus};
+    use crate::assistant::{Rule, Settings, State, TicketStatus, Wait};
 
     fn settings() -> Settings {
         Settings {
@@ -722,7 +892,13 @@ mod tests {
     #[test]
     fn the_prompt_lists_only_what_may_be_used() {
         let (mut st, id) = state_with_ticket();
-        let p = prompt(&settings(), &st, "GitHub", &["CI failed on main".into()]);
+        let p = prompt(
+            &settings(),
+            &st,
+            "src_1",
+            "GitHub",
+            &["CI failed on main".into()],
+        );
         assert!(p.contains("修 CI：主干 CI 挂了就修"));
         assert!(!p.contains("停用"));
         assert!(p.contains("#1 修主干 CI"));
@@ -730,7 +906,7 @@ mod tests {
 
         // 叫停的还要列出来，并且带一句「相关就 attach，别另开」。
         st.ticket_mut(&id).unwrap().status = TicketStatus::Stopped;
-        let p = prompt(&settings(), &st, "GitHub", &["x".into()]);
+        let p = prompt(&settings(), &st, "src_1", "GitHub", &["x".into()]);
         assert!(p.contains("#1"), "叫停的可以被唤醒，应当列出来：{p}");
         assert!(p.contains("别另开"), "{p}");
 
@@ -738,7 +914,7 @@ mod tests {
         // 但它们要进「最近处理过的事件」—— 同一件事换个文本再报上来时要认得出是重复。
         for ended in [TicketStatus::Done, TicketStatus::Dropped] {
             st.ticket_mut(&id).unwrap().status = ended;
-            let p = prompt(&settings(), &st, "GitHub", &["x".into()]);
+            let p = prompt(&settings(), &st, "src_1", "GitHub", &["x".into()]);
             let live_part = p.split("## 最近处理过的事件").next().unwrap();
             assert!(!live_part.contains("#1"), "{ended:?} 不该进已有工单：{p}");
             assert!(
@@ -746,6 +922,98 @@ mod tests {
                 "{ended:?} 要进「最近处理过的事件」，用来挡重报：{p}"
             );
         }
+    }
+
+    /// 候选按证据排序：同一观察源、在等这条、同一会话的排前面。
+    /// 这不是判断，只是把二十来张压到几张，让模型在少数几张里把证据看全。
+    #[test]
+    fn candidates_rank_by_source_and_waiting() {
+        let mut st = State::default();
+        let src = crate::assistant::tests::source();
+        let same = st.open_ticket(
+            &src,
+            "修 CI",
+            "修主干 CI",
+            "修 CI",
+            vec!["CI failed on main".into()],
+        );
+        let mut other = src.clone();
+        other.id = "src_2".into();
+        other.name = "另一个来源".into();
+        let elsewhere = st.open_ticket(
+            &other,
+            "改文档",
+            "改 README",
+            "改 README",
+            vec!["文档过期了".into()],
+        );
+
+        // 同一来源的那张排前面。
+        let c = candidates(&st, "src_1", &["CI failed on main".into()]);
+        assert_eq!(c[0].ticket.id, same, "同一来源应当排第一");
+        assert!(c[0].signals.contains(&"同一观察源"), "{:?}", c[0].signals);
+        assert!(
+            c.iter().any(|x| x.ticket.id == elsewhere),
+            "另一张也该列出来"
+        );
+
+        // 另一张说它在等这个来源：最强的信号，应当把它顶到第一。
+        st.ticket_mut(&elsewhere).unwrap().wait = Some(Wait {
+            source_id: "src_1".into(),
+            keywords: Vec::new(),
+            until: 0,
+            note: "等对方的答复".into(),
+            probe: None,
+            probe_state: None,
+        });
+        let c = candidates(&st, "src_1", &["随便一行".into()]);
+        assert_eq!(c[0].ticket.id, elsewhere, "在等这条的应当排第一");
+        assert!(
+            c[0].signals.contains(&"这张单在等这条"),
+            "{:?}",
+            c[0].signals
+        );
+    }
+
+    /// 只列开单事件等于让模型看这张单的出生证明。候选里要写它现在在做什么。
+    #[test]
+    fn the_prompt_shows_what_the_ticket_is_doing_now() {
+        let (mut st, id) = state_with_ticket();
+        {
+            let t = st.ticket_mut(&id).unwrap();
+            t.task = "看日志把主干修绿".into();
+            t.events.push("CI failed again on main".into());
+            t.summary = Some("已定位到一个 flaky 用例".into());
+            t.wait = Some(Wait {
+                source_id: "src_1".into(),
+                keywords: vec!["张三".into()],
+                until: 0,
+                note: "等张三确认能不能跳过".into(),
+                probe: None,
+                probe_state: None,
+            });
+        }
+        let p = prompt(&settings(), &st, "src_1", "GitHub", &["x".into()]);
+        assert!(p.contains("任务：看日志把主干修绿"), "{p}");
+        assert!(p.contains("最新一条：CI failed again on main"), "{p}");
+        assert!(p.contains("上次汇报：已定位到一个 flaky 用例"), "{p}");
+        assert!(p.contains("在等：等张三确认能不能跳过"), "{p}");
+    }
+
+    /// attach 带进来的要求要进验收标准，否则执行者按旧标准收工，新要求没人验。
+    #[test]
+    fn an_attach_extends_the_acceptance() {
+        let (st, id) = state_with_ticket();
+        let mut t = st.ticket(&id).unwrap().clone();
+        assert!(t.acceptance.is_empty());
+        assert!(extend_acceptance(&mut t, "顺便把列顺序也调一下"));
+        assert_eq!(t.acceptance, vec!["顺便把列顺序也调一下"]);
+        assert!(
+            !extend_acceptance(&mut t, "顺便把列顺序也调一下"),
+            "同一句不重加"
+        );
+        assert!(!extend_acceptance(&mut t, "   "), "空的跳过");
+        assert_eq!(t.acceptance.len(), 1);
     }
 
     /// 「最近处理过的事件」只看一天以内：隔了一天又说一遍的话，那是新的事。
@@ -758,7 +1026,7 @@ mod tests {
             t.created_at = old;
             t.updated_at = old;
         }
-        let p = prompt(&settings(), &st, "GitHub", &["x".into()]);
+        let p = prompt(&settings(), &st, "src_1", "GitHub", &["x".into()]);
         let recap = p.split("## 最近处理过的事件").nth(1).unwrap_or("");
         assert!(!recap.contains("#1"), "超过一天的工单不该进重报比对：{p}");
     }
@@ -1079,6 +1347,7 @@ mod live {
         let hit = prompt(
             &settings,
             &state,
+            "ci",
             "主干 CI",
             &["CI 失败 #812 fix: 调整解析器 (main)".into()],
         );
@@ -1092,6 +1361,7 @@ mod live {
         let noise = prompt(
             &settings,
             &state,
+            "ci",
             "主干 CI",
             &["CI 成功 #813 docs: 改错字 (main)".into()],
         );

@@ -126,6 +126,8 @@ impl Config {
 pub struct Context<'a> {
     pub settings: &'a Settings,
     pub state: &'a State,
+    /// 来源 id：给候选排序用（同一观察源的工单更可能是这件事的后续）。
+    pub source_id: &'a str,
     pub source_name: &'a str,
     pub events: &'a [String],
 }
@@ -193,6 +195,7 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
     let ctx = Context {
         settings: &settings,
         state: &state,
+        source_id: "src_1",
         source_name: "连接测试",
         events: &events,
     };
@@ -238,7 +241,7 @@ fn request_body(cfg: &Config, ctx: &Context<'_>) -> Value {
     json!({
         "model": cfg.model,
         // 规则、已有工单与事件原文。Jev 的 input 是「事实」，问题在 questions 里。
-        "input": eval::prompt(ctx.settings, ctx.state, ctx.source_name, ctx.events),
+        "input": eval::prompt(ctx.settings, ctx.state, ctx.source_id, ctx.source_name, ctx.events),
         "questions": questions(ctx),
     })
 }
@@ -766,6 +769,7 @@ mod tests {
             &Context {
                 settings: &s,
                 state: &st,
+                source_id: "src_1",
                 source_name: "CI",
                 events: &ev,
             },
@@ -803,6 +807,7 @@ mod tests {
         let ctx = Context {
             settings: &s,
             state: &st,
+            source_id: "src_1",
             source_name: "CI",
             events: &ev,
         };
@@ -872,6 +877,7 @@ mod tests {
         let ctx = Context {
             settings: &s,
             state: &st,
+            source_id: "src_1",
             source_name: "CI",
             events: &ev,
         };
@@ -907,6 +913,7 @@ mod tests {
         let ctx = Context {
             settings: &s,
             state: &st,
+            source_id: "src_1",
             source_name: "CI",
             events: &ev,
         };

@@ -233,6 +233,20 @@ pub async fn assess(shell: &Arc<AppShell>, source: &Source, events: Vec<String>)
                 d.verdict = Verdict::Attach;
                 d.reason = reason;
                 d.ticket_id = Some(ticket_id.clone());
+                // 这次带来的要求同时进验收标准：执行者收工前要对着它检查。
+                // 不补的话，它会按开单时那份标准收工，而这件事根本没被验过。
+                if !task.trim().is_empty() {
+                    let added = shell
+                        .assistant
+                        .with(|s| {
+                            s.ticket_mut(&ticket_id)
+                                .is_some_and(|t| eval::extend_acceptance(t, &task))
+                        })
+                        .unwrap_or(false);
+                    if added {
+                        changed(shell);
+                    }
+                }
             } else {
                 d.reason = format!("要送进去的那张工单已经结束，事件没有送达 —— {reason}");
             }
@@ -283,7 +297,7 @@ async fn ask(
 ) -> Result<eval::Raw, String> {
     match settings.judge_engine {
         JudgeEngine::Llm => {
-            let prompt = eval::prompt(settings, state, &source.name, events);
+            let prompt = eval::prompt(settings, state, &source.id, &source.name, events);
             let config = shell.config.load_full();
             let (provider, model) = eval::resolve(&config, settings)?;
             // 关思考与结构化输出都按线协议分叉，这里把渠道种类带上。
@@ -297,6 +311,7 @@ async fn ask(
             let ctx = crate::assistant::decision::Context {
                 settings,
                 state,
+                source_id: &source.id,
                 source_name: &source.name,
                 events,
             };
