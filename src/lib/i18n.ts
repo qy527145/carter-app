@@ -1355,8 +1355,8 @@ const DICT: Record<string, readonly [string, string]> = {
   "tools.empty": ["没有可用的内置工具。", "No built-in tools available."],
   "cua.title": ["电脑操作", "Computer use"],
   "cua.intro": [
-    "允许之后，模型可以看这些窗口、读控件树、点击与输入。没列出来的、或被关掉的一律拒绝。",
-    "Once allowed, the model can read these windows, click and type in them. Anything not listed, or switched off, is denied.",
+    "授权按程序走，不按窗口：同一个程序开几个窗口只占一行，关掉窗口也不影响。没列出来的、或被关掉的一律拒绝。",
+    "Permission follows the application, not the window: several windows of one program share a row, and closing a window keeps it. Anything not listed, or switched off, is denied.",
   ],
   "cua.unsupported": [
     "当前平台不支持电脑操作。",
@@ -1365,6 +1365,8 @@ const DICT: Record<string, readonly [string, string]> = {
   "cua.empty": ["当前没有可操作的窗口。", "No operable windows right now."],
   "cua.allowed": ["已允许", "Allowed"],
   "cua.denied": ["已拒绝", "Denied"],
+  "cua.allowedCount": ["已允许 {n} / {total}", "{n} of {total} allowed"],
+  "cua.windows": ["{n} 个窗口", "{n} windows"],
   "cua.refresh": ["刷新窗口列表", "Refresh windows"],
   "cua.path": ["授权表", "Grants file"],
   "scenes.step.scene": ["指定模型", "Pinned model"],

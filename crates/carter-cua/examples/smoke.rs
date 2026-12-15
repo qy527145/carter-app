@@ -30,7 +30,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let list = apps["apps"].as_array().cloned().unwrap_or_default();
     println!("可见窗口 {} 个", list.len());
     for app in list.iter().take(10) {
-        println!("  {} | {} | pid {}", app["id"], app["name"], app["pid"]);
+        println!(
+            "  {} | {} | pid {} | {}",
+            app["id"], app["name"], app["pid"], app["identity"]
+        );
     }
 
     let target = std::env::args().nth(1).or_else(|| {

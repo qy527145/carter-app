@@ -141,6 +141,15 @@ pub trait CuaDriver: Send + Sync + 'static {
     /// 执行一个动作。参数已经过契约层的改写（元素 id 换成序号、坐标已归一）。
     /// 失败必须返回 [`CuaError`]，**不允许 panic**。
     async fn dispatch(&self, action: &str, args: Value) -> CuaResult<Value>;
+
+    /// 一个窗口对应的**稳定身份**：Windows 上是可执行文件路径，macOS 上是
+    /// bundle id。授权按它记账，**不按窗口句柄** —— 句柄会被系统回收再分配给
+    /// 别的窗口，按句柄存下来的「允许」过一会儿就会指向另一个程序。
+    ///
+    /// 返回 `None` 时契约层退回用窗口 id 当身份（只有不支持这一点的驱动会这样）。
+    async fn app_identity(&self, _app: &str) -> Option<String> {
+        None
+    }
 }
 
 /// 单槽位注册表。

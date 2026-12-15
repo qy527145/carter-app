@@ -30,7 +30,10 @@ pub struct Status {
 
 #[derive(Debug, Serialize)]
 pub struct App {
+    /// 窗口句柄。**只用来此刻定位这个窗口**，不要拿来当授权的键。
     pub id: String,
+    /// 稳定身份（可执行文件路径 / bundle id）。授权按它记账。
+    pub identity: String,
     pub name: String,
     pub pid: u32,
 }
@@ -83,6 +86,7 @@ pub async fn apps() -> Result<Vec<App>, String> {
             list.iter()
                 .map(|a| App {
                     id: a["id"].as_str().unwrap_or_default().to_string(),
+                    identity: a["identity"].as_str().unwrap_or_default().to_string(),
                     name: a["name"].as_str().unwrap_or_default().to_string(),
                     pid: a["pid"].as_u64().unwrap_or(0) as u32,
                 })

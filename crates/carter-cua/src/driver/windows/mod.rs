@@ -15,11 +15,15 @@
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
+use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
     DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HGDIOBJ, ReleaseDC, SRCCOPY,
     SelectObject,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -111,6 +115,13 @@ impl Default for WindowsDriver {
 impl CuaDriver for WindowsDriver {
     fn capabilities(&self) -> Capabilities {
         self.caps.clone()
+    }
+
+    async fn app_identity(&self, app: &str) -> Option<String> {
+        let hwnd = hwnd_from(app).ok()?;
+        let mut pid: u32 = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        process_path(pid)
     }
 
     async fn dispatch(&self, action: &str, args: Value) -> CuaResult<Value> {
@@ -333,10 +344,34 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let acc = &mut *(lparam.0 as *mut Vec<Value>);
         acc.push(json!({
             "id": hwnd_id(hwnd),
+            // 稳定身份：授权按它记账，不按 id（句柄会被系统回收再分配）
+            "identity": process_path(pid).unwrap_or_default(),
             "name": title,
             "pid": pid,
         }));
         BOOL(1)
+    }
+}
+
+/// 进程的可执行文件路径。拿不到时返回 `None`（权限不足、进程已退出），
+/// 契约层会退回用窗口 id 当身份。
+fn process_path(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(handle);
+        ok.ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
 }
 

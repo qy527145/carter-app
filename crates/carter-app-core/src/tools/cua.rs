@@ -45,6 +45,20 @@ impl CuaTool {
             cua: Arc::new(Cua::new(driver::platform_driver(), grants, admission)),
         }
     }
+
+    /// 只用来在设置页列出说明与参数。
+    ///
+    /// 截图准入不影响描述与 schema，所以给 `image_capable`；授权表用内存里那份 ——
+    /// 这个实例永远不会真的派发动作。
+    pub fn for_display() -> Self {
+        Self {
+            cua: Arc::new(Cua::new(
+                driver::platform_driver(),
+                GrantStore::in_memory(),
+                Admission::image_capable(),
+            )),
+        }
+    }
 }
 
 #[async_trait]

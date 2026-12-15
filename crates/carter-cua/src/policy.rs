@@ -134,20 +134,28 @@ impl Cua {
 
         let app = args.get("app").and_then(Value::as_str).map(str::to_owned);
 
-        // 关卡 2：应用授权
+        // 关卡 2：应用授权。
+        //
+        // 按**稳定身份**记账，不按窗口句柄：句柄会被系统回收再分配给别的窗口，
+        // 用句柄当键的话，「允许」会在某个时刻悄悄指向另一个程序。
         if spec.app_scoped {
             let Some(app) = app.as_deref() else {
                 return Err(CuaError::invalid_args("缺少 app"));
             };
+            let identity = self
+                .driver
+                .app_identity(app)
+                .await
+                .unwrap_or_else(|| app.to_string());
             let allowed = self
                 .grants
                 .lock()
-                .map(|g| g.is_allowed(app))
+                .map(|g| g.is_allowed(&identity))
                 .unwrap_or(false);
             if !allowed {
                 return Err(CuaError::new(
                     ErrorCode::AppAccessDenied,
-                    format!("应用 {app} 尚未授权（默认拒绝）"),
+                    format!("{identity} 尚未授权（默认拒绝）"),
                 ));
             }
         }

@@ -90,6 +90,21 @@ pub(crate) fn list_tools(shell: State<'_, Arc<AppShell>>, cwd: Option<String>) -
         });
     }
 
+    // 电脑操作。只在有真驱动的平台上出现 —— macOS / Linux 上挂一个永远报错的
+    // 开关，比不出现更让人困惑。
+    if carter_app_core::cua::status().supported {
+        use carter::tools::Tool as _;
+        let c = carter_app_core::tools::cua::CuaTool::for_display();
+        rows.push(ToolRow {
+            enabled: settings.tool_enabled(c.name()),
+            toggleable: true,
+            note: Some("还需要在下方「电脑操作」里逐个应用授权".to_string()),
+            description: c.description().to_string(),
+            parameters: c.parameters(),
+            name: c.name().to_string(),
+        });
+    }
+
     // ask_user_question 的 schema 来自 carter（给一个没人读的通道即可）。
     {
         use carter::tools::Tool as _;

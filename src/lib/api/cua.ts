@@ -21,7 +21,10 @@ export type CuaStatus = {
 };
 
 export type CuaApp = {
+  /** 窗口句柄。只用来此刻定位窗口，不要拿来当授权的键。 */
   id: string;
+  /** 稳定身份（可执行文件路径 / bundle id）。授权按它记账。 */
+  identity: string;
   name: string;
   pid: number;
 };

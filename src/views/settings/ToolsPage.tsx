@@ -14,7 +14,6 @@ import { Banner, Card, Collapse } from "../../components/ui/Panel";
 import {
   type AppSettings,
   type BashTimeoutSettings,
-  type CuaApp,
   type CuaStatus,
   cuaStatus,
   getBashTimeout,
@@ -148,19 +147,33 @@ function BashTimeoutRow() {
 
 /// 电脑操作的授权表。
 ///
-/// 契约层默认拒绝：授权表里没有的应用一律 `APP_ACCESS_DENIED`。所以这张表就是
-/// 用户唯一能点「同意」的地方 —— 少了它，模型每次都会撞墙而用户无从下手。
-type CuaRow = { app: CuaApp; allow: boolean };
+/// 授权按**稳定身份**（可执行文件路径）记账，不按窗口句柄 —— 句柄会被系统
+/// 回收再分配给别的窗口。所以这里按身份归并：同一个程序开几个窗口只占一行，
+/// 关掉窗口也不影响已保存的授权。
+type CuaRow = { identity: string; name: string; windows: number; allow: boolean };
 
 async function loadCua(): Promise<{ status: CuaStatus; rows: CuaRow[] }> {
   const status = await cuaStatus();
   if (!status.supported) return { status, rows: [] };
   const [apps, grants] = await Promise.all([listCuaApps(), listCuaGrants()]);
   const allow = new Map(grants.map((g) => [g.app, g.allow] as const));
-  return {
-    status,
-    rows: apps.map((app) => ({ app, allow: allow.get(app.id) ?? false })),
-  };
+  const byIdentity = new Map<string, CuaRow>();
+  for (const app of apps) {
+    const identity = app.identity || app.id;
+    const row = byIdentity.get(identity);
+    if (row) {
+      row.windows += 1;
+      continue;
+    }
+    byIdentity.set(identity, {
+      identity,
+      name: app.name,
+      windows: 1,
+      allow: allow.get(identity) ?? false,
+    });
+  }
+  const rows = [...byIdentity.values()].sort((a, b) => a.identity.localeCompare(b.identity));
+  return { status, rows };
 }
 
 function CuaSection() {
@@ -168,49 +181,63 @@ function CuaSection() {
   const state = useAsync(loadCua, []);
 
   if (!state.data) return null;
-  const { status } = state.data;
+  const { status, rows } = state.data;
+  const allowed = rows.filter((r) => r.allow).length;
 
   return (
     <div className="mt-8">
-      <div className="mb-2 text-sm text-ink">{t("cua.title")}</div>
+      <div className="mb-2 flex items-baseline gap-2">
+        <span className="text-sm text-ink">{t("cua.title")}</span>
+        {status.supported && (
+          <span className="text-[11px] text-dim">
+            {t("cua.allowedCount", { n: allowed, total: rows.length })}
+          </span>
+        )}
+        <button
+          onClick={() => state.reload()}
+          className="ml-auto text-[11px] text-dim underline transition-colors hover:text-ink"
+        >
+          {t("cua.refresh")}
+        </button>
+      </div>
+
       {!status.supported ? (
         <Banner kind="warn">{status.reason ?? t("cua.unsupported")}</Banner>
       ) : (
         <>
           <div className="mb-3 text-xs leading-relaxed text-dim">{t("cua.intro")}</div>
+
           <div className="space-y-2">
-            {state.data.rows.length === 0 && (
-              <div className="text-xs text-dim">{t("cua.empty")}</div>
-            )}
-            {state.data.rows.map(({ app, allow }) => (
-              <Card key={app.id} className="flex items-center gap-2">
-                <span className="mono text-xs text-dim">{app.id}</span>
-                <span className="truncate text-sm text-ink">{app.name}</span>
-                <span className="ml-auto flex items-center gap-2">
-                  <span className="text-[11px] text-dim">
-                    {allow ? t("cua.allowed") : t("cua.denied")}
+            {rows.length === 0 && <div className="text-xs text-dim">{t("cua.empty")}</div>}
+            {rows.map((row) => (
+              <Card key={row.identity} className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm text-ink">{row.name}</span>
+                  <span className="text-[10px] text-dim">
+                    {t("cua.windows", { n: row.windows })}
                   </span>
-                  <Switch
-                    checked={allow}
-                    onChange={(v) => {
-                      void setCuaGrant(app.id, v).then(() => state.reload());
-                    }}
-                    label={app.name}
-                  />
-                </span>
+                  <span className="ml-auto flex items-center gap-2">
+                    <span className="text-[11px] text-dim">
+                      {row.allow ? t("cua.allowed") : t("cua.denied")}
+                    </span>
+                    <Switch
+                      checked={row.allow}
+                      onChange={(v) => {
+                        void setCuaGrant(row.identity, v).then(() => state.reload());
+                      }}
+                      label={row.name}
+                    />
+                  </span>
+                </div>
+                <div className="mono truncate text-[11px] text-dim" title={row.identity}>
+                  {row.identity}
+                </div>
               </Card>
             ))}
           </div>
-          <div className="mt-3 flex items-center gap-2 text-[11px] text-dim">
-            <button
-              onClick={() => state.reload()}
-              className="underline transition-colors hover:text-ink"
-            >
-              {t("cua.refresh")}
-            </button>
-            <span className="mono truncate">
-              {t("cua.path")}: {status.grants_path}
-            </span>
+
+          <div className="mono mt-3 truncate text-[11px] text-dim">
+            {t("cua.path")}: {status.grants_path}
           </div>
         </>
       )}
