@@ -25,7 +25,11 @@ pub async fn run_push(shell: &Arc<AppShell>, force: bool) {
     }
     let Some(digest) = shell.assistant.read(|s| {
         let now = now_ms();
-        let ready = force || push::due(s, now);
+        let ready = if force {
+            push::forced_due(s, now)
+        } else {
+            push::due(s, now)
+        };
         ready.then(|| push::digest(s, now))
     }) else {
         return;

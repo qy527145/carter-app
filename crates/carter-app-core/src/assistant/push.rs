@@ -8,10 +8,22 @@
 //!
 //! ## 什么时候推
 //!
-//! 默认关。打开后按 `every_minutes` 跑一轮「选题」：助理在一个专用会话里，带着画像
-//! （长期记忆里的偏好）、兴趣主题和最近推过的标题去检索，只有**高度匹配**的才调
-//! `assistant_push` 落地。没有值得推的就什么都不发 —— 宁可这一轮空跑，也不要为了
-//! 「有输出」凑一条。
+//! 默认关。打开后按 `every_minutes` 跑一轮「选题」：助理在一个专用会话里，带着档案
+//! （画像 / 偏好 / 纠正 / 手头的事）、近期工单和最近推过的标题去检索，**这一轮自己
+//! 决定**推不推 —— 只有能对上具体一条的才调 `assistant_push` 落地。没有值得推的就
+//! 什么都不发 —— 宁可这一轮空跑，也不要为了「有输出」凑一条。
+//!
+//! ## 为什么不先问老板挑
+//!
+//! 早先的做法是「先列 2–3 条候选，等老板选」。但这一轮是后台按点跑的，老板不在场：
+//! 列完候选只能得到一句「等你选」，下一轮又因为「已经问过」回同一句话 —— 资讯永远
+//! 推不出来，还把选题会话刷成一片「等你选」。所以现在**一次做完**：够格就推，不够
+//! 就不推。老板读到的是结果，不是问卷；不想看这类，直接在对话里回一句就行。
+//!
+//! ## 主题从哪来
+//!
+//! **不用订阅**。默认整份判断都来自档案（见 `crate::memory`）与近期工单；设置里的
+//! `topics` 只是可选的补充，空着完全按档案走。
 //!
 //! ## 落在哪
 //!
@@ -40,6 +52,10 @@ pub const MAX_PUSHES: usize = 120;
 
 /// 选题轮带给模型的「最近推过什么」条数 —— 去重用的上下文，不必太多。
 const RECENT_FOR_DEDUPE: usize = 20;
+
+/// 选题轮里列出「他手上正在做的事」的工单条数。太多会把提示词撑满，也会让模型
+/// 抓不住重点；六条足够看出他最近在忙什么。
+const MAX_WORKING: usize = 6;
 
 /// 主动推送的设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,34 +176,68 @@ pub fn pushed_today(state: &State, now: u64) -> usize {
     state.pushes.iter().filter(|p| p.at >= since).count()
 }
 
-/// 现在该不该跑一轮选题。
-pub fn due(state: &State, now: u64) -> bool {
-    let c = &state.settings.push;
-    if !c.enabled || state.settings.paused {
-        return false;
-    }
-    if c.daily_max > 0 && pushed_today(state, now) as u32 >= c.daily_max {
-        return false;
-    }
-    now.saturating_sub(state.last_push_at) >= c.every_minutes.min(1) * 60_000
+/// 总开关与暂停。这两样任何时候都不该被「点一下」绕过 —— 关着就是关着。
+pub fn enabled(state: &State) -> bool {
+    state.settings.push.enabled && !state.settings.paused
 }
 
-/// 选题轮发给模型的正文：我是谁、你该找什么、最近推过什么、怎么交付。
-///
-/// 这里刻意不写「一定要找到一条」：凑数的推送比不推更糟 —— 老板会因此关掉这个功能。
-pub fn digest(state: &State, now: u64) -> String {
-    let mut s = String::from("【选题】找一条值得推给老板的资讯。\n");
+/// 今天还有没有额度。
+pub fn has_quota(state: &State, now: u64) -> bool {
+    let c = &state.settings.push;
+    c.daily_max == 0 || (pushed_today(state, now) as u32) < c.daily_max
+}
 
-    // 画像：长期记忆里的偏好与约定。这是「了解他」的全部来源，不另存一份。
+/// 现在该不该跑一轮选题。
+///
+/// 间隔按 `every_minutes` 算 —— 这里曾经写成 `.min(1)`，把任何设置都压成 60 秒，
+/// 于是打开推送之后每过一分钟就检索一轮，选题会话里刷出一串「等你选」。
+pub fn due(state: &State, now: u64) -> bool {
+    if !enabled(state) || !has_quota(state, now) {
+        return false;
+    }
+    let period = state.settings.push.every_minutes.max(1) * 60_000;
+    now.saturating_sub(state.last_push_at) >= period
+}
+
+/// 老板刚在界面上点了「找一条」：跳过**间隔**，但不跳过总开关与每日上限。
+pub fn forced_due(state: &State, now: u64) -> bool {
+    enabled(state) && has_quota(state, now)
+}
+
+/// 选题轮发给模型的正文：他是谁、手上在做什么、推过什么、怎么交付。
+///
+/// 这份提示词是**后台**在跑：老板不在这一轮里。所以它不列候选、不问「要推哪一条」——
+/// 早先那样写的时候，每一轮都只能得到一句「等你选」，一条资讯也推不出来（见模块头）。
+/// 这里也不写「一定要找到一条」：凑数的推送比不推更糟 —— 老板会因此关掉这个功能。
+pub fn digest(state: &State, now: u64) -> String {
+    let mut s = String::from("【选题】自己找，找到一条值得的才推。\n");
+
+    // 画像：日记整理出来的档案（画像 / 偏好 / 纠正 / 手头的事）。这是「了解他」的
+    // 主要来源，不另存一份；设置里的额外关注只是补充。
     let profile = super::memory::inject(&state.memories, None, super::memory::Surface::Chat);
     if profile.trim().is_empty() {
-        s.push_str("\n## 你目前对他的了解\n\n（还没有积累。先按他写下的兴趣主题找。）\n");
+        s.push_str(
+            "\n## 你目前对他的了解\n\n\
+             （档案还没有积累。只能按下面「他手上正在做的事」判断；判断不了就这一轮不推，\
+             也不要问他。）\n",
+        );
     } else {
         s.push_str("\n## 你目前对他的了解\n\n");
         s.push_str(profile.trim());
         s.push('\n');
     }
 
+    // 手上的事：未结束的工单就是「这几天他在忙什么」最直接的线索。
+    let working = working_on(state);
+    if !working.is_empty() {
+        s.push_str("\n## 他手上正在做的事（来自近期工单）\n\n");
+        for w in &working {
+            s.push_str(w);
+            s.push('\n');
+        }
+    }
+
+    // 额外关注：可选的补充，不是订阅。空着完全按上面的档案判断。
     let topics: Vec<&str> = state
         .settings
         .push
@@ -198,7 +248,7 @@ pub fn digest(state: &State, now: u64) -> String {
         .filter(|t| !t.is_empty())
         .collect();
     if !topics.is_empty() {
-        s.push_str("\n## 他写下的兴趣主题\n\n");
+        s.push_str("\n## 他额外写下的关注（可选补充，权重高于你的推断）\n\n");
         for t in &topics {
             s.push_str(&format!("- {t}\n"));
         }
@@ -217,22 +267,48 @@ pub fn digest(state: &State, now: u64) -> String {
     }
 
     s.push_str(&format!(
-        "\n## 要求\n\n\
-         今天是 {}。去找**最近几天**的资讯 —— 用你手上的工具（bash / 网页 / 已装的技能与\n\
-         MCP）都行，尽量给出来源链接。\n\n\
-         ## 先把候选交给老板，别自己推\n\n\
-         找到之后，先列 **2–3 条候选**（最多 3 条），**不要**在这一轮调用 `assistant_push`。\n\
-         每条写清：\n\
-         - 标题；\n\
-         - 两三句话：是什么、为什么值得他现在知道；\n\
-         - 为什么推给他：对上的是哪条偏好、哪件他在意的事；\n\
-         - 来源：标题 + 链接。\n\n\
-         列完问一句：「要推哪一条？」老板回复之后，再用 `assistant_push` 推他选中的那一条。\n\
-         如果上一轮已经问过、老板还没回，不要重复问，直接回一句「等你选」。\n\n\
-         如果一条都不值得推，直接回「这轮没有值得推的」，不要为了凑数推一条泛泛的行业新闻。\n",
+        "\n## 什么算「值得推」\n\n\
+         - 能对上上面**某一条具体的内容**：他在推进的方向、正在踩的坑、盯着的工具 / 产品 / 公司。\n\
+         只沾一点边的不算。\n\
+         - 最近几天内发生的：新版本、新发布、规则或价格变了、一篇真有信息量的分析。\n\
+         - 他多半还没看到。泛泛的行业综述、标题党、旧闻重发、你已经推过的，都不算。\n\
+         - 一次只推一条。没有够格的，这一轮就什么都不推 —— 凑数比不推更伤。\n\n\
+         ## 怎么交付\n\n\
+         - 找到一条够格的，**直接调用 `assistant_push`** 推给他。一轮最多一条。\n\
+         - `why` 必须写出对上了哪条具体内容（档案里的哪一句、工单里的哪一件）。写不出就别推。\n\
+         - **不要**先列候选，**不要**问「要推哪一条」，也**不要**回「等你选」—— 这是后台在跑，\n\
+         老板不在这一轮里。历史里如果有这种回复，忽略它。\n\
+         - 没有值得推的，直接回一句「这轮没有值得推的」，不要调用 `assistant_push`。\n\n\
+         今天是 {}。用你手上的工具（bash / 网页 / 已装的技能与 MCP）检索，尽量给出来源链接。\n",
         today(now)
     ));
     s
+}
+
+/// 他手上正在做的事：未结束的工单，按最近动过排序。给模型一个「这几天他在忙什么」的抓手。
+///
+/// 只取标题、项目与状态 —— 工单正文里可能有账号、链接之类的现场细节，找资讯用不上。
+fn working_on(state: &State) -> Vec<String> {
+    let mut items: Vec<&super::Ticket> = state
+        .tickets
+        .iter()
+        .filter(|t| !t.status.ended() && !t.title.trim().is_empty())
+        .collect();
+    items.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+    items
+        .into_iter()
+        .take(MAX_WORKING)
+        .map(|t| {
+            let project = std::path::Path::new(&t.cwd)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .filter(|s| !s.is_empty());
+            match project {
+                Some(p) => format!("- [{p}] {}（{}）", t.title.trim(), t.status.label()),
+                None => format!("- {}（{}）", t.title.trim(), t.status.label()),
+            }
+        })
+        .collect()
 }
 
 fn today(now: u64) -> String {
@@ -339,6 +415,66 @@ mod tests {
         s.settings.push.every_minutes = 1;
         s.settings.paused = true;
         assert!(!due(&s, now_ms()));
+    }
+
+    #[test]
+    fn the_interval_comes_from_the_setting_not_one_minute() {
+        let mut s = state();
+        s.settings.push.enabled = true;
+        s.settings.push.every_minutes = 360;
+        let now = now_ms();
+        s.last_push_at = now.saturating_sub(60_000);
+        assert!(!due(&s, now), "一分钟前刚跑过，不该再来一轮");
+        s.last_push_at = now.saturating_sub(361 * 60_000);
+        assert!(due(&s, now), "过了设置里的间隔就该跑");
+    }
+
+    #[test]
+    fn clicking_find_one_skips_the_interval_but_not_the_switch() {
+        let mut s = state();
+        s.settings.push.every_minutes = 360;
+        let now = now_ms();
+        s.last_push_at = now;
+        assert!(!forced_due(&s, now), "关着就是关着，点一下也不该打开");
+        s.settings.push.enabled = true;
+        assert!(forced_due(&s, now), "点「找一条」不该被间隔挡住");
+        s.settings.push.daily_max = 1;
+        s.remember_push(new_item("t", "已经推过一条", "s", "w", vec![]));
+        assert!(!forced_due(&s, now), "每日上限仍然有效");
+    }
+
+    #[test]
+    fn the_digest_never_asks_the_boss_to_pick() {
+        let s = state();
+        let text = digest(&s, now_ms());
+        // 「等你选」只允许出现在「不要这么说」那句里；不能再有「先问老板」的流程。
+        assert!(
+            !text.contains("如果上一轮已经问过"),
+            "后台轮不该等老板回复：{text}"
+        );
+        assert!(!text.contains("要推哪一条？"), "后台轮不该让老板挑：{text}");
+        assert!(
+            text.contains("直接调用 `assistant_push`"),
+            "要明确说这一轮自己推：{text}"
+        );
+        assert!(text.contains("不要**回「等你选」"), "{text}");
+    }
+
+    #[test]
+    fn the_digest_lists_what_he_is_working_on() {
+        let mut s = state();
+        s.open(
+            "规则",
+            "src",
+            "观察源",
+            "/Users/me/code/dev/carter-app",
+            "修主干 CI",
+            "看日志修掉",
+            vec![],
+        );
+        let text = digest(&s, now_ms());
+        assert!(text.contains("修主干 CI"), "{text}");
+        assert!(text.contains("carter-app"), "项目名要带上：{text}");
     }
 
     #[test]

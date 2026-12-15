@@ -1,17 +1,18 @@
 // 主动推送：让助理按你的画像自己找资讯，挑高度匹配的推给你。
 //
 // 默认关。它不是「定时给我发新闻」，而是「有值得你看的才说一声」—— 所以这里只有
-// 三个旋钮：开不开、多久找一次、一天最多几条；再加一份手写的兴趣主题。
-// 找什么、怎么找、推不推，由助理按长期记忆里的画像自己判断。
+// 三个旋钮：开不开、多久找一次、一天最多几条；再加一份可选的额外关注。
+// 找什么、怎么找、推不推，由助理按档案（画像 / 偏好 / 纠正 / 手头的事）与近期工单
+// 自己判断 —— **不需要订阅主题**。
 
-import { ChevronRight, Plus, X } from "lucide-react";
+import { ChevronRight, Plus, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 import { Input } from "../../components/ui/Input";
 import { Collapse, Section } from "../../components/ui/Panel";
-import { type AssistantSettings, saveAssistantSettings } from "../../lib/api";
+import { type AssistantSettings, pushAssistantNow, saveAssistantSettings } from "../../lib/api";
 import { tr } from "../../lib/i18nContext";
 import { useSecretaryName } from "../../lib/secretaryName";
-import { toastError } from "../../lib/toast";
+import { toastError, toastOk } from "../../lib/toast";
 
 export function PushSection({ settings }: { settings: AssistantSettings }) {
   const name = useSecretaryName();
@@ -55,7 +56,8 @@ export function PushSection({ settings }: { settings: AssistantSettings }) {
         />
         <span className="text-sm font-medium">{tr("主动推送", "Proactive pushes")}</span>
         <span className="min-w-0 truncate text-[11px] text-dim">
-          {summary} · {tr("按你的画像挑资讯", "picks news by your profile")}
+          {summary} ·{" "}
+          {tr("按你的档案自己挑，不用订阅主题", "picks by your profile, no topics to subscribe")}
         </span>
       </button>
       <Collapse open={open}>
@@ -71,6 +73,13 @@ export function PushSection({ settings }: { settings: AssistantSettings }) {
               {tr("关掉之后不再检索，也不占时间", "Off means no research at all")}
             </span>
           </label>
+
+          <p className="text-[10px] leading-relaxed text-dim">
+            {tr(
+              "依据：日记整理出来的档案（画像 / 偏好 / 纠正 / 手头的事）与近期工单。不用在这里订阅主题 —— 它自己判断什么对你值得看；没有值得推的就什么都不发。",
+              "Based on your archive (profile / preferences / corrections / current work) and recent tickets. No topics to subscribe — it decides what is worth your time, and stays silent when nothing is.",
+            )}
+          </p>
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-dim">{tr("多久找一次", "How often")}</span>
@@ -103,8 +112,8 @@ export function PushSection({ settings }: { settings: AssistantSettings }) {
           <div>
             <div className="mb-1 text-[11px] text-dim">
               {tr(
-                "兴趣主题（可不填 —— 不填就只看它对你的了解）",
-                "Topics (optional — empty means it goes by what it knows about you)",
+                "额外关注（可以不填 —— 不填就完全按你的档案判断）",
+                "Extra interests (optional — empty means it goes entirely by your archive)",
               )}
             </div>
             <div className="mb-1.5 flex flex-wrap gap-1.5">
@@ -125,7 +134,9 @@ export function PushSection({ settings }: { settings: AssistantSettings }) {
                 </span>
               ))}
               {push.topics.length === 0 && (
-                <span className="text-[11px] text-dim/70">{tr("还没有主题", "No topics yet")}</span>
+                <span className="text-[11px] text-dim/70">
+                  {tr("没有额外关注 —— 按档案判断", "Nothing extra — it goes by your archive")}
+                </span>
               )}
             </div>
             <div className="flex items-center gap-1.5">
@@ -138,10 +149,7 @@ export function PushSection({ settings }: { settings: AssistantSettings }) {
                     addTopic();
                   }
                 }}
-                placeholder={tr(
-                  "比如：AI 编程工具、桌面客户端",
-                  "e.g. AI coding tools, desktop clients",
-                )}
+                placeholder={tr("可不填。比如某家公司、某个方向", "Optional. A company, a field")}
                 className="flex-1"
               />
               <button
@@ -160,6 +168,28 @@ export function PushSection({ settings }: { settings: AssistantSettings }) {
               "Pushes land in your chat with it, so you can just keep asking. Nothing worth sending means silence.",
             )}
           </p>
+
+          <button
+            type="button"
+            disabled={!push.enabled}
+            onClick={() =>
+              pushAssistantNow()
+                .then(() =>
+                  toastOk(
+                    tr(
+                      "让它去找了，有值得看的会推一条到对话里",
+                      "It's looking; anything worth reading lands in the chat",
+                    ),
+                  ),
+                )
+                .catch(toastError)
+            }
+            className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-dim transition-colors hover:bg-ink/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+            title={tr("跳过间隔，现在就找一轮", "Skip the interval and look now")}
+          >
+            <Sparkles size={12} />
+            {tr("现在找一条", "Find one now")}
+          </button>
         </div>
       </Collapse>
     </Section>
