@@ -142,8 +142,8 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
         </p>
       )}
       {detail && (
-        <Modal title={title} onClose={() => setDetail(false)} width={680}>
-          <div className="space-y-3">
+        <Modal title={title} onClose={() => setDetail(false)} width={760}>
+          <div className="space-y-4">
             <Markdown text={details || summary} />
             <div className="flex justify-end gap-2 border-t border-edge pt-3">
               <Button

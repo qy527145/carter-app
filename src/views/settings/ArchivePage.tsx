@@ -23,7 +23,7 @@ import {
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import { MarkdownBlock } from "../../components/Markdown";
 import { Button, IconButton } from "../../components/ui/Button";
-import { ConfirmDialog, Loading, Section } from "../../components/ui/Panel";
+import { ConfirmDialog, Loading, Modal, Section } from "../../components/ui/Panel";
 import {
   bootstrapMemory,
   consolidateMemory,
@@ -152,6 +152,22 @@ export function ArchivePage() {
 
   if (!domains) return <Loading />;
 
+  // 正在读的那篇：弹窗要标题和路径，从已经拿到的目录里找，不再多读一次。
+  const openDocMeta = (() => {
+    if (!openDoc) return null;
+    for (const d of domains) {
+      const doc = d.docs.find((x) => `${d.dir}/${x.file}` === openDoc);
+      if (doc) return { domain: d, doc };
+    }
+    return null;
+  })();
+
+  const closeDoc = () => {
+    want.current = null;
+    setOpenDoc(null);
+    setBody(null);
+  };
+
   const totalDocs = domains.reduce((n, d) => n + d.docs.length, 0);
 
   return (
@@ -261,7 +277,7 @@ export function ArchivePage() {
                           <div key={key} className="border-b border-edge last:border-b-0">
                             <button
                               type="button"
-                              aria-expanded={isOpen}
+                              aria-haspopup="dialog"
                               onClick={() => toggleDoc(d.dir, doc.file)}
                               className={`flex w-full items-start gap-2 py-2 pl-14 pr-4 text-left outline-none focus-visible:ring-2 focus-visible:ring-edge-strong ${
                                 isOpen ? "bg-ink/[0.04]" : "hover:bg-ink/[0.03]"
@@ -294,31 +310,6 @@ export function ArchivePage() {
                                 }`}
                               />
                             </button>
-
-                            {isOpen && (
-                              <div className="px-4 pb-4">
-                                <div className="ml-10 rounded-lg bg-base px-5 py-4">
-                                  {body === null ? (
-                                    <div
-                                      className="space-y-2 motion-safe:animate-pulse"
-                                      aria-label={t("archive.reading")}
-                                    >
-                                      <div className="h-3 w-1/3 rounded bg-ink/10" />
-                                      <div className="h-3 w-full rounded bg-ink/[0.06]" />
-                                      <div className="h-3 w-5/6 rounded bg-ink/[0.06]" />
-                                    </div>
-                                  ) : stripTitle(body) === "" ? (
-                                    <span className="text-[11px] text-dim">
-                                      {t("archive.emptyFile")}
-                                    </span>
-                                  ) : (
-                                    <div className="max-w-[46em]">
-                                      <MarkdownBlock text={stripTitle(body)} />
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            )}
                           </div>
                         );
                       })
@@ -334,6 +325,38 @@ export function ArchivePage() {
       <p className="mt-6 max-w-[56ch] text-pretty text-[11px] leading-relaxed text-dim">
         {t("archive.footer")}
       </p>
+
+      {/* 正文放进弹窗读，不在列表里就地展开：档案是成篇的文章，挤在行下面
+          一层层缩进的容器里，右侧只剩二十来个字的位置，表格和代码全被压扁。 */}
+      {openDocMeta && (
+        <Modal title={openDocMeta.doc.title} onClose={closeDoc} width={780}>
+          <div className="mx-auto max-w-[46em] pb-2">
+            <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-dim">
+              <span className="mono">
+                {openDocMeta.domain.dir}/{openDocMeta.doc.file}
+              </span>
+              <span className="tabular-nums">
+                {t("archive.chars", { n: fmt(openDocMeta.doc.chars) })}
+              </span>
+            </div>
+            {body === null ? (
+              <div
+                className="space-y-2.5 motion-safe:animate-pulse"
+                aria-label={t("archive.reading")}
+              >
+                <div className="h-3.5 w-1/3 rounded bg-ink/10" />
+                <div className="h-3 w-full rounded bg-ink/[0.06]" />
+                <div className="h-3 w-11/12 rounded bg-ink/[0.06]" />
+                <div className="h-3 w-5/6 rounded bg-ink/[0.06]" />
+              </div>
+            ) : stripTitle(body) === "" ? (
+              <span className="text-[12px] text-dim">{t("archive.emptyFile")}</span>
+            ) : (
+              <MarkdownBlock text={stripTitle(body)} />
+            )}
+          </div>
+        </Modal>
+      )}
 
       {bootOpen && (
         <ConfirmDialog
