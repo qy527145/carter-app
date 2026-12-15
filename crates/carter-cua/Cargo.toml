@@ -1,0 +1,30 @@
+[package]
+name = "carter-cua"
+version.workspace = true
+edition.workspace = true
+description = "跨平台 computer use 的契约层：动作分发表、权限、快照代际、坐标映射。平台驱动按 cfg 选择。"
+license = "MIT"
+
+[dependencies]
+async-trait = "0.1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+# 截图统一编码成 PNG：与 carter 的图片管线（sha256 内容寻址）对得上，
+# 模型侧拿到的是 `[img:<hash>.png]` 引用，不是裸字节。
+image = { version = "0.25", default-features = false, features = ["png"] }
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Threading",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Accessibility",
+] }
+
+[dev-dependencies]
+# 集成测试用 `#[tokio::test]`：契约层是 async 的，门槛不在测试里。
+tokio = { workspace = true }

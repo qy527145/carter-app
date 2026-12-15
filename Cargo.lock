@@ -673,6 +673,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "carter-cua"
+version = "0.5.3"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "image",
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows",
+]
+
+[[package]]
 name = "castaway"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
