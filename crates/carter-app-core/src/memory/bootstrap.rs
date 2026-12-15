@@ -263,12 +263,9 @@ fn history_excerpts() -> Vec<History> {
         };
         let mut lines: Vec<String> = Vec::new();
         for m in thread.messages.iter().filter(|m| m.role == Role::User) {
-            let text = text_of(m);
-            let text = text.trim();
-            if text.is_empty() || injected(text) {
+            let Some(text) = excerpt_of(m) else {
                 continue;
-            }
-            let text = clip(text, MAX_TEXT);
+            };
             if lines.iter().any(|l| l == &text) {
                 continue;
             }
@@ -316,6 +313,21 @@ fn text_of(m: &WireMessage) -> String {
         .join("\n")
 }
 
+/// 一条历史消息能当材料用的话；不值得摘的返回 `None`。
+///
+/// 先剥掉界面写进消息的标记（`<carter-context>` 卡片、`<carter-quote>` 引文）：
+/// 摘录是给模型当材料的，而卡片标签混在里面会被界面重新认成一张卡片 ——
+/// 一次「建立个人档案」的消息顶上凭空多出一张「新建目标」，就是这么来的。
+/// 剥完一个字不剩的消息（只摆了张卡片、没说别的话）直接跳过。
+fn excerpt_of(m: &WireMessage) -> Option<String> {
+    let text = crate::markup::strip(&text_of(m));
+    let text = text.trim();
+    if text.is_empty() || injected(text) {
+        return None;
+    }
+    Some(clip(text, MAX_TEXT))
+}
+
 fn injected(text: &str) -> bool {
     crate::assistant::is_injected(text)
         || text.starts_with(carter::tools::DONE_MARK)
@@ -361,6 +373,43 @@ mod tests {
     fn clips_long_lines() {
         assert_eq!(clip("  短  ", 10), "短");
         assert_eq!(clip(&"长".repeat(20), 5), "长长长长长…");
+    }
+
+    #[test]
+    fn a_card_in_a_past_message_never_reaches_the_prompt() {
+        // 历史里真实存在过的形态：「新建一个目标并创建几个测试用的任务」后面
+        // 挂着一枚从团队页摆进输入框的卡片。摘进任务书后，界面会把这段标签
+        // 重新解析成卡片，于是建档消息顶上凭空多出一张「新建目标」。
+        let m = WireMessage::user_text(
+            "新建一个目标并创建几个测试用的任务\n\
+             <carter-context kind=\"goal\" title=\"新建目标\">\n\
+             帮我在团队目录里建一个目标。\n\
+             先把要做成什么说清楚。\n\
+             </carter-context>",
+        );
+        assert_eq!(
+            excerpt_of(&m).as_deref(),
+            Some("新建一个目标并创建几个测试用的任务")
+        );
+    }
+
+    #[test]
+    fn a_message_that_only_carried_a_card_is_skipped() {
+        let m = WireMessage::user_text(
+            "<carter-context kind=\"board\" title=\"新建看板\">\n帮我建一块看板。\n</carter-context>",
+        );
+        assert_eq!(excerpt_of(&m), None, "摆张卡片就发出去的话不值得摘");
+    }
+
+    #[test]
+    fn a_quote_in_a_past_message_keeps_the_words() {
+        let m = WireMessage::user_text(
+            "<carter-quote>\n这一段是他自己圈出来的\n</carter-quote>\n这段为什么这么写？",
+        );
+        let excerpt = excerpt_of(&m).unwrap();
+        assert!(excerpt.contains("这一段是他自己圈出来的"));
+        assert!(excerpt.contains("这段为什么这么写？"));
+        assert!(!excerpt.contains("carter-quote"));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+
 import { formatQuote, parseQuotes, quotePreview, stripQuoteTags } from "./quote";
 
 describe("formatQuote", () => {
@@ -32,20 +33,34 @@ describe("parseQuotes", () => {
   });
 
   test("同一段话引两次不会丢第二处（按位置切，不按内容替换）", () => {
-    const text = `${formatQuote("重复")}\n中间\n${formatQuote("重复")}`;
+    const text = `${formatQuote("重复")}\n${formatQuote("重复")}\n问一句`;
     const { quotes, rest } = parseQuotes(text);
     expect(quotes).toEqual(["重复", "重复"]);
-    expect(rest).toBe("中间");
-  });
-
-  test("引用夹在句子中间时不被吞掉", () => {
-    const text = `开头\n${formatQuote("引文")}\n结尾`;
-    expect(parseQuotes(text)).toEqual({ quotes: ["引文"], rest: "开头\n\n结尾" });
+    expect(rest).toBe("问一句");
   });
 
   test("未闭合的标签当作普通文字留下", () => {
     const text = "他说 <carter-quote> 但没写完";
     expect(parseQuotes(text)).toEqual({ quotes: [], rest: text });
+  });
+
+  test("斜杠命令打头时，引文排在命令行后面", () => {
+    // `Composer.send` 的拼法：命令必须打头，引文只能紧跟在后。
+    const text = `/goal 把这个做完\n${formatQuote("选中的那段")}\n细节在这里`;
+    const { quotes, rest } = parseQuotes(text);
+    expect(quotes).toEqual(["选中的那段"]);
+    expect(rest).toBe("/goal 把这个做完\n细节在这里");
+  });
+
+  test("埋在正文中间的引文是原文，不是一次引用", () => {
+    // 这条以前是「夹在句子中间也要认出来」。改了：生成的消息会把历史原话原样嵌进来
+    // （「从历史初始化」的任务书就是一串历史摘录），那种消息里的标签是材料的一部分，
+    // 不是这条消息本身的形状 —— 认成引文的话，消息顶上会凭空多出一段谁也没引过的话。
+    const text =
+      "### 会话 abc（2026-11-01）\n<carter-quote>\n旧的一段话\n</carter-quote>\n- 后面还有";
+    const { quotes, rest } = parseQuotes(text);
+    expect(quotes).toEqual([]);
+    expect(rest).toBe(text);
   });
 });
 

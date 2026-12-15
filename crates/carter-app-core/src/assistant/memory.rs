@@ -332,11 +332,14 @@ fn injected(text: &str) -> bool {
 }
 
 /// 用户亲口说的那几句。提取记忆只看这些。
+///
+/// 卡片与引文的标签先剥掉：那是界面写进正文的结构，不是这个人说的话；
+/// 原样带进提炼提示词，标签会跟着变成档案正文。
 pub fn user_lines(messages: &[WireMessage]) -> Vec<String> {
     messages
         .iter()
         .filter(|m| m.role == Role::User)
-        .map(text_of)
+        .map(|m| crate::markup::strip(&text_of(m)))
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty() && !injected(t))
         .collect()
@@ -363,7 +366,9 @@ pub fn transcript(messages: &[WireMessage], max_chars: usize) -> String {
                 )
             }
             Role::User if injected(t) => continue,
-            Role::User => format!("用户：{t}"),
+            // 用户那一侧先剥掉卡片 / 引文的标签：纪要要的是他说的话，
+            // 不是界面拼进正文的那段结构。
+            Role::User => format!("用户：{}", crate::markup::strip(t)),
             Role::Assistant => format!("助理：{t}"),
             Role::System => continue,
         };

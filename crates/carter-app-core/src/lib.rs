@@ -21,6 +21,7 @@
 //! * [`input`] —— 输入框里的斜杠命令与 `@文件` 引用。
 //! * [`images`] —— 粘贴进来的图片（复用 carter 的内容寻址图片库）。
 //! * [`inspect`] —— 抓到的报文解回 IR，供报文面板按语义渲染。
+//! * [`markup`] —— 消息里的卡片 / 引文标记：当材料用之前先剥掉。
 //! * [`title`] —— 首轮之后用副模型起会话标题（含「别思考」的那层包装）。
 //! * [`memory_suggest`] —— 轮末从用户的话里提炼候选记忆，交给用户确认后写入。
 //! * [`diary`] —— 个人日记：按天采集、事后整理；记忆与画像的原料。
@@ -44,6 +45,7 @@ pub mod history;
 pub mod images;
 pub mod input;
 pub mod inspect;
+pub mod markup;
 pub mod memory;
 pub mod memory_suggest;
 pub mod models_sync;

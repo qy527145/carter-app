@@ -137,6 +137,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `schedules.rs` / `memory_suggest.rs` | 定时任务、记忆建议（现在只提纠正候选，交给当天日记；长任务目标的状态机在 `carter::goal`） |
 | `diary/` | **个人日记**：每轮用户亲口说的话先落 `pending.jsonl`（不调模型），一天过去后压成 `~/.carter-app/diary/<日期>.md`。按天、个人级、只追加，不进上下文也不进检索；跨天或下次启动补写，没事就不建文件 |
 | `memory/` | **个人档案**：日记整理成画像 / 偏好 / 纠正 / 手头的事四个目录（`~/.carter-app/memory/<领域>/*.md`），一篇一个主题、写成自然语言的结论。注入按 `Surface` 过滤、4k 预算并按领域均分；整理与初始化都是普通会话，用通用文件工具直接写 Markdown，没有专用记忆工具 |
+| `markup.rs` | 消息里的界面标记（`<carter-context>` 卡片 / `<carter-quote>` 引文）。**把消息当材料用之前先剥掉**（摘录历史、写纪要）：标签混进生成的提示词，界面会把它重新认成一张卡片 |
 
 ## Tauri 层（`src-tauri/`）
 

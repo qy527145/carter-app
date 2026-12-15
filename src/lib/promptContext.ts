@@ -83,33 +83,69 @@ export function formatContext(c: PromptContext): string {
 }
 
 /**
+ * 一条消息里，卡片之后还允许出现的东西：空行和图片引用（`[img:…]`）。
+ *
+ * 图片是消息拼装里排在卡片后面的最后一截（见 `Composer.send`），所以卡片和它
+ * 之间那点空档不该把卡片判成正文。
+ */
+const IMG_REF = /\[img:[^\]]*\]/g;
+function onlyTail(s: string): boolean {
+  return s.replace(IMG_REF, "").trim() === "";
+}
+
+/**
  * 把文本拆成上下文卡片和其余的话。
  *
  * 卡片可以有好几张，顺序就是摆进输入框的顺序 —— 一起交给卡特时，先后本身就是
  * 用户表达的意思。没有上下文时 `rest` 原样返回。
+ *
+ * **只在消息尾部认卡片。** 「文本里出现过 `<carter-context>` 就当卡片」撑不住：
+ * 生成的消息会把以前的用户原话原样嵌进来（「从历史初始化」的任务书里就是一串
+ * 历史摘录），而那段原话里可能正躺着一枚卡片 —— 于是任务书的消息顶上凭空多出
+ * 一张「新建目标」，可谁也没建过那个目标。标签是给模型看的材料，不是「这条消息
+ * 里一定有卡片」的凭据。
+ *
+ * 输入框摆进去的卡片一定落在尾部：消息的拼法是固定的 ——
+ * `[斜杠命令?] [引文] 正文 [卡片] [文档] [图片引用]`。所以只有「标签之后除了
+ * 空行和图片引用再没有别的字」的那一串才是卡片；中间的标签一律当原文留着。
  */
 export function parseContexts(text: string): { contexts: PromptContext[]; rest: string } {
-  const contexts: PromptContext[] = [];
-  let rest = "";
-  let cursor = 0;
-  for (const m of text.matchAll(BLOCKS)) {
+  // 从后往前收：一条卡片之后只能有空行和图片引用，否则它和它前面的一串都是正文。
+  const kept: { at: number; end: number; ctx: PromptContext }[] = [];
+  let cut = text.length;
+  const all = [...text.matchAll(BLOCKS)];
+  for (let i = all.length - 1; i >= 0; i--) {
+    const m = all[i];
+    const at = m.index ?? 0;
+    const end = at + m[0].length;
+    if (!onlyTail(text.slice(end, cut))) break;
+    cut = at;
     const kind = ATTR(m[1], "kind");
+    // 认不出的种类不算卡片（正文里原样留着），但它夹在中间也不该打断后面那一串。
     if (kind !== "task" && kind !== "goal" && kind !== "board") continue;
     const ref = ATTR(m[1], "ref");
-    contexts.push({
-      kind,
-      title: ATTR(m[1], "title") ?? "",
-      body: m[2].trim(),
-      ...(ref ? { ref } : {}),
+    kept.unshift({
+      at,
+      end,
+      ctx: {
+        kind,
+        title: ATTR(m[1], "title") ?? "",
+        body: m[2].trim(),
+        ...(ref ? { ref } : {}),
+      },
     });
-    // 按**位置**切掉，而不是 `replace(原文, "")`：后者遇到两张一模一样的卡片时
-    // 只会删掉第一处，剩下那张留在正文里，屏幕上就多了一段谁也读不懂的标签。
-    rest += text.slice(cursor, m.index);
-    cursor = m.index + m[0].length;
   }
-  if (contexts.length === 0) return { contexts, rest: text };
+  if (kept.length === 0) return { contexts: [], rest: text };
+  // 按**位置**切掉，而不是 `replace(原文, "")`：后者遇到两张一模一样的卡片时
+  // 只会删掉第一处，剩下那张留在正文里，屏幕上就多了一段谁也读不懂的标签。
+  let rest = "";
+  let cursor = 0;
+  for (const k of kept) {
+    rest += text.slice(cursor, k.at);
+    cursor = k.end;
+  }
   rest += text.slice(cursor);
-  return { contexts, rest: rest.trim() };
+  return { contexts: kept.map((k) => k.ctx), rest: rest.trim() };
 }
 
 /** 去掉标签、留下正文：复制出去给人读，或搜索片段里用。 */

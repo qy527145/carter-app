@@ -12,8 +12,9 @@
 // 混进同一套解析里，「可删性」「标题从哪来」「折叠到几行」三件事都会打架。
 
 /** 一条引用的标签体，逐字写在消息里。 */
-const BLOCK = /<carter-quote\b[^>]*>([\s\S]*?)<\/carter-quote>/g;
 const TAGS = /<\/?carter-quote\b[^>]*>\n?/g;
+/** 开头的一枚引文。不带 `g`：只认紧挨着当前位置的那一块。 */
+const HEAD = /^<carter-quote\b[^>]*>([\s\S]*?)<\/carter-quote>\s*/;
 
 /** 把一段选中的文字包成引用块。首尾空行去掉 —— 选区常常连着行尾换行。 */
 export function formatQuote(text: string): string {
@@ -23,21 +24,27 @@ export function formatQuote(text: string): string {
 /**
  * 把消息拆成引用块和其余的话。
  *
+ * **只在消息开头认引文。** 消息的拼法是固定的：引文在正文前面（有斜杠命令时排在
+ * 命令那一行之后，见 `Composer.send`）。按「文本里出现过标签就抽出来」解析，会把
+ * 生成的消息里**引用到的**旧原话当成一次真的引用 —— 那种消息是把历史原话原样嵌进
+ * 来的，标签只是材料的一部分，不是这条消息本身的形状。
+ *
  * 与 `parseContexts` 一样按**位置**切片，而不是 `replace(原文, "")`：同一条消息里
  * 引了同一段话两次时，后者只会删掉第一处，剩下的标签就原样印在气泡里。
  */
 export function parseQuotes(text: string): { quotes: string[]; rest: string } {
+  // 开头那点空白，以及斜杠命令那一行：命令必须打头，引文只能排在它后面。
+  const lead = /^\s*(?:\/[^\n]*\n)?\s*/.exec(text)?.[0].length ?? 0;
   const quotes: string[] = [];
-  let rest = "";
-  let cursor = 0;
-  for (const m of text.matchAll(BLOCK)) {
+  let cut = lead;
+  for (;;) {
+    const m = HEAD.exec(text.slice(cut));
+    if (!m) break;
     quotes.push(m[1].trim());
-    rest += text.slice(cursor, m.index);
-    cursor = m.index + m[0].length;
+    cut += m[0].length;
   }
   if (quotes.length === 0) return { quotes, rest: text };
-  rest += text.slice(cursor);
-  return { quotes, rest: rest.trim() };
+  return { quotes, rest: (text.slice(0, lead) + text.slice(cut)).trim() };
 }
 
 /** 去掉标签、留下引文正文：复制出去给人读，或搜索片段里用。 */
