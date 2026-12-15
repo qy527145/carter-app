@@ -271,7 +271,7 @@ fn spawn(source: &Source) -> Result<tokio::process::Child, String> {
         return Err(format!("工作目录 {} 不存在", cwd.display()));
     }
     let shell = platform::detect_shell();
-    let mut cmd = tokio::process::Command::new(&shell.program);
+    let mut cmd = crate::platform::tokio_command(&shell.program);
     cmd.arg(shell.flag)
         .arg(source.trigger.trim())
         .current_dir(cwd)
@@ -280,8 +280,6 @@ fn spawn(source: &Source) -> Result<tokio::process::Child, String> {
         // 错误不并进来：并进 stdout 会让每行报错都当成「有动静」，一次连不上就反复轮询。
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    platform::hide_console_async(&mut cmd);
     cmd.spawn().map_err(|e| e.to_string())
 }
 

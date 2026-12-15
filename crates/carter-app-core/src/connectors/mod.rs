@@ -356,14 +356,12 @@ fn child_path(program: Option<&Path>) -> std::ffi::OsString {
 }
 
 async fn cli_version(v: &Vendor, cli: &Path) -> Option<String> {
-    let mut cmd = tokio::process::Command::new(cli);
+    let mut cmd = crate::platform::tokio_command(cli);
     cmd.env("PATH", child_path(Some(cli)));
     cmd.args(v.version_args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    platform::hide_console_async(&mut cmd);
     let out = tokio::time::timeout(Duration::from_secs(10), cmd.output())
         .await
         .ok()?
@@ -483,7 +481,7 @@ async fn run_json(
     args: &[&str],
     secs: u64,
 ) -> Result<serde_json::Value, Box<AuthState>> {
-    let mut cmd = tokio::process::Command::new(cli);
+    let mut cmd = crate::platform::tokio_command(cli);
     cmd.args(args)
         .env("PATH", child_path(Some(cli)))
         .env("LARKSUITE_CLI_NO_UPDATE_NOTIFIER", "1")
@@ -491,8 +489,6 @@ async fn run_json(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    platform::hide_console_async(&mut cmd);
     let out = match tokio::time::timeout(Duration::from_secs(secs), cmd.output()).await {
         Err(_) => {
             return Err(Box::new(AuthState {
@@ -634,13 +630,11 @@ async fn mail_auth_state(cli: &Path) -> AuthState {
 }
 
 async fn dws_auth_state(cli: &Path) -> AuthState {
-    let mut cmd = tokio::process::Command::new(cli);
+    let mut cmd = crate::platform::tokio_command(cli);
     cmd.args(["auth", "status", "-f", "json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    platform::hide_console_async(&mut cmd);
     // 状态查询会顺手刷新过一次期的 access token（一次网络往返）。给足时间，
     // 但别让它无限期挂着 —— 设置页打开时整个列表都在等它。
     let out = match tokio::time::timeout(Duration::from_secs(25), cmd.output()).await {
@@ -776,7 +770,7 @@ pub async fn install_cli(shell: &AppShell, id: &str) -> Result<(), String> {
         rewrite_with_package_manager(&command_x)?
     };
     let command = crate::net::rewrite_github_urls(&raw, env.github.as_deref());
-    let mut cmd = tokio::process::Command::new(install_shell_program());
+    let mut cmd = crate::platform::tokio_command(install_shell_program());
     cmd.arg(install_shell_flag()).arg(command);
     // 走 npm 的包（飞书没有 bun 时）：把国内源塞给这次安装。用户的
     // `~/.npmrc` 或环境变量配过就不动（企业私有源不能被顶掉）。
@@ -867,7 +861,7 @@ async fn fetch_skill(shell: &AppShell, v: &Vendor, cli: &Path, dst: &Path) -> Re
     if let SkillSource::RawUrl(url) = v.skill_source {
         let out_dir = tmp.join("skill");
         let _ = std::fs::create_dir_all(&out_dir);
-        let mut curl = tokio::process::Command::new("curl");
+        let mut curl = crate::platform::tokio_command("curl");
         curl.args([
             "-fsSL",
             "--max-time",
@@ -888,7 +882,7 @@ async fn fetch_skill(shell: &AppShell, v: &Vendor, cli: &Path, dst: &Path) -> Re
         return result;
     }
 
-    let mut cmd = tokio::process::Command::new(cli);
+    let mut cmd = crate::platform::tokio_command(cli);
     let setup_args: &[&str] = match v.skill_source {
         SkillSource::SkillSetup => &[
             "skill", "setup", "--mode", "mono", "--target", "agents", "--yes",
@@ -1018,7 +1012,7 @@ pub async fn login(shell: &AppShell, id: &str, recommend: bool) -> Result<(), St
     if matches!(v.auth, AuthKind::Account) {
         return Err("邮件没有扫码登录，请在卡片上添加邮箱账号。".into());
     }
-    let mut cmd = tokio::process::Command::new(&cli);
+    let mut cmd = crate::platform::tokio_command(&cli);
     match v.auth {
         // lark-cli 的 `auth login` 没有 --no-browser / --yes：授权链接会直接打在输出里，
         // 由 run_streamed 解析出来。必须指定范围，否则会进交互式 TUI。
@@ -1082,7 +1076,7 @@ pub async fn configure_app(shell: &AppShell, id: &str) -> Result<(), String> {
         .get_or_insert_with(Default::default)
         .remove(v.id);
 
-    let mut cmd = tokio::process::Command::new(&cli);
+    let mut cmd = crate::platform::tokio_command(&cli);
     cmd.args(["config", "init", "--new", "--lang", "zh"]);
     let status = run_streamed(shell, v, cmd, Duration::from_secs(15 * 60), true).await;
 
@@ -1138,7 +1132,7 @@ pub async fn add_mail_account(
             return Err(format!("{label}不能为空"));
         }
     }
-    let mut cmd = tokio::process::Command::new(&cli);
+    let mut cmd = crate::platform::tokio_command(&cli);
     cmd.args([
         "account",
         "add",
@@ -1177,7 +1171,7 @@ pub async fn remove_mail_account(shell: &AppShell, id: &str, name: &str) -> Resu
         return Err(format!("{} 不是账号式连接器", v.name));
     }
     let cli = cli_path(v).ok_or_else(|| format!("还没装 {} CLI", v.cli))?;
-    let mut cmd = tokio::process::Command::new(&cli);
+    let mut cmd = crate::platform::tokio_command(&cli);
     cmd.args(["account", "remove", "--name", name.trim(), "--json"]);
     let status = run_streamed(shell, v, cmd, Duration::from_secs(30), false).await?;
     if !status.success() {
@@ -1210,7 +1204,7 @@ pub async fn logout(shell: &AppShell, id: &str) -> Result<(), String> {
     if matches!(v.auth, AuthKind::Account) {
         return Err("邮件没有登录态可退出，请在卡片上移除邮箱账号。".into());
     }
-    let mut cmd = tokio::process::Command::new(&cli);
+    let mut cmd = crate::platform::tokio_command(&cli);
     match v.auth {
         // lark-cli 的 logout 只认 --json；只清本机登录态，服务端授权要用户在授权管理页取消。
         AuthKind::AppThenOauth => {
@@ -1260,8 +1254,6 @@ async fn run_streamed(
     crate::net::apply_to_env(&child_env().await, &mut cmd);
     let program = PathBuf::from(cmd.as_std().get_program());
     cmd.env("PATH", child_path(Some(&program)));
-    #[cfg(windows)]
-    platform::hide_console_async(&mut cmd);
     // 独立进程组：取消时能整组杀干净（`dws` 起的子进程也不会漏）。
     #[cfg(unix)]
     unsafe {

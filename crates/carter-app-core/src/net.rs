@@ -710,7 +710,7 @@ mod tests {
             proxy: Some("http://127.0.0.1:7897".into()),
             github: Some("https://gh-proxy.com/".into()),
         };
-        let mut cmd = std::process::Command::new("true");
+        let mut cmd = crate::platform::command("true");
         apply_to_std_env(&env, &mut cmd);
         let vars: HashMap<_, _> = cmd
             .get_envs()

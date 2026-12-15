@@ -19,7 +19,7 @@ mod actions {
             vec!["config", "user.name", "测试"],
             vec!["config", "user.email", "t@example.com"],
         ] {
-            std::process::Command::new("git")
+            crate::platform::command("git")
                 .current_dir(&dir)
                 .args(&args)
                 .output()
@@ -337,7 +337,7 @@ mod e2e {
     }
 
     fn git_in(dir: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::platform::command("git")
             .current_dir(dir)
             .args(args)
             .output()

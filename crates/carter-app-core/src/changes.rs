@@ -55,7 +55,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -299,16 +299,14 @@ fn git_bytes(cwd: &Path, args: &[&str]) -> Option<Vec<u8>> {
     if !git_available() {
         return None;
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::platform::command("git");
     cmd.arg("-C")
         .arg(cwd)
         .args(args)
         .stdin(Stdio::null())
         .stderr(Stdio::null());
-    // 轮首这几条 git 是**发消息那一刻**跑的：装好的 release 包没有控制台，
-    // 不带上这个 flag 就会连闪几个黑框。
-    #[cfg(windows)]
-    crate::platform::hide_console(&mut cmd);
+    // 轮首这几条 git 是**发消息那一刻**跑的，一次就几条：装好的 release 包没有
+    // 控制台可以继承，隐藏窗口由 `platform::command` 在构造时带上。
     let out = cmd.output().ok()?;
     out.status.success().then_some(out.stdout)
 }
@@ -358,15 +356,13 @@ fn git_ignored(cwd: &Path, files: &[String]) -> HashSet<String> {
         input.push(0);
     }
 
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::platform::command("git");
     cmd.arg("-C")
         .arg(cwd)
         .args(["check-ignore", "--stdin", "-z"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    #[cfg(windows)]
-    crate::platform::hide_console(&mut cmd);
     let Ok(mut child) = cmd.spawn() else {
         return out;
     };
@@ -1218,7 +1214,7 @@ mod tests {
     fn git_baseline_gives_a_turn_diff() {
         let dir = tmp_dir("git");
         let run = |args: &[&str]| {
-            Command::new("git")
+            crate::platform::command("git")
                 .arg("-C")
                 .arg(&dir)
                 .args(args)
@@ -1249,7 +1245,7 @@ mod tests {
     fn gitignore_filters_changed_files() {
         let dir = tmp_dir("gitignore");
         let ok = |args: &[&str]| {
-            Command::new("git")
+            crate::platform::command("git")
                 .arg("-C")
                 .arg(&dir)
                 .args(args)
@@ -1359,7 +1355,7 @@ mod tests {
         let out = (|| {
             let repo = tmp_dir("diffrepo");
             let ok = |args: &[&str]| {
-                Command::new("git")
+                crate::platform::command("git")
                     .arg("-C")
                     .arg(&repo)
                     .args(args)
@@ -1440,7 +1436,7 @@ mod tests {
         let out = (|| {
             let repo = tmp_dir("revertrepo");
             let ok = |args: &[&str]| {
-                Command::new("git")
+                crate::platform::command("git")
                     .arg("-C")
                     .arg(&repo)
                     .args(args)

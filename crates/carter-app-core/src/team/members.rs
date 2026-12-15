@@ -559,7 +559,7 @@ mod tests {
     }
 
     fn sh(dir: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::platform::command("git")
             .current_dir(dir)
             .args(args)
             .output()

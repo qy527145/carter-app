@@ -212,10 +212,8 @@ fn extract(zip: &Path, dir: &Path) -> Result<(), String> {
     let attempts: [(&str, Vec<&str>); 2] = [("unzip", vec!["-oq"]), ("tar", vec!["-xf"])];
     let mut last = String::new();
     for (prog, args) in attempts {
-        let mut cmd = std::process::Command::new(prog);
+        let mut cmd = crate::platform::command(prog);
         cmd.args(args).arg(zip).current_dir(dir);
-        #[cfg(windows)]
-        platform::hide_console(&mut cmd);
         match cmd.output() {
             Err(e) => last = format!("{prog}: {e}"),
             Ok(out) if out.status.success() => return Ok(()),

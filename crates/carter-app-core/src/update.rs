@@ -449,13 +449,11 @@ fn spawn_after_exit(script: &str) -> Result<(), String> {
         let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700));
     }
 
-    let mut cmd = std::process::Command::new(program);
+    let mut cmd = crate::platform::command(program);
     cmd.args(args).arg(&file);
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    crate::platform::hide_console(&mut cmd);
     cmd.spawn().map_err(|e| format!("起安装脚本失败：{e}"))?;
     Ok(())
 }
@@ -530,7 +528,7 @@ fn install_macos(path: &std::path::Path) -> Result<Installed, String> {
     std::fs::create_dir_all(&mount).map_err(|e| format!("建挂载点失败：{e}"))?;
     let mount_str = mount.to_string_lossy().to_string();
 
-    let attach = std::process::Command::new("hdiutil")
+    let attach = crate::platform::command("hdiutil")
         .args(["attach", "-nobrowse", "-quiet", "-mountpoint", &mount_str])
         .arg(path)
         .output()
@@ -560,7 +558,7 @@ fn install_macos(path: &std::path::Path) -> Result<Installed, String> {
         ditto(&src, &target)?;
         Ok::<PathBuf, String>(target)
     })();
-    let _ = std::process::Command::new("hdiutil")
+    let _ = crate::platform::command("hdiutil")
         .args(["detach", "-quiet", &mount_str])
         .output();
     let _ = std::fs::remove_dir_all(&mount);
@@ -627,7 +625,7 @@ fn current_app_bundle() -> Option<PathBuf> {
 /// `ditto`：保留资源分支与签名，比 `cp -r` 可靠。
 #[cfg(target_os = "macos")]
 fn ditto(src: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
-    let out = std::process::Command::new("ditto")
+    let out = crate::platform::command("ditto")
         .arg(src)
         .arg(dest)
         .output()
@@ -654,7 +652,7 @@ fn install_macos(_path: &std::path::Path) -> Result<Installed, String> {
 #[cfg(target_os = "linux")]
 fn install_linux(path: &std::path::Path) -> Result<Installed, String> {
     if crate::platform::which("pkexec").is_some() {
-        let status = std::process::Command::new("pkexec")
+        let status = crate::platform::command("pkexec")
             .arg("dpkg")
             .arg("-i")
             .arg(path)
@@ -674,7 +672,7 @@ fn install_linux(path: &std::path::Path) -> Result<Installed, String> {
         ("xterm", vec!["-e", "sh", "-c"]),
     ];
     for (term, args) in candidates {
-        let mut cmd = std::process::Command::new(term);
+        let mut cmd = crate::platform::command(term);
         cmd.args(args).arg(&command);
         match cmd.spawn() {
             Ok(_) => {

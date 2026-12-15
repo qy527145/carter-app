@@ -10,7 +10,9 @@
 //! 拿到的字节交给图片库（`images::save_image`）入库，之后走与粘贴图片同一条路。
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+// 只有两个平台实现会用到它；Windows 上连截图工具都没有，也就没有 `Stdio::null()`。
+#[cfg(not(target_os = "windows"))]
+use std::process::Stdio;
 
 /// 截一张区域图，返回读到的 PNG 字节。用户取消选区时返回 `Err`。
 pub fn capture_region() -> Result<Vec<u8>, String> {
@@ -41,7 +43,7 @@ fn temp_png() -> PathBuf {
 #[cfg(target_os = "macos")]
 fn run_platform_capture(path: &PathBuf) -> Result<Vec<u8>, String> {
     // `-i` 交互选区，`-x` 关掉快门声，`-t png` 固定格式。
-    let status = Command::new("screencapture")
+    let status = crate::platform::command("screencapture")
         .args(["-i", "-x", "-t", "png"])
         .arg(path)
         .stdin(Stdio::null())
@@ -70,7 +72,7 @@ fn run_platform_capture(path: &PathBuf) -> Result<Vec<u8>, String> {
         ("scrot", &["-s", "-o"]),
     ];
     for (program, args) in candidates {
-        let Ok(status) = Command::new(program)
+        let Ok(status) = crate::platform::command(program)
             .args(*args)
             .arg(path)
             .stdin(Stdio::null())

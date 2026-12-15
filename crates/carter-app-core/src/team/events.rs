@@ -544,7 +544,7 @@ fn commit_tree_as(
     email: &str,
     date: &str,
 ) -> Result<String, String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = crate::platform::command("git");
     cmd.arg("-C")
         .arg(root)
         .args(["commit-tree", EMPTY_TREE, "-p", parent, "-m", message])
@@ -552,8 +552,6 @@ fn commit_tree_as(
         .env("GIT_AUTHOR_EMAIL", email)
         .env("GIT_AUTHOR_DATE", date)
         .stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    crate::platform::hide_console(&mut cmd);
     let out = cmd.output().map_err(|e| format!("起 git 失败：{e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
@@ -638,7 +636,7 @@ mod tests {
     static N: AtomicU32 = AtomicU32::new(0);
 
     fn sh(dir: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::platform::command("git")
             .current_dir(dir)
             .args(args)
             .output()

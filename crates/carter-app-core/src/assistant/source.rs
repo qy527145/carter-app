@@ -165,7 +165,7 @@ pub async fn run_command(command: &str, cwd: &Path) -> Result<String, String> {
         return run_builtin(rest.trim(), cwd).await;
     }
     let shell = platform::detect_shell();
-    let mut cmd = tokio::process::Command::new(&shell.program);
+    let mut cmd = crate::platform::tokio_command(&shell.program);
     cmd.arg(shell.flag)
         .arg(command)
         .current_dir(cwd)
@@ -173,8 +173,6 @@ pub async fn run_command(command: &str, cwd: &Path) -> Result<String, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    platform::hide_console_async(&mut cmd);
 
     let out = match tokio::time::timeout(TIMEOUT, cmd.output()).await {
         Err(_) => return Err(format!("命令超过 {} 秒没跑完", TIMEOUT.as_secs())),

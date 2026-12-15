@@ -237,7 +237,7 @@ fn system_facts(shell: &AppShell) -> Vec<String> {
 
 /// 跑一条命令，取第一行。失败、空输出都返回 `None`。
 fn run_cmd(bin: &str, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(bin).args(args).output().ok()?;
+    let out = crate::platform::command(bin).args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }

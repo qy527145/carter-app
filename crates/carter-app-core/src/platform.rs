@@ -29,6 +29,42 @@ pub use carter::platform::{CREATE_NO_WINDOW, hide_console, hide_console_async};
 
 use std::path::PathBuf;
 
+/// 起子进程的唯一入口（阻塞版）。
+///
+/// ## 为什么要有这个函数，而不是每个点自己带 flag
+///
+/// 装好的包里本进程是 GUI 子系统、**没有控制台可以继承**，于是每起一个控制台程序，
+/// 系统都会给它开一个新的控制台窗口。`CREATE_NO_WINDOW` 能压住它，但它得**每一个**
+/// `Command::new` 都记得写一次 —— 而实际上漏得比记得多。用户看到的不是「某个功能
+/// 坏了」，是「点一下闪一下黑框」：
+///
+/// * 档案初始化当场起 `bun` / `node` / `rustc` / `python3` / `git` 五次，前四个必然
+///   在，一次点下去就是连着几个黑窗口；
+/// * 连接器的安装、登录、账号增删各有自己的一次 `Command::new`，每处都漏过一遍。
+///
+/// 所以「隐藏控制台」不放在调用点，放在构造函数里：调用点写
+/// `platform::command("git")`，忘不掉。非 Windows 上这就是一层零成本的包装。
+///
+/// 规矩由 `tests::no_one_spawns_without_going_through_platform` 守着 —— 它扫源码，
+/// 出现任何裸的 `process::Command::new` 都会失败。
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    hide_console(&mut cmd);
+    cmd
+}
+
+/// [`command`] 的 tokio 版。异步起进程的地方（连接器、观察源、bash 之外的长跑命令）
+/// 都走它。
+pub fn tokio_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = tokio::process::Command::new(program);
+    #[cfg(windows)]
+    hide_console_async(&mut cmd);
+    cmd
+}
+
 /// 把用户登录 shell 里的 `PATH` 合进本进程的 `PATH`。
 ///
 /// ## 为什么需要
@@ -149,6 +185,53 @@ mod tests {
         assert_eq!(
             bash_tool_description(),
             carter::platform::bash_tool_description()
+        );
+    }
+
+    /// 起子进程必须过 [`super::command`] / [`super::tokio_command`]，不许裸写
+    /// `process::Command::new`。
+    ///
+    /// 这条扫源码而不是跑进程：`CREATE_NO_WINDOW` 漏掉时进程照跑、功能正常，
+    /// 唯一的症状是装好的包里闪一个黑框 —— 测试里看不见，用户却每次都被闪。
+    /// 所以把「不许忘」变成编译之外的一道机械检查：新增调用点忘了走入口，这里就红。
+    #[test]
+    fn no_one_spawns_without_going_through_platform() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut bad: Vec<String> = Vec::new();
+        let mut files = 0usize;
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("读得到源码目录") {
+                let path = entry.expect("目录项").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
+                if path.file_name().and_then(|e| e.to_str()) == Some("platform.rs") {
+                    continue; // 入口本身就在这个文件里。
+                }
+                files += 1;
+                let text = std::fs::read_to_string(&path).expect("读得到源码文件");
+                for (i, line) in text.lines().enumerate() {
+                    let code = line.trim_start();
+                    if code.starts_with("//") {
+                        continue; // 文档里提到它是正常的。
+                    }
+                    if line.contains("Command::new(") {
+                        let name = path.file_name().unwrap().to_string_lossy().to_string();
+                        bad.push(format!("{name}:{}", i + 1));
+                    }
+                }
+            }
+        }
+        // 扫到了文件才算扫过 —— 目录写错时这条会以「零处违规」假通过。
+        assert!(files > 20, "只扫到 {files} 个源文件，路径大概不对");
+        assert!(
+            bad.is_empty(),
+            "这些地方裸起了子进程，Windows 上会闪黑框，改走 platform::command / platform::tokio_command：{bad:#?}"
         );
     }
 }

@@ -23,7 +23,7 @@
 //! 可能正在写代码的人。
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use super::model::Identity;
 
@@ -32,7 +32,7 @@ use super::model::Identity;
 // ---------------------------------------------------------------------------
 
 pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::platform::command("git");
     cmd.arg("-C")
         .arg(cwd)
         .args(args)
@@ -51,9 +51,7 @@ pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
             .env("http_proxy", &proxy)
             .env("HTTP_PROXY", &proxy);
     }
-    // 装好的 release 包没有控制台；不带这个 flag 在 Windows 上会连闪黑框。
-    #[cfg(windows)]
-    crate::platform::hide_console(&mut cmd);
+    // 装好的 release 包没有控制台可以继承；隐藏窗口由 `platform::command` 带上。
     let out = cmd.output().map_err(|e| format!("起 git 失败：{e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
@@ -729,7 +727,7 @@ mod tests {
         let a = base.join("a");
         let b = base.join("b");
         let run = |dir: &Path, args: &[&str]| {
-            Command::new("git")
+            crate::platform::command("git")
                 .current_dir(dir)
                 .args(args)
                 .output()
@@ -792,7 +790,7 @@ mod tests {
             vec!["config", "user.name", "t"],
             vec!["config", "user.email", "t@example.com"],
         ] {
-            std::process::Command::new("git")
+            crate::platform::command("git")
                 .current_dir(&dir)
                 .args(&args)
                 .output()
@@ -857,19 +855,19 @@ mod remote_tests {
             vec!["config", "user.name", "t"],
             vec!["config", "user.email", "t@example.com"],
         ] {
-            std::process::Command::new("git")
+            crate::platform::command("git")
                 .current_dir(&dir)
                 .args(&args)
                 .output()
                 .unwrap();
         }
         std::fs::write(dir.join("a"), "x").unwrap();
-        std::process::Command::new("git")
+        crate::platform::command("git")
             .current_dir(&dir)
             .args(["add", "-A"])
             .output()
             .unwrap();
-        std::process::Command::new("git")
+        crate::platform::command("git")
             .current_dir(&dir)
             .args(["commit", "-qm", "init"])
             .output()
