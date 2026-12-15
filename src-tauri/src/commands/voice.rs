@@ -196,10 +196,14 @@ pub(crate) fn stop_tts(state: State<'_, TtsState>) {
 
 /// 开一段流式朗读。`id` 由前端给，之后用同一个 id 送文字。
 ///
+/// **必须是 async 命令**：`tts::open` 要在 Tokio 运行时里 spawn 后台任务。
+/// 同步命令跑在主线程上，那里没有 reactor，`tokio::spawn` 会 panic 并且是
+/// 进程级 abort —— 表现就是「说一句话应用直接退出」。
+///
 /// 连接是异步建立的：这里立刻返回，连不上会以 `error` 事件的形式回来。这样
 /// 界面能先画出「正在说」的状态，而不是卡在一个没有反馈的等待上。
 #[tauri::command]
-pub(crate) fn tts_open(
+pub(crate) async fn tts_open(
     app: tauri::AppHandle,
     state: State<'_, TtsSessions>,
     id: String,
@@ -257,7 +261,7 @@ pub(crate) fn tts_open(
                 map.remove(&end_id);
             }
         },
-    );
+    )?;
 
     if let Ok(mut map) = state.inner().lock() {
         // 同 id 的旧会话先取消：重复点「朗读」不该让两段声音叠在一起。
@@ -270,11 +274,7 @@ pub(crate) fn tts_open(
 
 /// 送一句文字进去。返回 false 表示这段会话已经结束（连不上、或被取消了）。
 #[tauri::command]
-pub(crate) fn tts_say(
-    state: State<'_, TtsSessions>,
-    id: String,
-    text: String,
-) -> bool {
+pub(crate) fn tts_say(state: State<'_, TtsSessions>, id: String, text: String) -> bool {
     let Ok(map) = state.inner().lock() else {
         return false;
     };

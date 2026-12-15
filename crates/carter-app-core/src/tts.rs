@@ -315,20 +315,26 @@ struct ServerEvent {
 /// `on_audio` 每收到一块 PCM 调一次（24 kHz / 16 位 / 单声道）；`on_end` 在连接
 /// 结束、出错或取消时调一次，带累计的字节数。两个回调都在后台任务里跑，调用方
 /// 自己负责把它们转发到需要的地方。
-pub fn open<A, E>(cfg: Config, mut on_audio: A, on_end: E) -> Session
+///
+/// **必须在异步运行时里调用**：后台任务要 `spawn`。拿不到运行时就回一句错误，
+/// 而不是让 `tokio::spawn` panic —— Tauri 的同步命令跑在主线程上，那一下是
+/// 整个进程 abort，用户看到的就是「说一句话应用直接退出」。
+pub fn open<A, E>(cfg: Config, mut on_audio: A, on_end: E) -> Result<Session, String>
 where
     A: FnMut(Vec<u8>) + Send + 'static,
     E: FnOnce(Result<Streamed, String>) + Send + 'static,
 {
+    let handle = tokio::runtime::Handle::try_current()
+        .map_err(|_| "朗读会话要在异步运行时里建立（命令必须是 async）".to_string())?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Cmd>();
-    tokio::spawn(async move {
+    handle.spawn(async move {
         let mut end = Some(on_end);
         let result = run(&cfg, &mut rx, &mut on_audio).await;
         if let Some(f) = end.take() {
             f(result);
         }
     });
-    Session { cmd: tx }
+    Ok(Session { cmd: tx })
 }
 
 async fn run<A>(
