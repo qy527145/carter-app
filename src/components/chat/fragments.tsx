@@ -11,6 +11,7 @@ import { MarkdownTable } from "../Markdown";
 import { MarkdownImage, MarkdownLink, MarkdownPre, transformMarkdownUrl } from "../Media";
 import { Glyph, ServerCard, ToolCard } from "../toolcards/ToolCard";
 import { Collapse } from "../ui/Panel";
+import { CollapsibleBody } from "./collapsible";
 
 type ImageItem = Extract<Item, { kind: "image" }>;
 export type AssistantTurnT = Extract<Turn, { role: "assistant" }>;
@@ -352,7 +353,10 @@ function SteerBubble({ text }: { text: string }) {
             <ContextChips contexts={contexts} />
           </div>
         )}
-        <MessageImages text={rest} />
+        {/* 插话也常是一整段贴进来的东西，同样默认收起（见 collapsible.tsx）。 */}
+        <CollapsibleBody>
+          <MessageImages text={rest} />
+        </CollapsibleBody>
       </div>
     </div>
   );

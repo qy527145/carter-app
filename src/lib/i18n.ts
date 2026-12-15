@@ -726,6 +726,9 @@ const DICT: Record<string, readonly [string, string]> = {
   "chat.ticket.talkTo": ["跟{name}说", "Talk to {name}"],
   "chat.viewCaptures": ["查看本次会话抓到的 HTTP 报文", "View the HTTP captures for this chat"],
   "chat.backToLatest": ["回到最新", "Back to latest"],
+  "chat.prevMine": ["上一条我的消息", "Previous message of mine"],
+  "chat.nextMine": ["下一条我的消息", "Next message of mine"],
+  "chat.railTip": ["我的消息", "My messages"],
   "chat.episodes.more": ["再往前看（还有 {n} 期）", "Look further back ({n} more)"],
   "chat.episodes.cursor": [
     "第 {n} 期到此 · 以上不再进上下文 · {summary}",
@@ -860,6 +863,12 @@ const DICT: Record<string, readonly [string, string]> = {
     "Turns after this reply will be discarded and the model rewrites it with the same context.\nOnly the conversation rolls back; files already changed and commands already run are not undone.",
   ],
   "turn.copyMessage": ["复制消息", "Copy message"],
+  "turn.quoteSelection": ["引用这段并追问", "Quote and follow up"],
+  "turn.copySelection": ["复制选中文字", "Copy selection"],
+  "turn.quoted": ["引用", "Quoted"],
+  "turn.quoteRemove": ["移除引用", "Remove quote"],
+  "turn.expandMessage": ["展开全文", "Show full message"],
+  "turn.collapseMessage": ["收起", "Collapse"],
   "turn.reask": ["重新提问", "Ask again"],
   "turn.reaskTip": ["把这句话原样再问一遍", "Ask this question again verbatim"],
   "turn.reaskAsks": [

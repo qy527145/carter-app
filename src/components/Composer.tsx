@@ -47,6 +47,7 @@ import { activeLocale } from "../lib/i18nContext";
 import { isImeComposing } from "../lib/ime";
 import { displayName, modelTitle, useModelCatalog } from "../lib/modelLabel";
 import { contextSummary, formatContext, parseContexts } from "../lib/promptContext";
+import { formatQuote, stripQuoteTags } from "../lib/quote";
 import * as ops from "../lib/sessionOps";
 import { toastError } from "../lib/toast";
 import { bytesToBase64 } from "../lib/voice/audio";
@@ -55,6 +56,7 @@ import { type QueuedPrompt, useStore } from "../store";
 import { ContextChips } from "./ContextChip";
 import { ContextPanel } from "./ContextPanel";
 import { CallOverlay } from "./call/CallOverlay";
+import { QuoteBlock } from "./ui/Quote";
 
 // ---------------------------------------------------------------------------
 // 弹出菜单
@@ -200,6 +202,14 @@ export function Composer() {
    */
   const contexts = useStore((s) => s.composerContexts);
   const setContexts = useStore((s) => s.setComposerContexts);
+  /**
+   * 从对话里圈出来的引文（选中 → 右键「引用这段并追问」）。
+   *
+   * 与上下文分开放：上下文是机器摆进来的材料，引文是用户自己圈的一句原话，发送时
+   * 也排在不同的位置（引文紧跟提问，上下文排在后面）。两者在界面上都收成卡片，
+   * 但卡片管的是不同的组件 —— 引文要能原样读回来，上下文要能展开看全文。
+   */
+  const [quotes, setQuotes] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<string[]>([]);
   const [pasting, setPasting] = useState(false);
   /**
@@ -287,6 +297,16 @@ export function Composer() {
     setLandTick((n) => n + 1);
     focusEnd(taRef.current, body.length);
   }, [composerDraft, connected, opening, setContexts]);
+
+  // 对话里右击「引用这段并追问」：把那段话挂到输入框上方，光标留在正文末尾 ——
+  // 人要的是「接着问」，不是「看着这段引文」。
+  const incomingQuote = useStore((s) => s.composerQuote);
+  useEffect(() => {
+    if (!incomingQuote) return;
+    useStore.getState().clearComposerQuote();
+    setQuotes((q) => (q.includes(incomingQuote.text) ? q : [...q, incomingQuote.text]));
+    focusEnd(taRef.current, taRef.current?.value.length ?? 0);
+  }, [incomingQuote]);
 
   // 命令列表按 cwd 取一次。自定义命令来自磁盘，cwd 变了要重取。
   useEffect(() => {
@@ -514,7 +534,17 @@ export function Composer() {
     const docBlock = docs
       .map((d) => formatContext({ kind: "doc", title: d.name, body: d.text }))
       .join("\n");
-    const payload = [t, block, docBlock, ...attachments].filter(Boolean).join("\n");
+    // 引文紧挨着提问：模型读到的是「先说引了哪一段，再看到问的是什么」。
+    // 唯一例外是斜杠命令 —— 它必须打头，后端才认得出来，这时引文排在命令后面。
+    const quoteBlock = quotes.map(formatQuote).join("\n");
+    const payload = [
+      ...(command ? [t, quoteBlock] : [quoteBlock, t]),
+      block,
+      docBlock,
+      ...attachments,
+    ]
+      .filter(Boolean)
+      .join("\n");
     const id = nextPromptId();
     // 挂进「排队中」：模型写这一轮时用户还能接着说，后端的队列保证顺序。
     // 后端闲着、前面也没有别的消息时不用等，标成直发（见 `QueuedPrompt.direct`）。
@@ -742,6 +772,23 @@ export function Composer() {
 
           <QueueStrip queued={queued} sessionId={sessionId} />
 
+          {quotes.length > 0 && (
+            <div className="flex flex-col gap-1.5 px-3.5 pt-3">
+              {quotes.map((q, i) => (
+                <QuoteBlock
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 引文按圈选的先后排列，同一段话可以引两次
+                  key={`${i}:${q.slice(0, 24)}`}
+                  text={q}
+                  lines={4}
+                  onRemove={() => {
+                    setQuotes((list) => list.filter((_, n) => n !== i));
+                    taRef.current?.focus();
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
           {contexts.length > 0 && (
             <div ref={contextRef} className="px-3.5 pt-3">
               <ContextChips
@@ -936,9 +983,10 @@ function QueueStrip({ queued, sessionId }: { queued: QueuedPrompt[]; sessionId: 
           >
             <span
               className="min-w-0 flex-1 truncate text-xs text-dim"
-              title={contextSummary(q.text)}
+              // 引文标签在排队条上只该露出引的那句话，不该把 `<carter-quote>` 印出来。
+              title={contextSummary(stripQuoteTags(q.text))}
             >
-              {contextSummary(q.text)}
+              {contextSummary(stripQuoteTags(q.text))}
             </span>
             <button
               onClick={() => sessionId && ops.promote(sessionId, q.id)}

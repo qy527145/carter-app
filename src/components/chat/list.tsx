@@ -3,6 +3,8 @@ import {
   ArrowDown,
   ArrowUpRight,
   Bot,
+  ChevronDown,
+  ChevronUp,
   Eraser,
   Megaphone,
   MessageSquare,
@@ -11,6 +13,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { getAssistantEpisode, newAssistantEpisode, sendAssistantBriefing } from "../../lib/api";
+import { indexAt, sampleIndexes, stepBack, stepForward } from "../../lib/chatRail";
 import { fullTime } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { displayName, modelTitle, useModelCatalog } from "../../lib/modelLabel";
@@ -21,7 +24,7 @@ import { historyToTurns, type Turn, useStore } from "../../store";
 import { IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Panel";
 import { CursorLine } from "./fragments";
-import { TurnList } from "./turns";
+import { isUserPrompt, promptLabel, TurnList } from "./turns";
 
 // ---------------------------------------------------------------------------
 // 列表 + 贴底滚动
@@ -44,6 +47,96 @@ const SETTLE_MS = 1500;
 type Place = { gap: number; fromEnd: number };
 const scrollMemory = new Map<string, Place | "bottom">();
 const AT_BOTTOM = 48;
+
+// ---------------------------------------------------------------------------
+// 「我的消息」：右侧刻度轨 + 上一条 / 下一条
+// ---------------------------------------------------------------------------
+
+/** 一条用户自己说的话。`label` 只用于悬停提示。 */
+type PromptMark = { turn: number; label: string };
+
+/** 视口顶线，带上几像素余量：贴在顶上的那一句算「正在读它」。 */
+const RAIL_LINE = 12;
+
+/** 刻度轨最多画几道。再多就成了噪声（一道不到 6px 高）—— 精确的定位交给下面那对箭头。 */
+const RAIL_TICKS = 20;
+
+/**
+ * 量一遍「我的消息」现在各自离视口顶多远（只量已挂载的那些）。
+ *
+ * **同号取最后一处**：助理对话里往期原话是另一份 `TurnList`，画在本期上面、轮次号
+ * 与本期重叠 —— 按第一处取会跳到上一期的同一轮去。窗口化的列表下面那截还没画出来，
+ * 没挂载的轮次这里量不到，由刻度轨按数据跳（见 `jumpToPrompt`）。
+ */
+function promptTops(box: HTMLElement, prompts: PromptMark[]): { turn: number; top: number }[] {
+  const base = box.getBoundingClientRect().top;
+  const tops = new Map<number, number>();
+  for (const n of box.querySelectorAll<HTMLElement>("[data-turn]")) {
+    const k = Number(n.dataset.turn);
+    if (Number.isFinite(k)) tops.set(k, n.getBoundingClientRect().top - base);
+  }
+  return prompts.flatMap((p) => {
+    const top = tops.get(p.turn);
+    return top === undefined ? [] : [{ turn: p.turn, top }];
+  });
+}
+
+/**
+ * 右侧的刻度轨：这条会话里我说过的每一句，各占一道。
+ *
+ * 长对话里人回头找的几乎总是**自己说过的话** —— 模型那几千字只是在解释它。轨做成
+ * 「地图」而不是「跳上一条的按钮」：一眼能看出自己离上一次开口有多远，点哪一道就
+ * 去哪儿。太密就抽稀（见 `sampleIndexes`），首尾必留。
+ */
+function UserRail({
+  prompts,
+  current,
+  onJump,
+}: {
+  prompts: PromptMark[];
+  /** 视口顶线上那句的轮次号。没有就是还没量过。 */
+  current: number | null;
+  onJump: (turn: number) => void;
+}) {
+  const t = useT();
+  const ticks = useMemo(() => sampleIndexes(prompts.length, RAIL_TICKS), [prompts.length]);
+  // 少于三句时不画：两道刻度还不如直接滚一下。
+  if (prompts.length < 3) return null;
+  let active = -1;
+  if (current !== null) {
+    for (let i = 0; i < ticks.length; i++) {
+      if (prompts[ticks[i]].turn <= current) active = i;
+    }
+  }
+  return (
+    <div
+      role="group"
+      aria-label={t("chat.railTip")}
+      className="pointer-events-none absolute bottom-24 right-1.5 top-16 z-10 hidden flex-col items-end justify-center gap-[2px] md:flex"
+    >
+      {ticks.map((i, k) => (
+        // 刻度本身只有 3px 高，点击区要撑到 10px —— 不然得对着一条线瞄准。
+        <button
+          key={prompts[i].turn}
+          type="button"
+          onClick={() => onJump(prompts[i].turn)}
+          title={prompts[i].label || t("chat.railTip")}
+          aria-label={t("chat.railTip")}
+          aria-current={k === active ? "true" : undefined}
+          className="group/tick pointer-events-auto flex h-2.5 w-4 items-center justify-end"
+        >
+          <span
+            className={`h-[3px] rounded-full transition-[width,background-color] duration-150 ease-[var(--ease-out)] ${
+              k === active
+                ? "w-4 bg-ink/55"
+                : "w-2.5 bg-ink/20 group-hover/tick:w-4 group-hover/tick:bg-ink/45"
+            }`}
+          />
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export function MessageList() {
   const t = useT();
@@ -88,6 +181,99 @@ export function MessageList() {
   const applying = useRef(false);
   // 量「停在哪一轮」的延时器（见 `savePlace`）。
   const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // 「我的消息」：自己说过的每一句（秘书汇报这类 user 轮不算，见 `isUserPrompt`）。
+  const prompts = useMemo<PromptMark[]>(
+    () =>
+      turns.filter(isUserPrompt).map((x) => ({ turn: x.turn as number, label: promptLabel(x) })),
+    [turns],
+  );
+  // 刻度轨的高亮与那对箭头的可用状态。量 DOM 要读布局，滚动时每帧量一次太贵，
+  // 停稳了再量（见下面的防抖）。
+  const [rail, setRail] = useState<{ turn: number | null; prev: boolean; next: boolean }>({
+    turn: null,
+    prev: false,
+    next: false,
+  });
+  const railTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const measureRail = () => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const list = promptTops(box, prompts);
+    const tops = list.map((x) => x.top);
+    const at = indexAt(tops, RAIL_LINE);
+    setRail({
+      turn: at >= 0 ? list[at].turn : null,
+      prev: stepBack(tops, RAIL_LINE) !== null,
+      next: stepForward(tops, RAIL_LINE) !== null,
+    });
+  };
+
+  /**
+   * 跳到某一轮我的消息。
+   *
+   * 走 `requestTurnFocus`：窗口化的列表只挂了最近一批，很靠前的那一轮得先让
+   * `TurnList` 把窗口撑过去才找得到元素。撑开是下一帧的事，所以这里自己再等几帧
+   * 补一次落位 —— 元素一出现就滚过去。
+   */
+  const jumpToPrompt = (turn: number) => {
+    stick.current = false;
+    if (sessionId) useStore.getState().requestTurnFocus(sessionId, turn);
+    let frames = 0;
+    const tick = () => {
+      const nodes = scrollRef.current?.querySelectorAll<HTMLElement>(`[data-turn="${turn}"]`);
+      // 取最后一处：往期原话那份 `TurnList` 也带 `data-turn`，且轮次号与本期重叠。
+      const el = nodes && nodes.length > 0 ? nodes[nodes.length - 1] : null;
+      if (el) {
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+        flashTurn(el);
+        // 平滑滚动跑完再量一次高亮；期间 `onScroll` 在追底时会被跳过。
+        setTimeout(measureRail, 320);
+        return;
+      }
+      if (++frames < 90) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+
+  /** 上一条 / 下一条我的消息。落点由 `stepBack` / `stepForward` 决定。 */
+  const stepPrompt = (dir: -1 | 1) => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const list = promptTops(box, prompts);
+    const tops = list.map((x) => x.top);
+    const at = dir < 0 ? stepBack(tops, RAIL_LINE) : stepForward(tops, RAIL_LINE);
+    if (at !== null) jumpToPrompt(list[at].turn);
+  };
+  // 快捷键要读最新的 `prompts`，但监听器只该挂一次。
+  const stepRef = useRef(stepPrompt);
+  stepRef.current = stepPrompt;
+
+  // ⌘↑ / ⌘↓ 在「我的消息」之间走。输入框里不抢：那两下是文本光标的操作。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest?.('input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+      stepRef.current(e.key === "ArrowUp" ? -1 : 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // 我的消息多了一条、或者换了会话，就重量一次。
+  //
+  // 依赖写 `prompts.length` 而不是 `turns`：流式期间 `turns` 每来一帧增量就换一个新
+  // 数组，跟着量一遍等于每帧读一次布局。多一条消息才需要重算。
+  // 再补一次延时量：刚进会话那一下还在滚到底、往期原话也在陆续画上来，第一次量不准。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 量的是 DOM，`measureRail` 每次渲染都是新的，进依赖会死循环
+  useEffect(() => {
+    measureRail();
+    const timer = setTimeout(() => measureRail(), 400);
+    return () => clearTimeout(timer);
+  }, [prompts.length, sessionId]);
 
   /**
    * 量一下视口最上面那一轮，记下它**下面**还有几轮。
@@ -257,6 +443,9 @@ export function MessageList() {
     }
     stick.current = gap < AT_BOTTOM;
     setAway(gap > 400);
+    // 刻度轨的高亮跟着滚动走，但停稳再量：滚动中每帧读一遍布局会把滚动本身拖卡。
+    clearTimeout(railTimer.current);
+    railTimer.current = setTimeout(measureRail, 120);
   };
 
   const toBottom = () => scrollToBottom(true);
@@ -334,6 +523,45 @@ export function MessageList() {
         <ArrowDown size={12} />
         {t("chat.backToLatest")}
       </button>
+      {/* 「我的消息」刻度轨：一眼看出自己上次开口离现在有多远，点一下就到。 */}
+      <UserRail prompts={prompts} current={rail.turn} onJump={jumpToPrompt} />
+      {/* 上一条 / 下一条我的消息。回答很长时，这两下比拖着滚动条摸回去快得多。
+          没有可去的那一头就淡出并让出点击（不卸载：否则另一半会上下跳一格）。 */}
+      {prompts.length > 1 && (
+        <div className="absolute bottom-3 right-3 z-10 flex flex-col gap-1">
+          {(
+            [
+              {
+                dir: -1 as const,
+                on: rail.prev,
+                icon: <ChevronUp size={13} />,
+                tip: "chat.prevMine",
+              },
+              {
+                dir: 1 as const,
+                on: rail.next,
+                icon: <ChevronDown size={13} />,
+                tip: "chat.nextMine",
+              },
+            ] as const
+          ).map((b) => (
+            <button
+              key={b.tip}
+              type="button"
+              onClick={() => stepPrompt(b.dir)}
+              tabIndex={b.on ? 0 : -1}
+              aria-hidden={!b.on}
+              title={t(b.tip)}
+              aria-label={t(b.tip)}
+              className={`carter-press flex size-7 items-center justify-center rounded-full bg-elevated text-dim shadow-soft ring-1 ring-edge transition-[opacity,translate] duration-200 ease-[var(--ease-out)] hover:text-ink ${
+                b.on ? "opacity-100" : "pointer-events-none translate-y-1 opacity-0"
+              }`}
+            >
+              {b.icon}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -658,6 +886,17 @@ function EmptyState() {
   );
 }
 
+/** 跳到某一轮之后闪一下：告诉人「就是这一条」，不然一跳过去只剩满屏正文。 */
+function flashTurn(el: HTMLElement) {
+  el.animate(
+    [
+      { boxShadow: "inset 0 0 0 2px color-mix(in oklab, var(--accent) 45%, transparent)" },
+      { boxShadow: "inset 0 0 0 2px transparent" },
+    ],
+    { duration: 1400, easing: "ease-out" },
+  );
+}
+
 function TouchFocus({ stick }: { stick: React.RefObject<boolean> }) {
   const focus = useStore((s) => s.focusTurn);
   const sessionId = useStore((s) => s.sessionId);
@@ -685,13 +924,7 @@ function TouchFocus({ stick }: { stick: React.RefObject<boolean> }) {
     // 别让贴底逻辑把刚跳过去的位置抢回去。
     stick.current = false;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
-    el.animate(
-      [
-        { boxShadow: "inset 0 0 0 2px color-mix(in oklab, var(--accent) 45%, transparent)" },
-        { boxShadow: "inset 0 0 0 2px transparent" },
-      ],
-      { duration: 1400, easing: "ease-out" },
-    );
+    flashTurn(el);
     clear();
   }, [focus, sessionId, turns, clear, stick]);
   return null;

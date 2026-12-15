@@ -66,6 +66,27 @@ export function hasSelection(): boolean {
   return !!sel && !sel.isCollapsed && sel.toString().trim().length > 0;
 }
 
+/** 选中的那段文字（去掉首尾空白）。没有选中返回 `null`。 */
+export function selectionText(): string | null {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed) return null;
+  const text = sel.toString().trim();
+  return text.length > 0 ? text : null;
+}
+
+/**
+ * 选区是不是落在这个元素里。
+ *
+ * 「选中的一段话在**哪条消息**里」决定右键菜单给什么：在这一条里就是「引用这段」，
+ * 在别处（侧栏、输入框）就还是系统菜单。锚点与焦点都要落进来 —— 从上面某条回答
+ * 一路拖到这一条里，起点在那边，那属于「在那边选的」。
+ */
+export function selectionIn(el: Element | null): boolean {
+  const sel = window.getSelection();
+  if (!el || !sel || sel.isCollapsed || !sel.anchorNode) return false;
+  return el.contains(sel.anchorNode) && sel.toString().trim().length > 0;
+}
+
 function isEditable(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   if (!el || typeof el.closest !== "function") return false;

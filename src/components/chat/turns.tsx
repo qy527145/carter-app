@@ -7,6 +7,7 @@ import {
   Megaphone,
   MessageSquare,
   MessagesSquare,
+  Quote,
   Radar,
   RotateCcw,
   RotateCw,
@@ -33,6 +34,7 @@ import { useConversationMode } from "../../lib/conversationMode";
 import { fmtDuration, fullTime, msgTime } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { parseContexts, stripContextTags } from "../../lib/promptContext";
+import { parseQuotes, quotePreview, stripQuoteTags } from "../../lib/quote";
 import { ASSISTANT_CHAT_ID, jumpToTurn, openSession } from "../../lib/sessionOps";
 import { TOAST_MS } from "../../lib/toast";
 import { speak, useSpeak } from "../../lib/voice/speak";
@@ -40,9 +42,17 @@ import { type Item, type RetryView, type Turn, useStore } from "../../store";
 import { MessageImages } from "../Composer";
 import { ContextChips } from "../ContextChip";
 import { ReadingModal } from "../ReadingModal";
-import { hasSelection, type MenuEntry, useContextMenu } from "../ui/ContextMenu";
+import {
+  hasSelection,
+  type MenuEntry,
+  selectionIn,
+  selectionText,
+  useContextMenu,
+} from "../ui/ContextMenu";
 import { ConfirmDialog } from "../ui/Panel";
+import { QuoteBlock } from "../ui/Quote";
 import { assistantActionSlots, forkTarget, mergeAssistantRuns } from "./changes";
+import { CollapsibleBody } from "./collapsible";
 import { type AssistantTurnT, ItemView, ProcessGroup, segmentsOf } from "./fragments";
 import {
   BriefingTurn,
@@ -208,6 +218,7 @@ function AssistantTurn({
 }) {
   const tr = useT();
   const openInspector = useStore((s) => s.openInspector);
+  const quoteToComposer = useStore((s) => s.quoteToComposer);
   const mode = useConversationMode();
   const menu = useContextMenu();
   const items = t.items;
@@ -261,8 +272,9 @@ function AssistantTurn({
   };
 
   const onContextMenu = (e: React.MouseEvent) => {
-    // 有选中文字时让系统菜单出来：用户要的多半是「复制选中的这一段」。
-    if (hasSelection()) return;
+    const picked = selectionIn(e.currentTarget) ? selectionText() : null;
+    // 有选中文字、但选在别处：让系统菜单出来（用户要的多半是「复制选中的这一段」）。
+    if (!picked && hasSelection()) return;
     const entries: MenuEntry[] = [];
     if (answer) {
       entries.push({
@@ -299,9 +311,31 @@ function AssistantTurn({
         onSelect: () => openInspector(t.turn ?? null),
       });
     }
-    if (entries.length === 0) return;
+    if (entries.length === 0 && !picked) return;
     e.preventDefault();
-    menu.open({ x: e.clientX, y: e.clientY }, entries);
+    // 选中的一段在最前面：这一刻右键的意图就是它。分隔线之后才是整轮的常规动作。
+    menu.open(
+      { x: e.clientX, y: e.clientY },
+      picked
+        ? [
+            {
+              label: tr("turn.quoteSelection"),
+              icon: <Quote size={12} />,
+              onSelect: () => {
+                window.getSelection()?.removeAllRanges();
+                quoteToComposer(picked);
+              },
+            },
+            {
+              label: tr("turn.copySelection"),
+              icon: <Copy size={12} />,
+              onSelect: () => void copyText(picked),
+            },
+            ...(entries.length > 0 ? (["separator"] as const) : []),
+            ...entries,
+          ]
+        : entries,
+    );
   };
 
   // 精简模式只在渲染这一层换一种切法（见 `segmentsOf`），数据与动作都不变。
@@ -458,7 +492,10 @@ function UserTurn({
 }) {
   const t = useT();
   const menu = useContextMenu();
+  const quoteToComposer = useStore((s) => s.quoteToComposer);
   const { contexts, rest } = useMemo(() => parseContexts(turn.text), [turn.text]);
+  // 引文与正文分开：引文是用户从上面圈出来的一段，正文才是他这轮要说的话。
+  const { quotes, rest: body } = useMemo(() => parseQuotes(rest), [rest]);
   // 与回答那边同一套反馈：就地变对勾，2.5 秒后复位。
   const [copied, setCopied] = useState(false);
   const [confirmingRetry, setConfirmingRetry] = useState(false);
@@ -470,6 +507,13 @@ function UserTurn({
   }, [copied]);
 
   const retry = () => (retryAsks ? setConfirmingRetry(true) : onRetry?.());
+
+  // 引用之后把选区收掉：留着那一截高亮，看起来像「还选中着、随时会再引一次」，
+  // 而光标已经去了输入框。
+  const quotePicked = (picked: string) => {
+    window.getSelection()?.removeAllRanges();
+    quoteToComposer(picked);
+  };
 
   // 这条会话是不是某张工单的执行会话：按会话 id 认（工单上记着它的执行会话），
   // 不读任务书里写了什么。
@@ -483,7 +527,7 @@ function UserTurn({
       {
         label: t("turn.copyMessage"),
         icon: <Copy size={12} />,
-        onSelect: () => void copyText(stripContextTags(turn.text)),
+        onSelect: () => void copyText(stripQuoteTags(stripContextTags(turn.text))),
       },
     ];
     if (onRetry) {
@@ -517,20 +561,51 @@ function UserTurn({
     <div
       className="group/msg flex flex-col items-end"
       onContextMenu={(e) => {
-        if (hasSelection()) return;
+        // 选中了这一条里的字：菜单换成「引用 / 复制选中」，不交给系统。
+        // 因为这里最想要的动作是「引用这段再追问」，系统菜单给不了。
+        const picked = selectionIn(e.currentTarget) ? selectionText() : null;
+        if (!picked) {
+          if (hasSelection()) return;
+          e.preventDefault();
+          menu.open({ x: e.clientX, y: e.clientY }, menuEntries());
+          return;
+        }
         e.preventDefault();
-        menu.open({ x: e.clientX, y: e.clientY }, menuEntries());
+        menu.open({ x: e.clientX, y: e.clientY }, [
+          {
+            label: t("turn.quoteSelection"),
+            icon: <Quote size={12} />,
+            onSelect: () => quotePicked(picked),
+          },
+          {
+            label: t("turn.copySelection"),
+            icon: <Copy size={12} />,
+            onSelect: () => void copyText(picked),
+          },
+          "separator",
+          ...menuEntries(),
+        ]);
       }}
     >
       {/* 粘贴的图片在会话里存的是 `[img:...]` 引用 token，回看时要渲染回图。
           纯文本消息走 MessageImages 的文本分支，行为与直接输出一致。 */}
       <div className="max-w-[75%] break-words rounded-2xl bg-bubble px-3.5 py-2 text-sm leading-relaxed text-ink">
         {contexts.length > 0 && (
-          <div className={rest ? "mb-1.5" : ""}>
+          <div className={body ? "mb-1.5" : ""}>
             <ContextChips contexts={contexts} />
           </div>
         )}
-        <MessageImages text={rest} />
+        {quotes.length > 0 && (
+          <div className={body ? "mb-1.5" : ""}>
+            {quotes.map((q, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: 引文按圈选先后排列，同一段话可以引两次
+              <QuoteBlock key={i} text={q} />
+            ))}
+          </div>
+        )}
+        <CollapsibleBody estimate={body.length > 600}>
+          <MessageImages text={body} />
+        </CollapsibleBody>
       </div>
       <div className="mt-1 flex items-center justify-end gap-2">
         <div className={`${ACTION_ROW} justify-end`}>
@@ -544,7 +619,8 @@ function UserTurn({
             }
             label={copied ? t("common.copied") : t("common.copy")}
             onClick={async () => {
-              if (await copyText(stripContextTags(turn.text), null)) setCopied(true);
+              if (await copyText(stripQuoteTags(stripContextTags(turn.text)), null))
+                setCopied(true);
             }}
           />
           {onRetry && (
@@ -878,6 +954,39 @@ function sameTurn(a: TurnViewProps, b: TurnViewProps) {
 }
 
 const TurnView = memo(TurnViewImpl, sameTurn);
+
+/**
+ * 这一轮是不是「用户自己说的话」。
+ *
+ * 秘书汇报、定期简报、后台通知、跨会话来信也都是 user 轮 —— 后端以用户身份把它们
+ * 写进会话，模型下一轮要看到它们。但它们不是老板打的字，所以不进「我的消息」刻度轨，
+ * 也不算「上一条我的消息」。
+ */
+export function isUserPrompt(turn: Turn): boolean {
+  if (turn.role !== "user" || turn.turn === undefined) return false;
+  const s = turn.text;
+  return !(
+    isBriefing(s) ||
+    s.startsWith(PUSH_MARK) ||
+    s.startsWith(REPORT_MARK) ||
+    s.startsWith(EVENT_MARK) ||
+    s.startsWith(DONE_MARK) ||
+    s.startsWith(AGENT_DONE_MARK) ||
+    s.startsWith(PEER_MARK)
+  );
+}
+
+/**
+ * 刻度轨的悬停提示：去掉上下文卡片与引用标记后的第一行。
+ *
+ * 标签里的正文可能有几万字（一份文档），原样塞进 `title` 会把提示撑成一面墙；
+ * 压成一行才是「这是哪一句」。
+ */
+export function promptLabel(turn: Turn): string {
+  if (turn.role !== "user") return "";
+  const { rest } = parseContexts(turn.text);
+  return quotePreview(rest, 48);
+}
 
 /** 首屏挂多少轮、往上翻一次补多少轮。 */
 const INITIAL_TURNS = 24;

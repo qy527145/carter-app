@@ -331,6 +331,16 @@ type Store = Conv & {
    */
   composerDraft: string | null;
   /**
+   * 要摆进输入框的一条引用：选中一段话 → 右键「引用这段并追问」。
+   *
+   * 走一次性通道而不是复用 `composerDraft`：那条是**整段替换**，会把用户手上打了
+   * 一半的话冲掉。引用只是往输入框上方再加一段，打完字之后仍然在原处。输入框取走后
+   * 清回 `null`（`id` 用来区分连着引两次同一段话）。
+   */
+  composerQuote: { text: string; id: number } | null;
+  quoteToComposer: (text: string) => void;
+  clearComposerQuote: () => void;
+  /**
    * 会话正在新建 / 切换，还没接上。
    *
    * 「交给卡特」现在先切到对话页、把卡片摆进输入框，再等后端把会话开出来 ——
@@ -601,6 +611,10 @@ export function withCurrent(
 let focusSeq = 0;
 const nextFocusId = () => ++focusSeq;
 
+/** 引用通道的请求号：同一段话连着引两次也要各摆一次。 */
+let quoteSeq = 0;
+const nextQuoteId = () => ++quoteSeq;
+
 const emptyConversation: Conv = {
   turns: [],
   streaming: false,
@@ -700,6 +714,7 @@ export const useStore = create<Store>((set) => ({
   queued: [],
   sessionsNonce: 0,
   composerDraft: null,
+  composerQuote: null,
   opening: false,
   composerContexts: [],
 
@@ -833,6 +848,8 @@ export const useStore = create<Store>((set) => ({
   requestTurnFocus: (sessionId, turn) => set({ focusTurn: { sessionId, turn, id: nextFocusId() } }),
   clearTurnFocus: () => set({ focusTurn: null }),
   setComposerDraft: (composerDraft) => set({ composerDraft }),
+  quoteToComposer: (text) => set({ composerQuote: { text, id: nextQuoteId() } }),
+  clearComposerQuote: () => set({ composerQuote: null }),
   setComposerContexts: (contexts) => set({ composerContexts: contexts }),
   toggleComposerContext: (card) =>
     set((s) => {
