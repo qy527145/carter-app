@@ -617,6 +617,8 @@ function PolicyTable({ policy }: { policy?: Policy }) {
   const [scopeSel, setScopeSel] = useState("global");
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState(false);
+  // 撤销 / 保存后让细则表单跟着重挂，别留着旧输入。
+  const [rev, setRev] = useState(0);
   const dirtyRef = useRef(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(incoming);
   dirtyRef.current = dirty;
@@ -662,6 +664,7 @@ function PolicyTable({ policy }: { policy?: Policy }) {
     saveAssistantPolicy(cleaned)
       .then((saved) => {
         setDraft(saved);
+        setRev((n) => n + 1);
         toastOk(tr("授权表已保存", "Permissions saved"));
       })
       .catch(toastError)
@@ -799,7 +802,7 @@ function PolicyTable({ policy }: { policy?: Policy }) {
         <Collapse open={details}>
           <div className="mt-2">
             <DetailFields
-              key={scopeKey(scope)}
+              key={`${scopeKey(scope)}-${rev}`}
               p={draft}
               scope={scope}
               rule={rule}
@@ -817,7 +820,10 @@ function PolicyTable({ policy }: { policy?: Policy }) {
           size="sm"
           variant="ghost"
           disabled={busy || !dirty}
-          onClick={() => setDraft(incoming)}
+          onClick={() => {
+            setDraft(incoming);
+            setRev((n) => n + 1);
+          }}
         >
           {tr("撤销", "Discard")}
         </Button>

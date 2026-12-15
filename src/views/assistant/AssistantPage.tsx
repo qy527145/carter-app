@@ -140,7 +140,7 @@ export function AssistantPage() {
         <AtAGlance metrics={a.metrics} name={name} />
 
         <Section title={tr("配置", "Setup")}>
-          <Card className="flex items-center gap-3">
+          <Card className="flex items-center gap-3" onClick={() => openSettings("assistant")}>
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-ink/[0.045] text-dim">
               <SlidersHorizontal size={15} />
             </span>
@@ -155,9 +155,7 @@ export function AssistantPage() {
                 )}
               </div>
             </div>
-            <Button size="sm" onClick={() => openSettings("assistant")}>
-              {tr("打开设置", "Open settings")}
-            </Button>
+            <ChevronRight size={14} className="shrink-0 text-dim" />
           </Card>
         </Section>
         <MemoryLink name={name} count={(a.memories ?? []).length} />
