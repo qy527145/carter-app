@@ -531,14 +531,32 @@ function UserTurn({
     sessionId ? (s.assistant?.tickets.find((t) => t.session_id === sessionId) ?? null) : null,
   );
 
-  const menuEntries = (): MenuEntry[] => {
+  // 朗读也给自己发的那条：想听一遍「我刚才是不是这么写的」很常见。与回答那边
+  // 同一套 id 分法 —— 整条一个、选中一段一个，标签才不会串。
+  const speakReady = useSpeakReady();
+  const speakId = useId();
+  const speaking = useSpeak(speakId).status !== "idle";
+  const pickedSpeakId = `${speakId}:pick`;
+  const pickedSpeaking = useSpeak(pickedSpeakId).status !== "idle";
+  // 「我说了什么」：上下文与引用标签剥掉，剩下的话与复制出去的一致。
+  const said = stripQuoteTags(stripContextTags(turn.text)).trim();
+
+  const menuEntries = (hasPicked: boolean): MenuEntry[] => {
     const entries: MenuEntry[] = [
       {
         label: t("turn.copyMessage"),
         icon: <Copy size={12} />,
-        onSelect: () => void copyText(stripQuoteTags(stripContextTags(turn.text))),
+        onSelect: () => void copyText(said),
       },
     ];
+    // 选中了字就只读那一段（下面选中那一组），不在这里再给一条全文朗读。
+    if (speakReady && !hasPicked && said) {
+      entries.push({
+        label: speaking ? t("turn.stopSpeaking") : t("turn.speak"),
+        icon: <Volume2 size={12} />,
+        onSelect: () => void speak(speakId, said),
+      });
+    }
     if (onRetry) {
       entries.push({ label: t("turn.reask"), icon: <RotateCcw size={12} />, onSelect: retry });
     }
@@ -576,11 +594,11 @@ function UserTurn({
         if (!picked) {
           if (hasSelection()) return;
           e.preventDefault();
-          menu.open({ x: e.clientX, y: e.clientY }, menuEntries());
+          menu.open({ x: e.clientX, y: e.clientY }, menuEntries(false));
           return;
         }
         e.preventDefault();
-        menu.open({ x: e.clientX, y: e.clientY }, [
+        const pickedEntries: MenuEntry[] = [
           {
             label: t("turn.quoteSelection"),
             icon: <Quote size={12} />,
@@ -591,8 +609,19 @@ function UserTurn({
             icon: <Copy size={12} />,
             onSelect: () => void copyText(picked),
           },
+        ];
+        // 圈了字就是在说「读这几句」，与回答那边同一个口径。
+        if (speakReady) {
+          pickedEntries.push({
+            label: pickedSpeaking ? t("turn.stopSpeaking") : t("turn.speakSelection"),
+            icon: <Volume2 size={12} />,
+            onSelect: () => void speak(pickedSpeakId, picked),
+          });
+        }
+        menu.open({ x: e.clientX, y: e.clientY }, [
+          ...pickedEntries,
           "separator",
-          ...menuEntries(),
+          ...menuEntries(true),
         ]);
       }}
     >
