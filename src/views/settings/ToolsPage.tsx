@@ -17,13 +17,12 @@ import {
   type CuaStatus,
   cuaStatus,
   getBashTimeout,
-  listCuaApps,
   listCuaGrants,
   listTools,
   type OnTimeout,
+  revokeCuaGrant,
   setAppSettings,
   setBashTimeout,
-  setCuaGrant,
   type ToolRow,
 } from "../../lib/api";
 import { useT } from "../../lib/i18n";
@@ -147,32 +146,25 @@ function BashTimeoutRow() {
 
 /// 电脑操作的授权表。
 ///
-/// 授权按**稳定身份**（可执行文件路径）记账，不按窗口句柄 —— 句柄会被系统
-/// 回收再分配给别的窗口。所以这里按身份归并：同一个程序开几个窗口只占一行，
-/// 关掉窗口也不影响已保存的授权。
-type CuaRow = { identity: string; name: string; windows: number; allow: boolean };
+/// **只列已授权的程序**，不列「当前有哪些窗口」—— 窗口清单是每时每刻都在变的
+/// 东西，铺出来就是十五行「已拒绝」，既没有信息量也没法操作。真正的入口是
+/// 模型第一次要碰某个程序时那一次确认；这里只负责事后撤销和看全貌。
+type CuaRow = { identity: string; name: string };
+
+/** `C:\...\Code.exe` → `Code.exe`。 */
+function fileName(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
 
 async function loadCua(): Promise<{ status: CuaStatus; rows: CuaRow[] }> {
   const status = await cuaStatus();
   if (!status.supported) return { status, rows: [] };
-  const [apps, grants] = await Promise.all([listCuaApps(), listCuaGrants()]);
-  const allow = new Map(grants.map((g) => [g.app, g.allow] as const));
-  const byIdentity = new Map<string, CuaRow>();
-  for (const app of apps) {
-    const identity = app.identity || app.id;
-    const row = byIdentity.get(identity);
-    if (row) {
-      row.windows += 1;
-      continue;
-    }
-    byIdentity.set(identity, {
-      identity,
-      name: app.name,
-      windows: 1,
-      allow: allow.get(identity) ?? false,
-    });
-  }
-  const rows = [...byIdentity.values()].sort((a, b) => a.identity.localeCompare(b.identity));
+  const grants = await listCuaGrants();
+  const rows = grants
+    .filter((g) => g.allow)
+    .map((g) => ({ identity: g.app, name: fileName(g.app) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
   return { status, rows };
 }
 
@@ -196,23 +188,14 @@ function CuaSection() {
 
   if (!state.data) return null;
   const { status, rows } = state.data;
-  const allowed = rows.filter((r) => r.allow).length;
 
   return (
     <div className="mt-8">
       <div className="mb-2 flex items-baseline gap-2">
         <span className="text-sm text-ink">{t("cua.title")}</span>
         {status.supported && (
-          <span className="text-[11px] text-dim">
-            {t("cua.allowedCount", { n: allowed, total: rows.length })}
-          </span>
+          <span className="text-[11px] text-dim">{t("cua.grantedCount", { n: rows.length })}</span>
         )}
-        <button
-          onClick={() => state.reload()}
-          className="ml-auto text-[11px] text-dim underline transition-colors hover:text-ink"
-        >
-          {t("cua.refresh")}
-        </button>
       </div>
 
       {!status.supported ? (
@@ -221,7 +204,7 @@ function CuaSection() {
         <>
           <div className="mb-3 text-xs leading-relaxed text-dim">{t("cua.intro")}</div>
 
-          <Card className="mb-3 flex items-center gap-2">
+          <Card className="mb-2 flex items-center gap-2">
             <span className="text-sm text-ink">{t("cua.autoApprove")}</span>
             <span className="text-[11px] text-dim">{t("cua.autoApproveHint")}</span>
             <span className="ml-auto">
@@ -233,34 +216,32 @@ function CuaSection() {
             </span>
           </Card>
 
-          <div className="space-y-2">
-            {rows.length === 0 && <div className="text-xs text-dim">{t("cua.empty")}</div>}
-            {rows.map((row) => (
-              <Card key={row.identity} className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm text-ink">{row.name}</span>
-                  <span className="text-[10px] text-dim">
-                    {t("cua.windows", { n: row.windows })}
-                  </span>
-                  <span className="ml-auto flex items-center gap-2">
-                    <span className="text-[11px] text-dim">
-                      {row.allow ? t("cua.allowed") : t("cua.denied")}
-                    </span>
-                    <Switch
-                      checked={row.allow}
-                      onChange={(v) => {
-                        void setCuaGrant(row.identity, v).then(() => state.reload());
+          {rows.length === 0 ? (
+            <div className="rounded-xl border border-edge border-dashed px-4 py-3 text-xs text-dim">
+              {t("cua.emptyGrants")}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {rows.map((row) => (
+                <Card key={row.identity} className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm text-ink">{row.name}</span>
+                    <button
+                      onClick={() => {
+                        void revokeCuaGrant(row.identity).then(() => state.reload());
                       }}
-                      label={row.name}
-                    />
-                  </span>
-                </div>
-                <div className="mono truncate text-[11px] text-dim" title={row.identity}>
-                  {row.identity}
-                </div>
-              </Card>
-            ))}
-          </div>
+                      className="ml-auto text-[11px] text-dim underline transition-colors hover:text-ink"
+                    >
+                      {t("cua.revoke")}
+                    </button>
+                  </div>
+                  <div className="mono truncate text-[11px] text-dim" title={row.identity}>
+                    {row.identity}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
 
           <div className="mono mt-3 truncate text-[11px] text-dim">
             {t("cua.path")}: {status.grants_path}

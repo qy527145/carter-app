@@ -214,6 +214,15 @@ mod tests {
         CuaTool::new(&model, None, false)
     }
 
+    /// 设置页的开关列表读的是 `list_tools`，它只看 `status().supported`。
+    /// 这两件事任何一件不成立，`cua` 就会从工具管理里消失 —— 之前已经漏过一次。
+    #[test]
+    #[cfg(windows)]
+    fn the_tool_is_advertised_where_the_driver_works() {
+        assert!(crate::cua::status().supported, "Windows 上必须有真驱动");
+        assert_eq!(CuaTool::for_display().name(), "cua");
+    }
+
     #[test]
     fn schema_covers_every_advertised_action() {
         let tool = tool();
