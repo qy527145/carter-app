@@ -30,7 +30,7 @@ model-controlled selector`：provider 自带动作目录，注册表只记名字
 
 | 平台 | 状态 | 说明 |
 | --- | --- | --- |
-| Windows 11 x64 | 可用 | 窗口枚举、截图、点击/拖动/滚动、打字、按键、前台切换 |
+| Windows 11 x64 | 可用 | 窗口枚举、UIA 读树 / invoke / set_value、截图、点击/拖动/滚动、打字、按键、前台切换 |
 | macOS 14+ | 未实现 | 需要 AXUIElement + CGEvent + ScreenCaptureKit + 两项系统权限 |
 | Linux | 未实现 | X11 可走 AT-SPI2；Wayland 无通用方案 |
 | Android | 不可用 | 只能应用内 AccessibilityService，且需用户手动开启 |
@@ -39,14 +39,22 @@ model-controlled selector`：provider 自带动作目录，注册表只记名字
 未实现的平台由 [`NullDriver`] 顶上：照样编得过、测得过，`Capabilities` 里带着
 一句能照着做的原因，模型看到的不是 `unimplemented`。
 
-## Windows 驱动还没做的
+## 已知限制
 
-`get_tree` / `invoke` / `set_value`（UI Automation）。口子已经留好，见
-`src/driver/windows.rs` 末尾的注释；写好后把这三个名字加进 `METHODS`、
-`app_level_accessibility` 置 `true`，上层一行不用改。
+* **树的深度取决于应用暴露多少。** UIA 是应用自己实现的：命令提示符能读到
+  `title_bar` / `tab` / `menu_bar` / 窗口按钮，而 VS Code（Electron）只暴露到
+  外层几个 pane，编辑器区域读不出来。这类应用只能退到「截图 + 坐标」。
+* **`invoke` 需要元素支持 Invoke 模式。** 自定义控件常常只支持坐标点击，
+  这时返回的是 `NATIVE_ERROR` 而不是静默失败。
+* **所有指针与键盘操作都是 L1（系统输入）。** 这一版没有后台输入：`SetCursorPos`
+  会真的挪光标。`background_input` 能力声明为 `false`，界面该据此提示用户。
 
-**这一步是关键**：现在这一版只能靠截图 + 坐标，模型看不见控件语义，长任务会反复
-试错。UIA 补上之后才能走「读树 → invoke」那条不碰鼠标的路。
+## 遍历参数为什么由驱动自己记
+
+`get_tree` 可以带 `max_elements` / `max_depth`，它们会改变元素序号。`invoke`
+只收到一个序号，所以驱动必须按**同一组**参数重走一遍遍历，否则序号会指到
+别的控件上。这条约束在契约层看不到 —— 契约层的「代际」只保证「树没换过」，
+不保证「遍历参数没变」。
 
 ## 三个反直觉的约定
 
@@ -81,6 +89,7 @@ let tree = cua.run("get_tree", serde_json::json!({ "app": "1234567" })).await?;
 
 ```bash
 cargo test -p carter-cua      # 25 个，全部不碰系统 API
+cargo run -p carter-cua --example smoke   # 真机只读冒烟：列窗口、读树、截图
 cargo clippy -p carter-cua --all-targets -- -D warnings
 ```
 

@@ -31,6 +31,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::BOOL;
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+mod uia;
+
 use crate::driver::CuaDriver;
 use crate::geometry;
 use crate::types::{
@@ -52,11 +57,19 @@ const METHODS: &[&str] = &[
     "scroll",
     "type_text",
     "press_key",
+    "get_tree",
+    "invoke",
+    "set_value",
     "release_inputs",
 ];
 
 pub struct WindowsDriver {
     caps: Capabilities,
+    /// 每个窗口上次 `get_tree` 用的遍历参数。
+    ///
+    /// 元素序号是遍历下标，参数一变下标就整体错位 —— `invoke` 必须按同一组
+    /// 参数重走一遍，否则会点到别的控件上。这条约束在契约层看不到，只能驱动自己记。
+    traversal: Mutex<HashMap<String, (usize, u32)>>,
 }
 
 impl WindowsDriver {
@@ -65,7 +78,7 @@ impl WindowsDriver {
             caps: Capabilities {
                 platform: Platform::Windows,
                 methods: METHODS.iter().map(|s| (*s).to_string()).collect(),
-                app_level_accessibility: false,
+                app_level_accessibility: true,
                 // SendInput 会真的挪光标：这一版没有后台输入。
                 background_input: false,
                 system_input: true,
@@ -73,7 +86,18 @@ impl WindowsDriver {
                 coordinate_space: None,
                 keystroke_notation: "Ctrl+Shift+S".to_string(),
             },
+            traversal: Mutex::new(HashMap::new()),
         }
+    }
+}
+
+impl WindowsDriver {
+    fn traversal_for(&self, app: &str) -> (usize, u32) {
+        self.traversal
+            .lock()
+            .ok()
+            .and_then(|t| t.get(app).copied())
+            .unwrap_or((uia::DEFAULT_MAX_ELEMENTS, uia::DEFAULT_MAX_DEPTH))
     }
 }
 
@@ -116,6 +140,42 @@ impl CuaDriver for WindowsDriver {
                     "format": "png",
                     "target": { "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height },
                 }))
+            }
+            "get_tree" => {
+                let app = app_arg(&args)?.to_string();
+                let hwnd = hwnd_from(&app)?;
+                let max_elements = args
+                    .get("max_elements")
+                    .and_then(Value::as_u64)
+                    .map(|v| v.clamp(1, 2000) as usize)
+                    .unwrap_or(uia::DEFAULT_MAX_ELEMENTS);
+                let max_depth = args
+                    .get("max_depth")
+                    .and_then(Value::as_u64)
+                    .map(|v| v.clamp(1, 32) as u32)
+                    .unwrap_or(uia::DEFAULT_MAX_DEPTH);
+                if let Ok(mut t) = self.traversal.lock() {
+                    t.insert(app.clone(), (max_elements, max_depth));
+                }
+                uia::tree(hwnd, max_elements, max_depth)
+            }
+            "invoke" => {
+                let app = app_arg(&args)?.to_string();
+                let hwnd = hwnd_from(&app)?;
+                let index = element_index(&args)?;
+                let (max_elements, max_depth) = self.traversal_for(&app);
+                uia::invoke(hwnd, index, max_elements, max_depth)
+            }
+            "set_value" => {
+                let app = app_arg(&args)?.to_string();
+                let hwnd = hwnd_from(&app)?;
+                let index = element_index(&args)?;
+                let value = args
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| CuaError::invalid_args("缺少 value"))?;
+                let (max_elements, max_depth) = self.traversal_for(&app);
+                uia::set_value(hwnd, index, value, max_elements, max_depth)
             }
             "activate" => {
                 let hwnd = hwnd_from(app_arg(&args)?)?;
@@ -606,6 +666,14 @@ fn app_arg(args: &Value) -> CuaResult<&str> {
     args.get("app")
         .and_then(Value::as_str)
         .ok_or_else(|| CuaError::invalid_args("缺少 app"))
+}
+
+/// 契约层已经把 `element` 从 `<代际>:<序号>` 改写成了序号。
+fn element_index(args: &Value) -> CuaResult<usize> {
+    args.get("element")
+        .and_then(Value::as_u64)
+        .map(|v| v as usize)
+        .ok_or_else(|| CuaError::invalid_args("缺少元素序号"))
 }
 
 fn int_arg(args: &Value, name: &str) -> CuaResult<i32> {
