@@ -20,3 +20,17 @@ export function sttEndpoint(base: string): string {
   if (b.endsWith("/v1")) return `${b}/audio/transcriptions`;
   return `${b}/v1/audio/transcriptions`;
 }
+
+/**
+ * DeepSeek 工具接口的完整地址（`/v1/tools/{asr,tts,ocr}`）。
+ *
+ * 与后端 `tts::tools_endpoint` 同一套规则：已经指向尾段就原样用；到 `/v1`
+ * 为止只补尾段；其余补 `/v1/尾段`。设置页用它显示「会请求 …」。
+ */
+export function toolsEndpoint(base: string, tail: "asr" | "tts" | "ocr"): string {
+  const b = base.trim().replace(/\/+$/, "");
+  if (!b) return "";
+  if (b.endsWith(`/tools/${tail}`)) return b;
+  if (b.endsWith("/v1")) return `${b}/tools/${tail}`;
+  return `${b}/v1/tools/${tail}`;
+}

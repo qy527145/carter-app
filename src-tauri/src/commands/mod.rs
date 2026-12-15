@@ -16,6 +16,7 @@ pub(crate) mod skills;
 pub(crate) mod team;
 pub(crate) mod tools;
 pub(crate) mod update;
+pub(crate) mod voice;
 
 pub(crate) use app::*;
 pub(crate) use assistant::*;
@@ -32,3 +33,4 @@ pub(crate) use skills::*;
 pub(crate) use team::*;
 pub(crate) use tools::*;
 pub(crate) use update::*;
+pub(crate) use voice::*;

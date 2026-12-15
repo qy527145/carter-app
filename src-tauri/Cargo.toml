@@ -23,6 +23,8 @@ carter = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+# 朗读的 PCM 分块推给界面时编成 base64（Tauri 事件是 JSON）。
+base64 = "0.22"
 tauri-plugin-dialog = "2.8.3"
 tauri-plugin-notification = "2"
 tracing = { workspace = true }

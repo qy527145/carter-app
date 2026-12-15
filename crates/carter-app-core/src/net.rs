@@ -198,7 +198,10 @@ pub fn source_label(url: &str) -> String {
 }
 
 /// 建一个请求客户端：按偏好直连或走显式代理，每个源单独超时。
-fn client(prefs: &NetPrefs, timeout: Duration) -> Result<reqwest::Client, String> {
+///
+/// 语音转写、朗读、文档识别也都走这里 —— 「所有外网请求怎么处理代理」只该有
+/// 一处规则，否则「设置里关了代理、某个功能还在绕」会变成一类很难查的问题。
+pub(crate) fn client(prefs: &NetPrefs, timeout: Duration) -> Result<reqwest::Client, String> {
     let mut b = reqwest::Client::builder().timeout(timeout);
     if prefs.proxy.is_empty() {
         b = b.no_proxy();

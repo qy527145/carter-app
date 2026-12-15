@@ -11,11 +11,22 @@ import {
   RotateCcw,
   RotateCw,
   ScanSearch,
+  Square,
   Target,
   Terminal,
   Users,
+  Volume2,
 } from "lucide-react";
-import { memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { TurnTime } from "../../lib/api";
 import { copyText } from "../../lib/clipboard";
 import { useConversationMode } from "../../lib/conversationMode";
@@ -24,6 +35,7 @@ import { useT } from "../../lib/i18n";
 import { parseContexts, stripContextTags } from "../../lib/promptContext";
 import { ASSISTANT_CHAT_ID, jumpToTurn, openSession } from "../../lib/sessionOps";
 import { TOAST_MS } from "../../lib/toast";
+import { speak, useSpeak } from "../../lib/voice/speak";
 import { type Item, type RetryView, type Turn, useStore } from "../../store";
 import { MessageImages } from "../Composer";
 import { ContextChips } from "../ContextChip";
@@ -230,6 +242,19 @@ function AssistantTurn({
       ? tr("turn.took", { d: fmtDuration(done - time.started_at) })
       : undefined;
 
+  // 朗读：配了工具接口才出现。与输入框上的麦克风同一条规矩 —— 没配就不显示，
+  // 而不是给一个点下去只会报错的按钮。
+  const settings = useStore((s) => s.settings);
+  const speakReady =
+    !!settings?.tts_enabled &&
+    !!settings.tool_api_key.trim() &&
+    !!settings.tool_api_base_url.trim();
+  // 每条回答一个稳定 id：按钮靠它认「现在读的是不是我」。`useId` 在组件重渲染
+  // 之间不变，也不依赖轮次号（侧边聊天、历史消息里轮次号不一定有）。
+  const speakId = useId();
+  const voiced = useSpeak(speakId);
+  const speaking = voiced.status !== "idle";
+
   const doCopy = async () => {
     // 成功才打勾；失败时 copyText 自己会 toast。
     if (await copyText(answer, null)) setCopied(true);
@@ -245,6 +270,13 @@ function AssistantTurn({
         icon: <Copy size={12} />,
         onSelect: () => void copyText(answer),
       });
+      if (speakReady) {
+        entries.push({
+          label: speaking ? tr("turn.stopSpeaking") : tr("turn.speak"),
+          icon: <Volume2 size={12} />,
+          onSelect: () => void speak(speakId, answer),
+        });
+      }
     }
     if (canRetry) {
       entries.push({
@@ -347,6 +379,16 @@ function AssistantTurn({
                   }
                   label={copied ? tr("common.copied") : tr("common.copy")}
                   onClick={() => void doCopy()}
+                />
+              )}
+              {answer && speakReady && (
+                <ActionChip
+                  icon={
+                    speaking ? <Square size={10} className="carter-pop" /> : <Volume2 size={12} />
+                  }
+                  label={speaking ? tr("turn.stopSpeaking") : tr("turn.speak")}
+                  title={speaking ? tr("turn.stopSpeakingTip") : tr("turn.speakTip")}
+                  onClick={() => void speak(speakId, answer)}
                 />
               )}
               {canRetry && (

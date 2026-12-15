@@ -1,0 +1,257 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use base64::Engine as _;
+
+use crate::prelude::*;
+
+// ---------------------------------------------------------------------------
+// 语音合成与文档识别（DeepSeek 的 `/v1/tools/*`）
+//
+// 三个能力共用一把 key、一个地址（见 core 的 `app_settings::tools_ready`）：
+//
+//   * 转写 → `input::transcribe_audio`（它在 `stt.rs` 里同时支持两条线）
+//   * 朗读 → 本文件：流式 PCM，边合成边发事件，前端按 Web Audio 排着播
+//   * 识别 → 本文件：选一个文件，后端读盘直传，回来的文字拼进消息
+//
+// 朗读走事件而不是返回值：一段十几秒的回答，等整段合成完再交回去就失去了
+// 「边合成边播」的意义。命令本身仍然 await 到结束，返回值只带最终统计。
+// ---------------------------------------------------------------------------
+
+/// 前端订阅的朗读事件。改这里必须同步改 `src/lib/api/input.ts` 的 `SPEAK_EVENT`。
+pub(crate) const SPEAK_EVENT: &str = "carter://tts";
+
+/// 正在进行的朗读的取消开关。同一时间只允许一次 —— 界面上也只有一个按钮。
+#[derive(Default)]
+pub(crate) struct TtsState {
+    cancel: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+/// 一条朗读事件。`kind` 决定前端怎么处理：
+///
+/// * `start` 开一段新的播放，`sample_rate` 让前端按同一组数字建 `AudioBuffer`；
+/// * `chunk` 是裸 PCM 的 base64（24 kHz / 16 位 / 单声道）；
+/// * `done` 收尾；`error` 说清为什么没读成。
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum SpeakEvent {
+    Start {
+        id: String,
+        sample_rate: u32,
+    },
+    Chunk {
+        id: String,
+        pcm: String,
+    },
+    Done {
+        id: String,
+        bytes: usize,
+        secs: f64,
+        chars: usize,
+    },
+    Error {
+        id: String,
+        message: String,
+    },
+}
+
+fn emit(app: &tauri::AppHandle, ev: SpeakEvent) {
+    // 窗口关掉之后 emit 会失败：那是正常情况，不上报。
+    let _ = app.emit(SPEAK_EVENT, ev);
+}
+
+/// 朗读一段文字。边合成边把 PCM 推给界面。
+///
+/// `id` 由前端生成，同一段文字的多个事件靠它对上；点「停止」时前端只 play
+/// 自己还在等的那一条。
+#[tauri::command]
+pub(crate) async fn speak_text(
+    app: tauri::AppHandle,
+    state: State<'_, TtsState>,
+    text: String,
+    id: String,
+) -> Result<(), String> {
+    let settings = AppSettings::load();
+    if !settings.tts_ready() {
+        let message = "朗读没有开启（设置 → 语音 → 接口密钥）".to_string();
+        emit(
+            &app,
+            SpeakEvent::Error {
+                id,
+                message: message.clone(),
+            },
+        );
+        return Err(message);
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut slot) = state.cancel.lock() {
+        // 上一次还在跑就先让它停：两个声音叠在一起没有意义。
+        if let Some(prev) = slot.replace(cancel.clone()) {
+            prev.store(true, Ordering::SeqCst);
+        }
+    }
+
+    emit(
+        &app,
+        SpeakEvent::Start {
+            id: id.clone(),
+            sample_rate: carter_app_core::tts::PCM_SAMPLE_RATE,
+        },
+    );
+
+    let cfg = match carter_app_core::tts::Config::from_settings(&settings) {
+        Ok(c) => c,
+        Err(e) => {
+            emit(
+                &app,
+                SpeakEvent::Error {
+                    id,
+                    message: e.clone(),
+                },
+            );
+            return Err(e);
+        }
+    };
+
+    let emit_app = app.clone();
+    let emit_id = id.clone();
+    let flag = cancel.clone();
+    let result = carter_app_core::tts::stream(&cfg, &text, move |chunk| {
+        if flag.load(Ordering::Relaxed) {
+            return false;
+        }
+        emit(
+            &emit_app,
+            SpeakEvent::Chunk {
+                id: emit_id.clone(),
+                pcm: base64::engine::general_purpose::STANDARD.encode(chunk),
+            },
+        );
+        true
+    })
+    .await;
+
+    // 只清自己的那个开关：期间可能已经有新的一次朗读接管了槽位。
+    if let Ok(mut slot) = state.cancel.lock()
+        && slot.as_ref().is_some_and(|f| Arc::ptr_eq(f, &cancel))
+    {
+        *slot = None;
+    }
+
+    match result {
+        Ok(done) => {
+            emit(
+                &app,
+                SpeakEvent::Done {
+                    id,
+                    bytes: done.bytes,
+                    secs: done.secs,
+                    chars: done.chars,
+                },
+            );
+            Ok(())
+        }
+        Err(e) => {
+            emit(
+                &app,
+                SpeakEvent::Error {
+                    id,
+                    message: e.clone(),
+                },
+            );
+            Err(e)
+        }
+    }
+}
+
+/// 停止正在进行的朗读。没有在跑时什么也不做。
+#[tauri::command]
+pub(crate) fn stop_tts(state: State<'_, TtsState>) {
+    if let Ok(slot) = state.cancel.lock()
+        && let Some(flag) = slot.as_ref()
+    {
+        flag.store(true, Ordering::SeqCst);
+    }
+}
+
+/// 一次朗读配置的测试结果。
+///
+/// 与转写的测试同一个道理：测的是**输入框里还没保存**的那份配置。成功时把
+/// 合成回来的音频包成 WAV data URL 一并带回，界面上就能直接试听这个音色。
+#[derive(Serialize)]
+pub(crate) struct TtsTestOutcome {
+    pub endpoint: String,
+    pub latency_ms: u64,
+    pub ok: bool,
+    pub bytes: usize,
+    pub secs: f64,
+    pub chars: usize,
+    pub data_url: Option<String>,
+    pub error: Option<String>,
+}
+
+/// 测试用的一句话。与界面上的提示一致；改一处就要改另一处。
+const TTS_SAMPLE: &str = "你好，这是一段语音合成测试。";
+
+#[tauri::command]
+pub(crate) async fn test_tts(base_url: String, api_key: String, voice: String) -> TtsTestOutcome {
+    let started = std::time::Instant::now();
+    let mut out = TtsTestOutcome {
+        endpoint: String::new(),
+        latency_ms: 0,
+        ok: false,
+        bytes: 0,
+        secs: 0.0,
+        chars: 0,
+        data_url: None,
+        error: None,
+    };
+    let cfg = match carter_app_core::tts::Config::new(&base_url, &api_key, &voice) {
+        Ok(c) => c,
+        Err(e) => {
+            out.error = Some(e);
+            return out;
+        }
+    };
+    out.endpoint = cfg.endpoint();
+
+    let mut pcm: Vec<u8> = Vec::new();
+    let result = carter_app_core::tts::stream(&cfg, TTS_SAMPLE, |chunk| {
+        pcm.extend_from_slice(chunk);
+        true
+    })
+    .await;
+    out.latency_ms = started.elapsed().as_millis() as u64;
+    match result {
+        Ok(done) => {
+            out.ok = true;
+            out.bytes = done.bytes;
+            out.secs = done.secs;
+            out.chars = done.chars;
+            let wav = carter_app_core::tts::wrap_wav(&pcm, carter_app_core::tts::PCM_SAMPLE_RATE);
+            out.data_url = Some(format!(
+                "data:audio/wav;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(wav)
+            ));
+        }
+        Err(e) => out.error = Some(e),
+    }
+    out
+}
+
+/// 识别一个文件：PDF / Word / PPT / 图片 → 逐页文字。
+///
+/// 字节由后端从 `path` 直接读，不经过前端 IPC —— 100 MB 的 base64 足以把
+/// webview 卡住，而这条路径本来就在同一台机器上。
+#[tauri::command]
+pub(crate) async fn ocr_document(path: String) -> Result<carter_app_core::ocr::OcrResult, String> {
+    let settings = AppSettings::load();
+    if !settings.ocr_ready() {
+        return Err("文档识别没有开启（设置 → 语音 → 接口密钥）".into());
+    }
+    carter_app_core::ocr::recognize_path(
+        std::path::Path::new(&path),
+        carter_app_core::ocr::Purpose::Text,
+    )
+    .await
+}

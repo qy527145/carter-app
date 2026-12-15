@@ -62,6 +62,8 @@ export function transcribeAudio(audio: string, mime?: string | null): Promise<st
 export type SttTestOutcome = {
   endpoint: string;
   model: string;
+  /** 走的是哪条线。DeepSeek 没有模型名，界面显示它代替 `model`。 */
+  dialect: string;
   latency_ms: number;
   ok: boolean;
   /** 样本里说的那句话，界面拿它对照 `text`。 */
@@ -71,12 +73,105 @@ export type SttTestOutcome = {
 };
 
 /**
- * 测一段还没保存的转写配置：后端用内置提示音走一遍完整请求。
+ * 测一段还没保存的转写配置：后端用内置真人语音走一遍完整请求。
  *
- * 不依赖麦克风权限 —— 先把地址测通，再去开麦克风。
+ * 不依赖麦克风权限 —— 先把地址测通，再去开麦克风。`dialect` 为 `deepseek` 时
+ * 三个 OpenAI 兼容参数可以留空，后端改读 `toolBaseUrl` / `toolApiKey`。
  */
-export function testStt(baseUrl: string, model: string, apiKey: string): Promise<SttTestOutcome> {
-  return invoke<SttTestOutcome>("test_stt", { baseUrl, model, apiKey });
+export function testStt(
+  baseUrl: string,
+  model: string,
+  apiKey: string,
+  dialect: "openai" | "deepseek" = "openai",
+  toolBaseUrl = "",
+  toolApiKey = "",
+): Promise<SttTestOutcome> {
+  return invoke<SttTestOutcome>("test_stt", {
+    baseUrl,
+    model,
+    apiKey,
+    dialect,
+    toolBaseUrl,
+    toolApiKey,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 朗读（DeepSeek `/v1/tools/tts`）
+// ---------------------------------------------------------------------------
+
+/**
+ * 朗读事件通道。与 `src-tauri/src/commands/voice.rs` 的 `SPEAK_EVENT` 必须一致。
+ * 改名会**静默**让声音消失：订阅还在，只是永远收不到东西。
+ */
+export const SPEAK_EVENT = "carter://tts";
+
+/** 一条朗读事件。音频是裸 PCM 的 base64（24 kHz / 16 位 / 单声道）。 */
+export type SpeakEvent =
+  | { kind: "start"; id: string; sample_rate: number }
+  | { kind: "chunk"; id: string; pcm: string }
+  | { kind: "done"; id: string; bytes: number; secs: number; chars: number }
+  | { kind: "error"; id: string; message: string };
+
+/**
+ * 读一段文字。合成是流式的：声音在 `SPEAK_EVENT` 上边到边播，这个 promise
+ * 只在一整段结束时 resolve（失败时 reject，错误文案已经写成一句人话）。
+ */
+export function speakText(text: string, id: string): Promise<void> {
+  return invoke<void>("speak_text", { text, id });
+}
+
+/** 停止正在进行的朗读。没有在跑时什么也不做。 */
+export function stopSpeaking(): Promise<void> {
+  return invoke<void>("stop_tts");
+}
+
+/** 一次朗读配置的测试结果。成功时 `data_url` 是可直接播放的 WAV。 */
+export type TtsTestOutcome = {
+  endpoint: string;
+  latency_ms: number;
+  ok: boolean;
+  bytes: number;
+  secs: number;
+  chars: number;
+  data_url: string | null;
+  error: string | null;
+};
+
+/** 测一份还没保存的朗读配置：合成一句话并把音频带回来试听。 */
+export function testTts(baseUrl: string, apiKey: string, voice: string): Promise<TtsTestOutcome> {
+  return invoke<TtsTestOutcome>("test_tts", { baseUrl, apiKey, voice });
+}
+
+// ---------------------------------------------------------------------------
+// 文档识别（DeepSeek `/v1/tools/ocr`）
+// ---------------------------------------------------------------------------
+
+/** 识别结果里的一页。 */
+export type OcrPage = {
+  index: number;
+  text: string;
+  /** `stop` 或 `length`；后者表示这一页内容不完整。 */
+  finish_reason: string;
+};
+
+/** 一个文件的识别结果。`text` 已经按页拼好，可直接进消息。 */
+export type OcrResult = {
+  id: string;
+  page_count: number;
+  pages: OcrPage[];
+  /** 拼好的正文（每页一个「【第 N 页】」小标题）。 */
+  text: string;
+  /** 超过上限被省略的字符数；0 = 完整。 */
+  truncated: number;
+};
+
+/**
+ * 识别一个文件。字节由后端从 `path` 直接读，不经过这里 —— 100 MB 的 base64
+ * 足以把界面卡住。路径来自系统的文件选择框（`@tauri-apps/plugin-dialog`）。
+ */
+export function ocrDocument(path: string): Promise<OcrResult> {
+  return invoke<OcrResult>("ocr_document", { path });
 }
 
 /**

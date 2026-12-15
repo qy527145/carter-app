@@ -1,67 +1,141 @@
-// 语音输入：配置一个 OpenAI 兼容的转写接口。
+// 语音与文档：麦克风、朗读、文档识别。
 //
-// 为什么单独一页而不是塞进「渠道」：渠道是给对话用的模型接入，转写是另一条
-// 完全独立的通道（可以指向本地 whisper.cpp 服务）。混在一起会让人以为它跟
-// 默认模型绑定。
+// ## 为什么是一页
 //
-// 隐私边界写在页面上：音频只发到这里的地址，本应用不中转、不落盘。
+// 这三件事看着不相干，实际上共用**一把 DeepSeek key 与一个地址**
+// （`/v1/tools/{asr,tts,ocr}`）。分成三页就要让人填三遍——而它们本来就是同一个
+// 服务的三个端点。所以：上面一块接口，下面三项能力，填一次、各自开关。
 //
-// 「测试」按钮测的是**输入框里这份还没保存的配置**：用内置提示音走一遍完整请求，
-// 先把地址/密钥/模型名测通。不依赖麦克风权限 —— 用户卡在配置上时，不该先被
-// 权限问题挡一道；识别质量由输入框上那个麦克风自己回答。
+// ## 新用户先做什么
+//
+// 页首看清「还差什么」：没 key 时是一条带按钮的提示条，按钮直接把光标送进
+// 密钥框；配好之后提示条消失，三项能力各自显示「已就绪 / 没开」。
+//
+// ## 为什么有一个「其它 OpenAI 兼容」
+//
+// 语音转文字本来就是两条线：官方的 `/v1/tools/asr`，和任何 OpenAI 兼容的
+// `…/audio/transcriptions`（本地 whisper.cpp、自建网关都算）。不是所有网络都
+// 能直连 api.deepseek.com，也不是所有人都想为听写多开一把 key。选定哪条线是
+// **持久的选择**，所以做成两张可点的卡，而不是一个藏在高级选项里的下拉。
+//
+// ## 测试测的是输入框里那份
+//
+// 与工单判定页同一个道理：用户卡在地址 / 密钥上时，先让他看见请求打到哪、
+// 服务回了什么。测试不会保存任何东西。
 
-import { Loader2 } from "lucide-react";
-import { useState } from "react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { AudioLines, Check, FileText, KeyRound, Loader2, Mic, Play } from "lucide-react";
+import { useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Input";
-import { Card, Section } from "../../components/ui/Panel";
-import { type SttTestOutcome, setAppSettings, testStt } from "../../lib/api";
+import { Field, Input, Segmented, Switch } from "../../components/ui/Input";
+import { Badge, Banner, Card, Section } from "../../components/ui/Panel";
+import {
+  type OcrResult,
+  ocrDocument,
+  type SttTestOutcome,
+  setAppSettings,
+  type TtsTestOutcome,
+  testStt,
+  testTts,
+} from "../../lib/api";
 import { useT } from "../../lib/i18n";
 import { toastError, toastOk } from "../../lib/toast";
-import { sttEndpoint } from "../../lib/voice";
+import { sttEndpoint, toolsEndpoint } from "../../lib/voice";
 import { useStore } from "../../store";
 import { PageIntro, PageTitle } from "./AsyncBody";
+
+type Dialect = "deepseek" | "openai";
+
+const DOC_EXTENSIONS = [
+  "pdf",
+  "doc",
+  "docx",
+  "ppt",
+  "pptx",
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "bmp",
+  "tif",
+  "tiff",
+];
 
 export function VoicePage() {
   const t = useT();
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
-  const [base, setBase] = useState(settings?.stt_base_url ?? "");
-  const [model, setModel] = useState(settings?.stt_model ?? "whisper-1");
-  const [key, setKey] = useState(settings?.stt_api_key ?? "");
-  const [saving, setSaving] = useState(false);
+
+  // 工具接口三个输入框先填后存：测试要用还没保存的值。
+  const [base, setBase] = useState(settings?.tool_api_base_url ?? "");
+  const [key, setKey] = useState(settings?.tool_api_key ?? "");
+  const [savingTools, setSavingTools] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<SttTestOutcome | null>(null);
+  const [sttOut, setSttOut] = useState<SttTestOutcome | null>(null);
+  const [ttsOut, setTtsOut] = useState<TtsTestOutcome | null>(null);
+  const keyRef = useRef<HTMLInputElement>(null);
+
+  // 语音转文字（OpenAI 兼容那一栏）
+  const [sttBase, setSttBase] = useState(settings?.stt_base_url ?? "");
+  const [sttModel, setSttModel] = useState(settings?.stt_model ?? "whisper-1");
+  const [sttKey, setSttKey] = useState(settings?.stt_api_key ?? "");
+  const [savingStt, setSavingStt] = useState(false);
+  const [sttOnly, setSttOnly] = useState<SttTestOutcome | null>(null);
+  const [testingStt, setTestingStt] = useState(false);
+
+  // 文档识别：试识别一份文件
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrOut, setOcrOut] = useState<{ name: string; result: OcrResult } | null>(null);
 
   if (!settings) return null;
 
-  const resolved = sttEndpoint(base);
+  const ready = Boolean(base.trim() && key.trim());
+  const dialect: Dialect = settings.stt_dialect === "deepseek" ? "deepseek" : "openai";
+  const toolsDirty =
+    base.trim() !== settings.tool_api_base_url || key.trim() !== settings.tool_api_key;
+  const sttDirty =
+    sttBase.trim() !== settings.stt_base_url ||
+    (sttModel.trim() || "whisper-1") !== settings.stt_model ||
+    sttKey.trim() !== settings.stt_api_key;
 
-  const save = async () => {
-    const next = {
-      ...settings,
-      stt_base_url: base.trim(),
-      stt_model: model.trim() || "whisper-1",
-      stt_api_key: key.trim(),
-    };
-    setSettings(next);
-    setSaving(true);
+  const patch = async (next: Record<string, unknown>, ok: string) => {
+    const merged = { ...settings, ...next };
+    const before = settings;
+    setSettings(merged);
     try {
-      await setAppSettings(next);
-      toastOk(next.stt_base_url ? t("voice.savedOn") : t("voice.savedOff"));
+      await setAppSettings(merged);
+      toastOk(ok);
     } catch (e) {
+      setSettings(before);
       toastError(e);
-    } finally {
-      setSaving(false);
     }
   };
 
-  const runTest = async () => {
-    setTesting(true);
-    setResult(null);
+  const saveTools = async () => {
+    setSavingTools(true);
     try {
-      // 传输入框里的值，不是已保存的值 —— 测试的意义就是「先试再存」。
-      setResult(await testStt(base, model, key));
+      await patch(
+        { tool_api_base_url: base.trim(), tool_api_key: key.trim() },
+        ready ? t("voice.toolsSaved") : t("voice.toolsCleared"),
+      );
+    } finally {
+      setSavingTools(false);
+    }
+  };
+
+  /** 一次把两条线都测了：同一个 key、同一份地址，分开测只是多点一次。 */
+  const runToolsTest = async () => {
+    setTesting(true);
+    setSttOut(null);
+    setTtsOut(null);
+    try {
+      const [s, v] = await Promise.all([
+        testStt("", "", "", "deepseek", base, key),
+        testTts(base, key, settings.tts_voice),
+      ]);
+      setSttOut(s);
+      setTtsOut(v);
     } catch (e) {
       toastError(e);
     } finally {
@@ -69,63 +143,320 @@ export function VoicePage() {
     }
   };
 
+  const runSttTest = async () => {
+    setTestingStt(true);
+    setSttOnly(null);
+    try {
+      setSttOnly(await testStt(sttBase, sttModel, sttKey, "openai", base, key));
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setTestingStt(false);
+    }
+  };
+
+  const pickDialect = (next: Dialect) => {
+    if (next === dialect) return;
+    void patch(
+      { stt_dialect: next },
+      next === "deepseek" ? t("voice.backendDeepseekOn") : t("voice.backendOtherOn"),
+    );
+  };
+
+  const previewVoice = async () => {
+    setTesting(true);
+    try {
+      const out = await testTts(base, key, settings.tts_voice);
+      setTtsOut(out);
+      if (out.data_url) void new Audio(out.data_url).play().catch(() => {});
+      if (!out.ok) toastError(out.error ?? t("voice.fail"));
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const tryOcr = async () => {
+    try {
+      const picked = await openDialog({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "文档", extensions: DOC_EXTENSIONS }],
+      });
+      if (!picked || Array.isArray(picked)) return;
+      setOcrBusy(true);
+      const result = await ocrDocument(picked);
+      setOcrOut({ name: picked.split(/[\\/]/).pop() || picked, result });
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setOcrBusy(false);
+    }
+  };
+
   return (
     <>
-      <PageTitle id="voice" fallback="语音" className="mb-4" />
-
+      <PageTitle id="voice" fallback="语音与文档" className="mb-4" />
       <PageIntro>{t("voice.intro")}</PageIntro>
 
-      <Section title={t("voice.endpoint")}>
+      {/* 没 key 时，本页只回答一个问题：下一步点什么。 */}
+      {!ready && (
+        <Banner
+          kind="warn"
+          action={
+            <Button size="sm" onClick={() => keyRef.current?.focus()}>
+              {t("voice.fillKey")}
+            </Button>
+          }
+        >
+          {t("voice.needKey")}
+        </Banner>
+      )}
+
+      {/* ---------------------------------------------------------------- */}
+      {/* 1. 接口：一把 key 管三件事                                          */}
+      {/* ---------------------------------------------------------------- */}
+      <Section
+        title={t("voice.toolsSection")}
+        action={
+          ready ? (
+            <Badge tone="blue">{t("voice.ready")}</Badge>
+          ) : (
+            <Badge tone="orange">{t("voice.notConfigured")}</Badge>
+          )
+        }
+      >
         <Card>
-          <div className="space-y-3">
-            <label className="block">
-              <span className="mb-1 block text-xs text-dim">{t("voice.baseUrl")}</span>
+          <Field label={t("voice.toolsBase")} hint={t("voice.toolsBaseHint")}>
+            <Input
+              mono
+              value={base}
+              onChange={(e) => {
+                setBase(e.target.value);
+                setSttOut(null);
+                setTtsOut(null);
+              }}
+              placeholder="https://api.deepseek.com"
+            />
+          </Field>
+          <div className="mono -mt-1 mb-3 truncate text-[11px] text-dim" title={base}>
+            {base ? `POST ${toolsEndpoint(base, "tts")}` : t("voice.toolsBaseEmpty")}
+          </div>
+
+          <Field label={t("voice.toolsKey")} hint={t("voice.toolsKeyHint")}>
+            <Input
+              ref={keyRef}
+              mono
+              type="password"
+              value={key}
+              onChange={(e) => {
+                setKey(e.target.value);
+                setSttOut(null);
+                setTtsOut(null);
+              }}
+              placeholder="sk-…"
+            />
+          </Field>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={savingTools || !toolsDirty}
+              onClick={() => void saveTools()}
+            >
+              {savingTools ? t("common.saving") : toolsDirty ? t("common.save") : t("voice.saved")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={testing || !base.trim() || !key.trim()}
+              onClick={() => void runToolsTest()}
+            >
+              {testing ? (
+                <>
+                  <Loader2 className="mr-1 size-3.5 animate-spin" />
+                  {t("voice.testing")}
+                </>
+              ) : (
+                t("voice.testKey")
+              )}
+            </Button>
+            <span className="text-[11px] text-dim">{t("voice.testKeyHint")}</span>
+          </div>
+
+          {(sttOut || ttsOut) && (
+            <div className="mt-3 grid gap-1.5">
+              {sttOut && (
+                <TestLine
+                  ok={sttOut.ok}
+                  name={t("voice.capStt")}
+                  detail={detailOfStt(sttOut)}
+                  error={sttOut.error}
+                />
+              )}
+              {ttsOut && (
+                <TestLine
+                  ok={ttsOut.ok}
+                  name={t("voice.capTts")}
+                  detail={detailOfTts(ttsOut)}
+                  error={ttsOut.error}
+                />
+              )}
+            </div>
+          )}
+
+          <p className="mt-3 text-[11px] leading-relaxed text-dim/80">{t("voice.privacy")}</p>
+        </Card>
+      </Section>
+
+      {/* ---------------------------------------------------------------- */}
+      {/* 2. 语音转文字                                                       */}
+      {/* ---------------------------------------------------------------- */}
+      <Section
+        title={t("voice.sttSection")}
+        action={
+          <Badge
+            tone={
+              dialect === "deepseek"
+                ? ready
+                  ? "blue"
+                  : "orange"
+                : sttBase.trim()
+                  ? "blue"
+                  : "orange"
+            }
+          >
+            {dialect === "deepseek" ? t("voice.backendDeepseek") : t("voice.backendOther")}
+          </Badge>
+        }
+      >
+        <div
+          className="grid gap-2 sm:grid-cols-2"
+          role="radiogroup"
+          aria-label={t("voice.sttSection")}
+        >
+          <BackendCard
+            id="deepseek"
+            active={dialect === "deepseek"}
+            icon={<AudioLines size={15} />}
+            title={t("voice.backendDeepseek")}
+            blurb={t("voice.backendDeepseekBlurb")}
+            status={toolsEndpoint(base, "asr") || t("voice.toolsBaseEmpty")}
+            badge={
+              !ready ? (
+                <Badge tone="orange">{t("voice.needKeyBadge")}</Badge>
+              ) : (
+                <Badge tone="blue">{t("voice.inUse")}</Badge>
+              )
+            }
+            onPick={() => pickDialect("deepseek")}
+          />
+          <BackendCard
+            id="openai"
+            active={dialect === "openai"}
+            icon={<Mic size={15} />}
+            title={t("voice.backendOther")}
+            blurb={t("voice.backendOtherBlurb")}
+            status={sttEndpoint(sttBase) || t("voice.backendOtherEmpty")}
+            badge={dialect === "openai" ? <Badge tone="blue">{t("voice.inUse")}</Badge> : undefined}
+            onPick={() => pickDialect("openai")}
+          />
+        </div>
+
+        {dialect === "deepseek" ? (
+          <Card className="mt-2">
+            <p className="text-[12px] leading-relaxed text-dim">{t("voice.deepseekBody")}</p>
+            <div className="mono mt-2 flex items-center gap-2 text-[11px] text-dim">
+              <KeyRound size={12} className="shrink-0" />
+              <span className="truncate">
+                {toolsEndpoint(base, "asr") || t("voice.toolsBaseEmpty")}
+              </span>
+            </div>
+            {!ready && (
+              <Banner
+                kind="warn"
+                action={
+                  <Button size="sm" onClick={() => keyRef.current?.focus()}>
+                    {t("voice.fillKey")}
+                  </Button>
+                }
+              >
+                {t("voice.deepseekNeedsKey")}
+              </Banner>
+            )}
+          </Card>
+        ) : (
+          <Card className="mt-2">
+            <Field label={t("voice.baseUrl")} hint={t("voice.otherBaseHint")}>
               <Input
-                value={base}
+                mono
+                value={sttBase}
                 onChange={(e) => {
-                  setBase(e.target.value);
-                  setResult(null);
+                  setSttBase(e.target.value);
+                  setSttOnly(null);
                 }}
                 placeholder="https://api.openai.com/v1"
-                className="mono"
               />
-              <span className="mt-1 block text-[11px] text-dim/80">
-                {resolved
-                  ? t("voice.baseHintResolved", { url: resolved })
-                  : t("voice.baseHint", { url: "…" })}
-              </span>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs text-dim">{t("voice.model")}</span>
+            </Field>
+            <div
+              className="mono -mt-1 mb-3 truncate text-[11px] text-dim"
+              title={sttEndpoint(sttBase)}
+            >
+              {sttEndpoint(sttBase) ? `POST ${sttEndpoint(sttBase)}` : t("voice.otherBaseEmpty")}
+            </div>
+            <Field label={t("voice.model")} hint={t("voice.modelHint")}>
               <Input
-                value={model}
+                mono
+                value={sttModel}
                 onChange={(e) => {
-                  setModel(e.target.value);
-                  setResult(null);
+                  setSttModel(e.target.value);
+                  setSttOnly(null);
                 }}
                 placeholder="whisper-1"
-                className="mono"
               />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs text-dim">{t("voice.key")}</span>
+            </Field>
+            <Field label={t("voice.key")} hint={t("voice.keyHint")}>
               <Input
+                mono
                 type="password"
-                value={key}
+                value={sttKey}
                 onChange={(e) => {
-                  setKey(e.target.value);
-                  setResult(null);
+                  setSttKey(e.target.value);
+                  setSttOnly(null);
                 }}
                 placeholder="sk-…"
-                className="mono"
               />
-            </label>
-            <div className="flex items-center gap-2">
-              <Button variant="primary" size="sm" disabled={saving} onClick={() => void save()}>
-                {t("common.save")}
+            </Field>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={savingStt || !sttDirty}
+                onClick={async () => {
+                  setSavingStt(true);
+                  try {
+                    await patch(
+                      {
+                        stt_base_url: sttBase.trim(),
+                        stt_model: sttModel.trim() || "whisper-1",
+                        stt_api_key: sttKey.trim(),
+                      },
+                      sttBase.trim() ? t("voice.savedOn") : t("voice.savedOff"),
+                    );
+                  } finally {
+                    setSavingStt(false);
+                  }
+                }}
+              >
+                {savingStt ? t("common.saving") : sttDirty ? t("common.save") : t("voice.saved")}
               </Button>
-              <Button size="sm" disabled={testing || !base.trim()} onClick={() => void runTest()}>
-                {testing ? (
+              <Button
+                size="sm"
+                disabled={testingStt || !sttBase.trim()}
+                onClick={() => void runSttTest()}
+              >
+                {testingStt ? (
                   <>
                     <Loader2 className="mr-1 size-3.5 animate-spin" />
                     {t("voice.testing")}
@@ -134,47 +465,228 @@ export function VoicePage() {
                   t("voice.test")
                 )}
               </Button>
-              <span className="text-[11px] text-dim">{t("voice.savedHint")}</span>
             </div>
-            {result && <TestResult outcome={result} />}
+            {sttOnly && (
+              <div className="mt-3">
+                <TestLine
+                  ok={sttOnly.ok}
+                  name={sttOnly.model || sttOnly.dialect}
+                  detail={detailOfStt(sttOnly)}
+                  error={sttOnly.error}
+                />
+              </div>
+            )}
+          </Card>
+        )}
+      </Section>
+
+      {/* ---------------------------------------------------------------- */}
+      {/* 3. 朗读                                                             */}
+      {/* ---------------------------------------------------------------- */}
+      <Section
+        title={t("voice.ttsSection")}
+        action={
+          settings.tts_enabled && ready ? (
+            <Badge tone="blue">{t("voice.on")}</Badge>
+          ) : (
+            <Badge>{t("voice.off")}</Badge>
+          )
+        }
+      >
+        <Card>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-sm text-ink">{t("voice.ttsShow")}</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-dim">{t("voice.ttsShowHint")}</p>
+            </div>
+            <Switch
+              checked={settings.tts_enabled}
+              label={t("voice.ttsShow")}
+              onChange={(next) => {
+                void patch({ tts_enabled: next }, next ? t("voice.ttsOn") : t("voice.ttsOff"));
+              }}
+            />
           </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <span className="text-xs text-dim">{t("voice.voice")}</span>
+            <Segmented
+              value={settings.tts_voice}
+              options={[
+                { id: "stella", label: t("voice.voiceStella") },
+                { id: "tide", label: t("voice.voiceTide") },
+              ]}
+              onChange={(v) => {
+                void patch({ tts_voice: v }, t("voice.voiceSaved"));
+              }}
+            />
+            <Button size="sm" disabled={testing || !ready} onClick={() => void previewVoice()}>
+              <Play className="mr-1 size-3" />
+              {t("voice.preview")}
+            </Button>
+          </div>
+
+          <p className="mt-3 text-[11px] leading-relaxed text-dim/80">{t("voice.ttsCost")}</p>
+        </Card>
+      </Section>
+
+      {/* ---------------------------------------------------------------- */}
+      {/* 4. 文档识别                                                         */}
+      {/* ---------------------------------------------------------------- */}
+      <Section
+        title={t("voice.ocrSection")}
+        action={
+          settings.ocr_enabled && ready ? (
+            <Badge tone="blue">{t("voice.on")}</Badge>
+          ) : (
+            <Badge>{t("voice.off")}</Badge>
+          )
+        }
+      >
+        <Card>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-sm text-ink">{t("voice.ocrShow")}</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-dim">{t("voice.ocrShowHint")}</p>
+            </div>
+            <Switch
+              checked={settings.ocr_enabled}
+              label={t("voice.ocrShow")}
+              onChange={(next) => {
+                void patch({ ocr_enabled: next }, next ? t("voice.ocrOn") : t("voice.ocrOff"));
+              }}
+            />
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <Button size="sm" disabled={ocrBusy || !ready} onClick={() => void tryOcr()}>
+              {ocrBusy ? (
+                <>
+                  <Loader2 className="mr-1 size-3.5 animate-spin" />
+                  {t("voice.ocrBusy")}
+                </>
+              ) : (
+                <>
+                  <FileText className="mr-1 size-3.5" />
+                  {t("voice.ocrTry")}
+                </>
+              )}
+            </Button>
+            <span className="text-[11px] text-dim">{t("voice.ocrLimit")}</span>
+          </div>
+
+          {ocrOut && (
+            <div className="mt-3 rounded-lg bg-ok/10 px-3 py-2 text-[11px] text-ink">
+              <div className="flex items-center gap-1.5 font-medium text-ok">
+                <Check size={12} />
+                {ocrOut.name}
+                <span className="font-normal text-dim">
+                  {t("voice.ocrPages", { n: ocrOut.result.page_count })}
+                  {ocrOut.result.truncated > 0
+                    ? ` · ${t("voice.ocrTruncated", { n: ocrOut.result.truncated })}`
+                    : ""}
+                </span>
+              </div>
+              <div className="mt-1 line-clamp-3 whitespace-pre-wrap text-dim">
+                {ocrOut.result.text.slice(0, 400) || t("voice.ocrEmpty")}
+              </div>
+            </div>
+          )}
+
+          <p className="mt-3 text-[11px] leading-relaxed text-dim/80">{t("voice.ocrPrivacy")}</p>
         </Card>
       </Section>
     </>
   );
 }
 
-/**
- * 测试结果。失败时同时显示实际打到的地址与后端原话 —— 「地址拼错了」和
- * 「密钥不对」在界面上必须一眼能分开，否则用户只能靠猜。
- */
-function TestResult({ outcome }: { outcome: SttTestOutcome }) {
-  const t = useT();
-  const ok = outcome.ok;
+/** 一张可点的后端卡。与工单判定页的引擎卡同一种形状：整块可点、带「使用中」。 */
+function BackendCard({
+  active,
+  icon,
+  title,
+  blurb,
+  status,
+  badge,
+  onPick,
+}: {
+  id?: string;
+  active: boolean;
+  icon: React.ReactNode;
+  title: string;
+  blurb: string;
+  status: string;
+  badge?: React.ReactNode;
+  onPick: () => void;
+}) {
   return (
-    <div
-      className={
-        ok
-          ? "rounded-lg bg-ok/10 px-3 py-2 text-[11px] text-ok"
-          : "rounded-lg bg-danger/10 px-3 py-2 text-[11px] text-danger"
-      }
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      onClick={onPick}
+      className={`carter-press rounded-xl border px-4 py-3 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-edge-strong ${
+        active
+          ? "border-tone-blue/50 bg-tone-blue-soft/30"
+          : "border-edge bg-card hover:bg-ink/[0.03]"
+      }`}
     >
-      <div className="flex items-baseline gap-2">
-        <span className="font-medium">{ok ? t("voice.ok") : t("voice.fail")}</span>
-        <span className="text-dim">
-          {outcome.model} · {outcome.latency_ms} ms
+      <div className="flex items-start gap-3">
+        <span
+          className={`mt-0.5 rounded-lg p-1.5 ${
+            active ? "bg-tone-blue-soft text-tone-blue" : "bg-ink/5 text-dim"
+          }`}
+        >
+          {icon}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-medium text-ink">{title}</span>
+            {badge}
+          </span>
+          <span className="mt-1 block text-[11px] leading-relaxed text-dim">{blurb}</span>
+          <span className="mono mt-1 block truncate text-[11px] text-dim/80">{status}</span>
         </span>
       </div>
-      <div className="mono mt-0.5 break-all text-dim">{outcome.endpoint}</div>
-      {ok ? (
-        <div className="mt-1">
-          {outcome.text
-            ? t("voice.sampleBoth", { expected: outcome.sample_text, actual: outcome.text })
-            : t("voice.emptySample")}
-        </div>
-      ) : (
-        <div className="mt-1 whitespace-pre-wrap">{outcome.error}</div>
-      )}
+    </button>
+  );
+}
+
+/** 一行测试结果：名字 + 细节，失败时换红底并把原因写出来。 */
+function TestLine({
+  ok,
+  name,
+  detail,
+  error,
+}: {
+  ok: boolean;
+  name: string;
+  detail: string;
+  error: string | null;
+}) {
+  return (
+    <div
+      className={`rounded-lg px-3 py-2 text-[11px] ${
+        ok ? "bg-ok/10 text-ok" : "bg-danger/10 text-danger"
+      }`}
+    >
+      <div className="flex items-baseline gap-2">
+        <span className="font-medium">{name}</span>
+        <span className={ok ? "text-ok/80" : "text-danger/80"}>{detail}</span>
+      </div>
+      {!ok && error && <div className="mt-0.5 whitespace-pre-wrap">{error}</div>}
     </div>
   );
+}
+
+function detailOfStt(out: SttTestOutcome): string {
+  if (!out.ok) return `${out.latency_ms} ms`;
+  // 认出来了就把文字一并显示：用户一眼能判断「真的听懂了」还是「随便回了点东西」。
+  const heard = out.text.trim();
+  return heard ? `${out.latency_ms} ms · 「${heard.slice(0, 24)}」` : `${out.latency_ms} ms`;
+}
+
+function detailOfTts(out: TtsTestOutcome): string {
+  if (!out.ok) return `${out.latency_ms} ms`;
+  return `${out.latency_ms} ms · ${out.secs.toFixed(1)}s · ${out.chars} 字符`;
 }

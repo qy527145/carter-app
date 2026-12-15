@@ -16,6 +16,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Camera,
   File as FileIcon,
+  FileText,
   Folder,
   ListOrdered,
   LoaderCircle,
@@ -33,6 +34,7 @@ import {
   listCommands,
   listFiles,
   type ModelRow,
+  ocrDocument,
   saveImage,
   sendCommand,
   transcribeAudio,
@@ -57,6 +59,7 @@ import { ContextPanel } from "./ContextPanel";
 // ---------------------------------------------------------------------------
 
 import { builtinOf, focusEnd, runBuiltin } from "./composer/builtins";
+import { type DocChip, DocChips } from "./composer/docs";
 import { MessageImages, Thumb } from "./composer/images";
 import { COMMAND_ICONS, type MenuItem, Popup, type Tone } from "./composer/menu";
 import { VoiceButton } from "./composer/VoiceButton";
@@ -64,6 +67,24 @@ import { VoiceEcho } from "./composer/VoiceEcho";
 import { VoiceStatus } from "./composer/VoiceStatus";
 
 export { MessageImages };
+
+/** 一份已识别的文档。发送时拼进消息，不进 textarea。 */
+/** 文件选择框里允许挑的格式。与服务端的支持范围一致（它按内容判断，不看扩展名）。 */
+const DOC_EXTENSIONS = [
+  "pdf",
+  "doc",
+  "docx",
+  "ppt",
+  "pptx",
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "gif",
+  "bmp",
+  "tif",
+  "tiff",
+];
 
 // ---------------------------------------------------------------------------
 // 输入框
@@ -133,7 +154,18 @@ export function Composer() {
   const t = useT();
   const [text, setText] = useState("");
   // 语音输入：只有在设置里配了转写接口时才露出麦克风（见 core 的 `stt.rs`）。
-  const sttReady = useStore((s) => Boolean(s.settings?.stt_base_url?.trim()));
+  const sttReady = useStore((s) => {
+    const st = s.settings;
+    if (!st) return false;
+    // 选 DeepSeek 时麦克风认的是工具接口那把 key，不是 OpenAI 兼容那一栏。
+    return st.stt_dialect === "deepseek"
+      ? Boolean(st.tool_api_key?.trim())
+      : Boolean(st.stt_base_url?.trim());
+  });
+  // 文档识别：配了工具接口、且这一项没被关掉，才出现入口。
+  const ocrReady = useStore((s) =>
+    Boolean(s.settings?.ocr_enabled && s.settings?.tool_api_key?.trim()),
+  );
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   // Recorder 不是可渲染的值，放 ref 里；`recording` 只负责按钮的样子。
@@ -160,6 +192,15 @@ export function Composer() {
   const setContexts = useStore((s) => s.setComposerContexts);
   const [attachments, setAttachments] = useState<string[]>([]);
   const [pasting, setPasting] = useState(false);
+  /**
+   * 识别过的文档。与图片附件分开存：图片是引用 token（会话文件保持纯文本），
+   * 文档是**整段正文**，发送时拼在用户的话前面。
+   *
+   * 不直接塞进 `text` 的原因很实在：一份几十页的 PDF 识别出来是十万字级的字符串，
+   * 放进 textarea 会让输入框卡顿，而用户根本不需要在框里编辑它。
+   */
+  const [docs, setDocs] = useState<DocChip[]>([]);
+  const [ocrBusy, setOcrBusy] = useState(false);
 
   const [commands, setCommands] = useState<CommandRow[]>([]);
   const [files, setFiles] = useState<string[]>([]);
@@ -455,8 +496,15 @@ export function Composer() {
     if ((!t && contexts.length === 0 && attachments.length === 0) || !sessionId || disabled) return;
     // 图片引用拼在文本末尾：carter 在消息文本里认 `[img:...]` 这个形态。
     // 上下文排在用户的话后面：`/命令` 必须打头，后端才认得出来。
+    //
+    // 文档也走 `<carter-context>` 标签，而不是把正文直接铺进消息：识别出来的
+    // 可能是十万字，铺进去会让这条消息在对话里变成一堵墙。标签让模型照样看到
+    // 全文（后端不剥标签），界面则收成一枚可展开的「文档 · 合同.pdf」。
     const block = contexts.map(formatContext).join("\n");
-    const payload = [t, block, ...attachments].filter(Boolean).join("\n");
+    const docBlock = docs
+      .map((d) => formatContext({ kind: "doc", title: d.name, body: d.text }))
+      .join("\n");
+    const payload = [t, block, docBlock, ...attachments].filter(Boolean).join("\n");
     const id = nextPromptId();
     // 挂进「排队中」：模型写这一轮时用户还能接着说，后端的队列保证顺序。
     // 后端闲着、前面也没有别的消息时不用等，标成直发（见 `QueuedPrompt.direct`）。
@@ -476,6 +524,7 @@ export function Composer() {
     setText("");
     setCommand(null);
     setAttachments([]);
+    setDocs([]);
     setFileQuery(null);
   };
 
@@ -624,8 +673,37 @@ export function Composer() {
     }
   };
 
+  // 文档：选一个文件 → 后端读盘直传识别 → 结果作为附件挂在输入框上方。
+  //
+  // 为什么走系统文件选择框而不是拖放：拖放要换 Tauri 的窗口级事件，而这条路径
+  // 真正的成本在识别（几十秒），选文件那一下快慢无关紧要。选完就有了绝对路径，
+  // 后端直接读 —— 100 MB 的文件不必经过 IPC 变成 base64。
+  const pickDocument = async () => {
+    try {
+      const picked = await openDialog({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "文档", extensions: DOC_EXTENSIONS }],
+      });
+      if (!picked || Array.isArray(picked)) return;
+      setOcrBusy(true);
+      const res = await ocrDocument(picked);
+      const name = picked.split(/[\\/]/).pop() || picked;
+      const incomplete = res.pages.filter((p) => p.finish_reason === "length").length;
+      setDocs((d) => [...d, { name, text: res.text, pages: res.page_count, incomplete }]);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setOcrBusy(false);
+    }
+  };
+
   const canSend =
-    (text.trim() !== "" || command !== null || contexts.length > 0 || attachments.length > 0) &&
+    (text.trim() !== "" ||
+      command !== null ||
+      contexts.length > 0 ||
+      attachments.length > 0 ||
+      docs.length > 0) &&
     !disabled;
   const commandRow = command ? commands.find((c) => c.name === command) : undefined;
 
@@ -649,6 +727,8 @@ export function Composer() {
               ))}
             </div>
           )}
+
+          <DocChips docs={docs} onRemove={(i) => setDocs((d) => d.filter((_, n) => n !== i))} />
 
           <QueueStrip queued={queued} sessionId={sessionId} />
 
@@ -722,6 +802,22 @@ export function Composer() {
             )}
             <span className="flex-1" />
             <ContextRing />
+            {/* 文档：识别 PDF / Word / PPT / 图片，把文字挂成附件。只在配了
+                工具接口时出现 —— 没配就点，只会换来一句「没开启」。 */}
+            {ocrReady && (
+              <button
+                onClick={() => void pickDocument()}
+                disabled={ocrBusy}
+                title={t("composer.document")}
+                className="rounded-full p-2 text-dim transition-colors hover:bg-ink/5 hover:text-ink disabled:opacity-40"
+              >
+                {ocrBusy ? (
+                  <LoaderCircle size={14} className="animate-spin" />
+                ) : (
+                  <FileText size={14} />
+                )}
+              </button>
+            )}
             <button
               onClick={() => void shoot()}
               disabled={pasting}

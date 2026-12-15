@@ -3,7 +3,7 @@
 // 一次可以摆好几枚（「我的任务」里勾选几件事一起交给卡特）。多枚时排成一列而不是
 // 挤成一行：标题要被读完整才有意义，截断成一排「任务 · 修复…」等于什么都没说。
 
-import { ChevronDown, Kanban, ListChecks, Target, X } from "lucide-react";
+import { ChevronDown, FileText, Kanban, ListChecks, Target, X } from "lucide-react";
 import { useState } from "react";
 
 import { useT } from "../lib/i18n";
@@ -14,6 +14,9 @@ const LOOK = {
   task: { icon: ListChecks, tone: "bg-tone-blue-soft text-tone-blue" },
   goal: { icon: Target, tone: "bg-tone-violet-soft text-tone-violet" },
   board: { icon: Kanban, tone: "bg-tone-green-soft text-tone-green" },
+  // 识别后的文档：与「任务 / 目标 / 看板」不是一类东西，但形状一样 ——
+  // 标题是文件名，展开看的是识别出来的原文。
+  doc: { icon: FileText, tone: "bg-tone-pink-soft text-tone-pink" },
 } as const;
 
 export function ContextChip({

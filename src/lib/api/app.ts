@@ -71,6 +71,24 @@ export type AppSettings = {
   /** 转写接口的密钥；本地服务常常不需要，留空即可。 */
   stt_api_key: string;
   /**
+   * 语音转文字走哪条线：`openai`（默认，OpenAI 兼容）| `deepseek`（官方 `/v1/tools/asr`）。
+   * 选 `deepseek` 时上面三个 `stt_*` 字段不再使用，改读工具接口那一份。
+   */
+  stt_dialect: "openai" | "deepseek";
+  /**
+   * DeepSeek 工具接口的地址（`/v1/tools/{asr,tts,ocr}` 共用一个入口）。
+   * 朗读、文档识别与 DeepSeek 转写都读它；与「渠道」分开存，理由见后端注释。
+   */
+  tool_api_base_url: string;
+  /** 工具接口的密钥。三个能力共用一把；空 = 这三项都没开。 */
+  tool_api_key: string;
+  /** 朗读音色：`stella`（女声，默认）| `tide`（男声）。 */
+  tts_voice: "stella" | "tide";
+  /** 回答下面的「朗读」按钮是否出现（还要配了工具接口才生效）。 */
+  tts_enabled: boolean;
+  /** 输入框里的「文档」入口是否出现（PDF / Word / PPT / 图片先识别成文字）。 */
+  ocr_enabled: boolean;
+  /**
    * Jev 决策模型的接口地址（`POST …/v1/decisions`）。空 = 没配。
    * 只有工单判定选择「Jev 决策模型」时才会用到。
    */

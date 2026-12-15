@@ -101,6 +101,28 @@ pub struct AppSettings {
     pub stt_model: String,
     /// 转写接口的密钥。留空表示不需要（本地服务常常如此）。
     pub stt_api_key: String,
+    /// 语音转文字走哪条线：`openai`（默认，OpenAI 兼容的 `…/audio/transcriptions`）
+    /// 或 `deepseek`（官方 `…/v1/tools/asr`）。
+    ///
+    /// 选 `deepseek` 时上面三个 `stt_*` 字段不再使用，改读工具接口那块（见下）——
+    /// 同一把 DeepSeek key 同时管转写、朗读、文档识别，没必要让人填两遍。
+    pub stt_dialect: String,
+    /// 工具接口（DeepSeek 的 `/v1/tools/*`）的地址。朗读、文档识别共用这一个入口，
+    /// 语音转文字选 `deepseek` 时也用它。
+    ///
+    /// 与「渠道」分开存，不是重复配置：渠道描述的是**对话用的模型**（线协议 + 模型名），
+    /// 而这三个端点没有模型名、路径也不在 `/v1/chat` 下；而且用户完全可能用第三方
+    /// 网关跑 DeepSeek 对话，那种网关未必转发 `/v1/tools/*`。
+    pub tool_api_base_url: String,
+    /// 工具接口的密钥。三个能力共用一把；空 = 这三项都没开。
+    pub tool_api_key: String,
+    /// 朗读音色：`stella`（海星，女声）| `tide`（暗潮，男声）。
+    pub tts_voice: String,
+    /// 回答下面的「朗读」按钮是否出现。配了工具接口才生效。
+    pub tts_enabled: bool,
+    /// 输入框里的「文档」入口是否出现（PDF / Word / PPT / 图片先识别成文字再发）。
+    /// 配了工具接口才生效。
+    pub ocr_enabled: bool,
     /// Jev 决策模型的接口地址（`POST …/v1/decisions`）。空 = 没配，判定页会提示。
     ///
     /// 与语音转写同为「用户自己配的外部接口」：转弯写在页面上，不经过本应用中转。
@@ -149,6 +171,13 @@ impl Default for AppSettings {
             stt_base_url: String::new(),
             stt_model: "whisper-1".into(),
             stt_api_key: String::new(),
+            stt_dialect: "openai".into(),
+            // 地址先填好：新用户只需要粘一把 key，剩下三项就能用。
+            tool_api_base_url: "https://api.deepseek.com".into(),
+            tool_api_key: String::new(),
+            tts_voice: "stella".into(),
+            tts_enabled: true,
+            ocr_enabled: true,
             decision_base_url: String::new(),
             decision_model: crate::assistant::decision::DEFAULT_MODEL.into(),
             decision_api_key: String::new(),
@@ -193,6 +222,24 @@ impl AppSettings {
     /// 某个工具是否启用。
     pub fn tool_enabled(&self, name: &str) -> bool {
         !self.disabled_tools.iter().any(|d| d == name)
+    }
+
+    /// 工具接口配好了没有（地址与密钥都在）。
+    ///
+    /// 这是朗读与文档识别的总开关：**没配就连入口都不出现**，比给一个点下去
+    /// 只会报错的按钮好。
+    pub fn tools_ready(&self) -> bool {
+        !self.tool_api_base_url.trim().is_empty() && !self.tool_api_key.trim().is_empty()
+    }
+
+    /// 朗读可用：工具接口配好，且这一项没被单独关掉。
+    pub fn tts_ready(&self) -> bool {
+        self.tts_enabled && self.tools_ready()
+    }
+
+    /// 文档识别可用。
+    pub fn ocr_ready(&self) -> bool {
+        self.ocr_enabled && self.tools_ready()
     }
 
     /// 用户在设置里选的网络偏好。
@@ -331,6 +378,31 @@ mod tests {
         assert!(s.tool_enabled("read_file"));
     }
 
+    /// 三个工具能力共用一把 key：**没有 key 就整块关掉**（按钮不出现），
+    /// 有 key 时各自还能被单独关。
+    #[test]
+    fn tool_capabilities_need_a_key_and_respect_their_own_switch() {
+        let mut s = AppSettings::default();
+        // 地址默认已经填好，但没 key —— 三项都不该亮。
+        assert!(!s.tools_ready());
+        assert!(!s.tts_ready());
+        assert!(!s.ocr_ready());
+
+        s.tool_api_key = "sk-ds".into();
+        assert!(s.tools_ready());
+        assert!(s.tts_ready());
+        assert!(s.ocr_ready());
+
+        s.tts_enabled = false;
+        assert!(!s.tts_ready(), "关掉朗读不该连带关掉文档识别");
+        assert!(s.ocr_ready());
+
+        // 地址被清空时 key 也不足以点亮。
+        s.tool_api_base_url = "  ".into();
+        assert!(!s.tools_ready());
+        assert!(!s.ocr_ready());
+    }
+
     #[test]
     fn save_then_load_round_trips() {
         let path = tmp_path("roundtrip");
@@ -354,6 +426,12 @@ mod tests {
             stt_base_url: "http://127.0.0.1:8080/v1".into(),
             stt_model: "whisper-1".into(),
             stt_api_key: "sk-test".into(),
+            stt_dialect: "deepseek".into(),
+            tool_api_base_url: "https://api.deepseek.com".into(),
+            tool_api_key: "sk-ds".into(),
+            tts_voice: "tide".into(),
+            tts_enabled: false,
+            ocr_enabled: true,
             decision_base_url: "http://127.0.0.1:8090/v1".into(),
             decision_model: "decision-model-preview".into(),
             decision_api_key: "sk-jev".into(),
@@ -380,6 +458,12 @@ mod tests {
         assert!(!back.github_accel);
         assert_eq!(back.http_proxy, "http://127.0.0.1:7897");
         assert!(!back.auto_check_update);
+        assert_eq!(back.stt_dialect, "deepseek");
+        assert_eq!(back.tool_api_base_url, "https://api.deepseek.com");
+        assert_eq!(back.tool_api_key, "sk-ds");
+        assert_eq!(back.tts_voice, "tide");
+        assert!(!back.tts_enabled, "单独关掉的朗读要能存回来");
+        assert!(back.ocr_enabled);
         // 同一行重复的内置源不该出现两次；空行忽略。
         let sources = back.model_source_urls();
         assert_eq!(

@@ -11,7 +11,7 @@
 
 import { tr } from "./i18nContext";
 
-export type PromptContextKind = "task" | "goal" | "board";
+export type PromptContextKind = "task" | "goal" | "board" | "doc";
 
 export type PromptContext = {
   kind: PromptContextKind;
@@ -44,6 +44,8 @@ export const CONTEXT_LABEL: Record<PromptContextKind, string> = {
   task: tr("任务", "Task"),
   goal: tr("目标", "Goal"),
   board: tr("看板", "Board"),
+  // 识别后的文档。标签里放的是文件原文，所以标题用文件名、正文是一页页的文字。
+  doc: tr("文档", "Document"),
 };
 
 /**

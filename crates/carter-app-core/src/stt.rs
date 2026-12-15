@@ -1,4 +1,12 @@
-//! 语音转文字：把一段录音发给用户 **自己配的** OpenAI 兼容接口。
+//! 语音转文字：把一段录音发给用户 **自己配的** 语音接口。
+//!
+//! ## 两条线
+//!
+//! 默认是 OpenAI 兼容的 `POST {base}/v1/audio/transcriptions`（`model` +
+//! `response_format=json`）；也可以切到 DeepSeek 官方的 `POST {base}/v1/tools/asr`
+//! （只收 `file`，没有模型名，响应多两个字段）。两者的差别只在
+//! [`Dialect`] 那一处分叉，**上层的切句、录音、追加草稿完全不动** ——
+//! 「按停顿边说边转写」靠的是客户端切段，与服务端是否支持流式无关。
 //!
 //! ## 边界
 //!
@@ -8,16 +16,13 @@
 //!
 //! ## 形状
 //!
-//! `POST {base}/v1/audio/transcriptions`，`multipart/form-data`：
-//! `file`（音频字节）+ `model` + `response_format=json`。
-//!
 //! 地址拼接与 OpenAI 客户端一致，三条规则（见 [`Config::endpoint`]）：已经指向
-//! `/audio/transcriptions` 就原样用；以 `/v1` 结尾只补尾段；其余补
-//! `/v1/audio/transcriptions`。自建网关常常只给到 `/ai_key` 这种前缀，少补一层
-//! `/v1` 就会打到前端的 SPA 兜底上，拿回一整张 HTML —— 所以响应不像转写结果时
-//! 必须报错，而不是把网页正文当成听写内容。
+//! 尾段就原样用；以 `/v1` 结尾只补尾段；其余补 `/v1/尾段`。自建网关常常只给到
+//! `/ai_key` 这种前缀，少补一层 `/v1` 就会打到前端的 SPA 兜底上，拿回一整张
+//! HTML —— 所以响应不像转写结果时必须报错，而不是把网页正文当成听写内容。
 //!
-//! 响应按 OpenAI 的 `{"text": "…"}` 解析；个别自建服务直接回纯文本，也认。
+//! 响应按 OpenAI 的 `{"text": "…"}` 解析；DeepSeek 在同一个字段里给文本，
+//! 只是多带 `request_id` / `duration_ms`，所以解析器共用一份。
 
 use std::time::{Duration, Instant};
 
@@ -32,6 +37,11 @@ const TIMEOUT: Duration = Duration::from_secs(180);
 /// 上游普遍的上限是 25 MB。超了在本地就挡掉，省得传完才被拒。
 const MAX_AUDIO: usize = 25 * 1024 * 1024;
 
+/// DeepSeek 的转写上限：8 MiB、120 秒。同样在本地先挡 —— 一次几百 KB 的
+/// 切句录音碰不到，但它保护的是「别处调进来的整段录音」这条路径。
+const MAX_AUDIO_DEEPSEEK: usize = 8 * 1024 * 1024;
+const MAX_SECS_DEEPSEEK: f64 = 120.0;
+
 /// 错误正文截多长。有些网关会把整页 HTML 的错误页塞进正文。
 const SNIPPET: usize = 300;
 
@@ -39,14 +49,69 @@ const SNIPPET: usize = 300;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub base_url: String,
+    /// OpenAI 兼容线的模型名。DeepSeek 线没有这个概念，这里是空串。
     pub model: String,
     pub api_key: String,
+    pub dialect: Dialect,
+}
+
+/// 转写接口走哪条线。两者的差别只在「地址尾段」与「多带哪几个表单字段」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialect {
+    /// OpenAI 兼容：`POST …/v1/audio/transcriptions`，带 `model` 与 `response_format`。
+    OpenAi,
+    /// DeepSeek 官方：`POST …/v1/tools/asr`，只收 `file`。
+    DeepSeek,
+}
+
+impl Dialect {
+    /// 设置里存的值 → 方言。未知值一律按 OpenAI 兼容处理（那是历史行为）。
+    pub fn from_setting(raw: &str) -> Self {
+        match raw.trim() {
+            "deepseek" => Self::DeepSeek,
+            _ => Self::OpenAi,
+        }
+    }
+
+    /// 界面上的短标签。测试结果里没有模型名可显示时就退回它。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OpenAi => "OpenAI 兼容",
+            Self::DeepSeek => "DeepSeek ASR",
+        }
+    }
 }
 
 impl Config {
     /// 从应用设置里取。没配地址就是「这个功能没开」，界面据此不显示麦克风。
     pub fn from_settings(s: &AppSettings) -> Result<Self, String> {
-        Self::new(&s.stt_base_url, &s.stt_model, &s.stt_api_key)
+        Self::from_parts(
+            Dialect::from_setting(&s.stt_dialect),
+            &s.stt_base_url,
+            &s.stt_model,
+            &s.stt_api_key,
+            &s.tool_api_base_url,
+            &s.tool_api_key,
+        )
+    }
+
+    /// 五个原始值 → 配置。设置页的「测试」要用**还没保存**的那份，所以拆出来。
+    ///
+    /// 选 DeepSeek 时 `stt_base_url` / `model` / `api_key` 完全不看，改读工具接口
+    /// 那一份：同一把 key 管着转写、朗读、文档识别，界面上也只让它填一次。
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_parts(
+        dialect: Dialect,
+        stt_base_url: &str,
+        stt_model: &str,
+        stt_api_key: &str,
+        tool_base_url: &str,
+        tool_api_key: &str,
+    ) -> Result<Self, String> {
+        match dialect {
+            Dialect::OpenAi => Self::new(stt_base_url, stt_model, stt_api_key),
+            Dialect::DeepSeek => Self::deepseek(tool_base_url, tool_api_key),
+        }
     }
 
     /// 直接用三个值构造：设置页的「测试」按钮要能测**还没保存**的那份配置。
@@ -64,22 +129,44 @@ impl Config {
             base_url: base,
             model,
             api_key: api_key.trim().to_string(),
+            dialect: Dialect::OpenAi,
+        })
+    }
+
+    /// DeepSeek 官方的转写入口。地址留空与 key 留空都算「没开」。
+    pub fn deepseek(base_url: &str, api_key: &str) -> Result<Self, String> {
+        let base = base_url.trim().trim_end_matches('/').to_string();
+        let api_key = api_key.trim().to_string();
+        if base.is_empty() || api_key.is_empty() {
+            return Err("还没有配置 DeepSeek 工具接口（设置 → 语音 → 接口密钥）".into());
+        }
+        Ok(Self {
+            base_url: base,
+            model: String::new(),
+            api_key,
+            dialect: Dialect::DeepSeek,
         })
     }
 
     /// 真正要 POST 的地址。
     ///
-    /// 写成 `/v1/audio/transcriptions` 而不是 `/audio/transcriptions`：OpenAI
-    /// 兼容服务（含只给到域名或网关前缀的自建服务）都把转写挂在 `/v1` 下。
+    /// OpenAI 兼容线写成 `/v1/audio/transcriptions` 而不是 `/audio/transcriptions`：
+    /// OpenAI 兼容服务（含只给到域名或网关前缀的自建服务）都把转写挂在 `/v1` 下。
     /// 用户直接粘了完整地址时不再拼一遍；粘到 `/v1` 为止时只补尾段。
+    ///
+    /// DeepSeek 线同理，尾段是 `tools/asr`（官方文档里写作 `/v1/tools/asr`）。
     pub fn endpoint(&self) -> String {
         let base = self.base_url.trim().trim_end_matches('/');
-        if base.ends_with("/audio/transcriptions") {
+        let tail = match self.dialect {
+            Dialect::OpenAi => "audio/transcriptions",
+            Dialect::DeepSeek => "tools/asr",
+        };
+        if base.ends_with(tail) {
             base.to_string()
         } else if base.ends_with("/v1") {
-            format!("{base}/audio/transcriptions")
+            format!("{base}/{tail}")
         } else {
-            format!("{base}/v1/audio/transcriptions")
+            format!("{base}/v1/{tail}")
         }
     }
 }
@@ -98,6 +185,7 @@ pub async fn transcribe(audio_b64: &str, mime: &str) -> Result<String, String> {
             bytes.len() as f64 / 1024.0 / 1024.0
         ));
     }
+    check_deepseek_input(&cfg, &bytes, mime)?;
     let (status, body) = post(&cfg, &settings, bytes, mime).await?;
     if !status.is_success() {
         return Err(explain(status.as_u16(), &body));
@@ -105,11 +193,92 @@ pub async fn transcribe(audio_b64: &str, mime: &str) -> Result<String, String> {
     parse_text(&body).ok_or_else(web_page_hint)
 }
 
+/// DeepSeek 线的两项本地预检：格式与时长。
+///
+/// 它只收 16 位 PCM WAV 或 Ogg Opus（按文件内容判断，不看扩展名），且单段
+/// 不超过 120 秒。前端产出的本来就是 16 kHz / 16 位 WAV，这两条碰不到；
+/// 挡的是「别处调 `transcribe_audio` 传了 webm」这种情况 —— 与其传完等 400，
+/// 不如在这里说清是哪个格式不行。
+fn check_deepseek_input(cfg: &Config, bytes: &[u8], mime: &str) -> Result<(), String> {
+    if cfg.dialect != Dialect::DeepSeek {
+        return Ok(());
+    }
+    let mime = mime.split(';').next().unwrap_or(mime).trim();
+    let supported = matches!(
+        mime,
+        "audio/wav" | "audio/x-wav" | "audio/ogg" | "audio/opus" | "application/ogg"
+    );
+    if !supported {
+        return Err(format!(
+            "DeepSeek 的转写接口只收 16 位 PCM WAV 或 Ogg Opus，这次收到的是 {mime}"
+        ));
+    }
+    if let Some(secs) = wav_duration_secs(bytes)
+        && secs > MAX_SECS_DEEPSEEK
+    {
+        return Err(format!(
+            "这段录音 {secs:.0} 秒，DeepSeek 一次最多收 120 秒。说完一句就停一下，会边录边转。"
+        ));
+    }
+    if bytes.len() > MAX_AUDIO_DEEPSEEK {
+        return Err(format!(
+            "录音太大（{:.1} MB），DeepSeek 的上限是 8 MB",
+            bytes.len() as f64 / 1024.0 / 1024.0
+        ));
+    }
+    Ok(())
+}
+
+/// WAV 里 `data` 块的时长（秒）。不是 WAV、或头坏掉时返回 `None`。
+///
+/// 只读 RIFF 的块表，不做任何解码 —— 目的是在发请求前判断「这段是不是太长」，
+/// 而不是播放。解析失败就当未知，交给服务端判断，不因此拒发。
+fn wav_duration_secs(bytes: &[u8]) -> Option<f64> {
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut byte_rate: Option<u32> = None;
+    let mut data_len: Option<u32> = None;
+    let mut at = 12usize;
+    while at + 8 <= bytes.len() {
+        let id = &bytes[at..at + 4];
+        let len = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().ok()?) as usize;
+        let body = at + 8;
+        match id {
+            b"fmt " if len >= 16 && body + 12 <= bytes.len() => {
+                byte_rate = Some(u32::from_le_bytes(
+                    bytes[body + 8..body + 12].try_into().ok()?,
+                ));
+            }
+            b"data" => {
+                // 有的流式 WAV 把长度写成 0 或 0xFFFFFFFF，此时按剩余字节算。
+                data_len = Some(if len == 0 || len == u32::MAX as usize {
+                    bytes.len().saturating_sub(body) as u32
+                } else {
+                    len.min(bytes.len().saturating_sub(body)) as u32
+                });
+            }
+            _ => {}
+        }
+        // 块要按 2 字节对齐；`data` 之后通常就没有我们关心的块了。
+        let advance = len + (len & 1);
+        if advance == 0 {
+            break;
+        }
+        at = body.checked_add(advance)?;
+    }
+    let rate = byte_rate.filter(|r| *r > 0)?;
+    let len = data_len?;
+    Some(f64::from(len) / f64::from(rate))
+}
+
 /// 一次「测试」的结果。失败也带回来，界面上要能显示**实际打到的地址**。
 #[derive(Debug, Clone, Serialize)]
 pub struct TestOutcome {
     pub endpoint: String,
     pub model: String,
+    /// 走的是哪条线。DeepSeek 线没有模型名，界面显示它代替 `model`。
+    pub dialect: String,
     pub latency_ms: u64,
     /// 接口可用（HTTP 2xx 且响应像转写结果）。
     pub ok: bool,
@@ -132,6 +301,7 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
     let mut out = TestOutcome {
         endpoint: String::new(),
         model: String::new(),
+        dialect: String::new(),
         latency_ms: 0,
         ok: false,
         sample_text: SAMPLE_TEXT.to_string(),
@@ -147,6 +317,7 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
     };
     out.endpoint = cfg.endpoint();
     out.model = cfg.model.clone();
+    out.dialect = cfg.dialect.label().to_string();
 
     let settings = AppSettings::load();
     let bytes = sample_wav();
@@ -183,11 +354,15 @@ async fn post(
         .file_name(format!("audio.{ext}"))
         .mime_str(mime)
         .map_err(|e| format!("音频类型不对：{e}"))?;
-    let form = reqwest::multipart::Form::new()
-        .part("file", part)
-        .text("model", cfg.model.clone())
-        // OpenAI 的默认值就是 json；个别网关只有显式带上才按 JSON 回。
-        .text("response_format", "json");
+    let mut form = reqwest::multipart::Form::new().part("file", part);
+    if cfg.dialect == Dialect::OpenAi {
+        form = form
+            .text("model", cfg.model.clone())
+            // OpenAI 的默认值就是 json；个别网关只有显式带上才按 JSON 回。
+            .text("response_format", "json");
+    }
+    // DeepSeek 的 `/v1/tools/asr` 只认 `file`：多塞字段虽然未必报错，但文档里
+    // 写明没有模型名与 response_format，带上就是照抄 OpenAI 的旧形状。
 
     let mut builder = reqwest::Client::builder().timeout(TIMEOUT);
     builder = if settings.http_proxy.trim().is_empty() {
@@ -370,6 +545,82 @@ mod tests {
     fn no_base_url_means_the_feature_is_off() {
         assert!(Config::from_settings(&settings("  ")).is_err());
         assert!(Config::new("", "", "").is_err());
+    }
+
+    /// DeepSeek 线：地址看工具接口那一份、尾段是 `tools/asr`，`model` 为空。
+    #[test]
+    fn the_deepseek_dialect_uses_the_tools_endpoint() {
+        let s = AppSettings {
+            stt_dialect: "deepseek".into(),
+            // 故意填上 OpenAI 那三个字段：选了 deepseek 就不该看它们。
+            stt_base_url: "http://should-not-be-used/v1".into(),
+            stt_model: "whisper-1".into(),
+            stt_api_key: "sk-openai".into(),
+            tool_api_base_url: "https://api.deepseek.com".into(),
+            tool_api_key: "sk-ds".into(),
+            ..AppSettings::default()
+        };
+        let c = Config::from_settings(&s).unwrap();
+        assert_eq!(c.dialect, Dialect::DeepSeek);
+        assert_eq!(c.endpoint(), "https://api.deepseek.com/v1/tools/asr");
+        assert!(c.model.is_empty(), "DeepSeek 的转写没有模型名");
+        assert_eq!(c.api_key, "sk-ds", "用的是工具接口那把 key");
+
+        // 只到 /v1 为止时补尾段。
+        let c = Config::deepseek("https://api.deepseek.com/v1", "k").unwrap();
+        assert_eq!(c.endpoint(), "https://api.deepseek.com/v1/tools/asr");
+        // 已经粘了完整路径时原样用。
+        let c = Config::deepseek("http://gw/tools/asr", "k").unwrap();
+        assert_eq!(c.endpoint(), "http://gw/tools/asr");
+    }
+
+    /// 没 key 就是没配：不能因为地址默认填好了就以为能用。
+    #[test]
+    fn the_deepseek_dialect_needs_a_key() {
+        assert!(Config::deepseek("https://api.deepseek.com", "  ").is_err());
+        assert!(Config::deepseek("", "sk").is_err());
+        let s = AppSettings {
+            stt_dialect: "deepseek".into(),
+            ..AppSettings::default()
+        };
+        assert!(Config::from_settings(&s).is_err());
+    }
+
+    /// 未知值按 OpenAI 兼容处理 —— 老设置文件里没有这个字段，不能因此变成「没配」。
+    #[test]
+    fn an_unknown_dialect_falls_back_to_openai() {
+        assert_eq!(Dialect::from_setting(""), Dialect::OpenAi);
+        assert_eq!(Dialect::from_setting("openai"), Dialect::OpenAi);
+        assert_eq!(Dialect::from_setting("deepseek"), Dialect::DeepSeek);
+        assert_eq!(Dialect::from_setting(" DeepSeek "), Dialect::OpenAi);
+    }
+
+    /// DeepSeek 只收 WAV / Ogg Opus：别的格式在本地就说清，别传完等 400。
+    #[test]
+    fn the_deepseek_dialect_rejects_other_audio_formats() {
+        let cfg = Config::deepseek("https://api.deepseek.com", "k").unwrap();
+        let wav = sample_wav();
+        assert!(check_deepseek_input(&cfg, &wav, "audio/wav").is_ok());
+        assert!(check_deepseek_input(&cfg, &wav, "audio/ogg").is_ok());
+
+        let e = check_deepseek_input(&cfg, &wav, "audio/webm").unwrap_err();
+        assert!(e.contains("PCM WAV"), "{e}");
+
+        // OpenAI 线不挑格式，同一份检查直接放行。
+        let openai = Config::new("http://h/v1", "whisper-1", "").unwrap();
+        assert!(check_deepseek_input(&openai, &wav, "audio/webm").is_ok());
+    }
+
+    /// 时长从 WAV 头里读，不依赖样本之外的任何东西。
+    #[test]
+    fn the_wav_duration_is_read_from_the_header() {
+        let wav = sample_wav();
+        let secs = wav_duration_secs(&wav).expect("样本是可解析的 WAV");
+        // 16 kHz 16 位单声道 → 32 KB/s；样本约 3 秒。
+        assert!((2.0..6.0).contains(&secs), "读出来是 {secs} 秒");
+        // 不是 WAV 时不给结论（交给服务端判断，而不是误拒）。
+        assert_eq!(wav_duration_secs(b"not a wav at all"), None);
+        assert_eq!(wav_duration_secs(&wav[..10]), None);
     }
 
     #[test]

@@ -56,18 +56,30 @@ pub(crate) async fn transcribe_audio(
     carter_app_core::stt::transcribe(&audio, mime.as_deref().unwrap_or("audio/webm")).await
 }
 
-/// 测一段**还没保存**的转写配置：内置提示音走一遍完整请求，把结果带回去。
+/// 测一段**还没保存**的转写配置：内置真人语音走一遍完整请求，把结果带回去。
 ///
 /// 参数直接来自设置页的输入框，不读 `AppSettings` —— 测试按钮的意义就在于
 /// 「先试再存」。HTTP 错误不算 reject：界面要同时显示实际打到的地址与延迟。
+///
+/// `dialect` 为 `deepseek` 时改用工具接口那一对值（同一把 key 管着转写、朗读、
+/// 文档识别），`base_url` / `model` / `api_key` 三个参数因此可能为空。
 #[tauri::command]
 pub(crate) async fn test_stt(
     base_url: String,
     model: String,
     api_key: String,
+    dialect: Option<String>,
+    tool_base_url: Option<String>,
+    tool_api_key: Option<String>,
 ) -> carter_app_core::stt::TestOutcome {
-    carter_app_core::stt::test(carter_app_core::stt::Config::new(
-        &base_url, &model, &api_key,
+    let dialect = carter_app_core::stt::Dialect::from_setting(dialect.as_deref().unwrap_or(""));
+    carter_app_core::stt::test(carter_app_core::stt::Config::from_parts(
+        dialect,
+        &base_url,
+        &model,
+        &api_key,
+        tool_base_url.as_deref().unwrap_or(""),
+        tool_api_key.as_deref().unwrap_or(""),
     ))
     .await
 }

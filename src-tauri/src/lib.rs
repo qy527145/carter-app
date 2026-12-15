@@ -136,6 +136,8 @@ pub fn run() {
             let shell = AppShell::new(config);
             app.manage(shell.clone());
             app.manage(DownloadState::default());
+            // 朗读的取消开关。同一时间只跑一段，界面上的按钮也只有一个状态。
+            app.manage(TtsState::default());
 
             // GUI 进程拿不到 shell 启动文件里写的 PATH（见 `platform::ensure_user_paths` 的
             // 说明）。官方 CLI 的安装脚本把二进制放进 `~/.local/bin`，不补这一步的话
@@ -371,6 +373,11 @@ pub fn run() {
             read_image,
             transcribe_audio,
             test_stt,
+            // 朗读与文档识别（DeepSeek 的 /v1/tools/*）
+            speak_text,
+            stop_tts,
+            test_tts,
+            ocr_document,
             capture_region,
             preview_file,
             file_diff,

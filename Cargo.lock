@@ -625,6 +625,7 @@ dependencies = [
 name = "carter-app"
 version = "0.5.2"
 dependencies = [
+ "base64 0.22.1",
  "carter",
  "carter-app-core",
  "dotenvy",
