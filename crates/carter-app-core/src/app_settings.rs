@@ -42,6 +42,12 @@ pub struct AppSettings {
     ///
     /// 关闭之后连**计数**也不做：不注入、不弹提示，行为与这个功能不存在时一致。
     pub progress_nudge: bool,
+    /// 电脑操作：不再逐个询问，直接允许所有程序。
+    ///
+    /// 关着（默认）时，第一次碰某个程序会弹一次「允许吗」，答过就记住 —— 记的是
+    /// 程序本身（可执行文件路径），不是窗口句柄。打开它等于一次放行所有程序，
+    /// 而且**不写授权表**：关掉之后立刻恢复逐个询问的状态。
+    pub cua_auto_approve: bool,
     /// 额外的技能扫描**父目录**（规范化后的绝对路径）。
     ///
     /// 技能从 `~/.carter/skills` 与这些目录**取并集**，本地优先。加进来的典型是
@@ -160,6 +166,7 @@ impl Default for AppSettings {
             sidebar_width: 260,
             conversation_mode: "detailed".into(),
             progress_nudge: true,
+            cua_auto_approve: false,
             skill_roots: Vec::new(),
             ignored_skills: Vec::new(),
             changes_ignore: Vec::new(),
@@ -412,6 +419,7 @@ mod tests {
             sidebar_width: 300,
             conversation_mode: "compact".into(),
             progress_nudge: false,
+            cua_auto_approve: true,
             skill_roots: vec!["C:\\scans\\claude".into()],
             ignored_skills: vec!["pdf".into()],
             changes_ignore: vec!["*.snap".into()],

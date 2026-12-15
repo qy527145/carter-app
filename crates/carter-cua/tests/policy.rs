@@ -1,6 +1,7 @@
 //! 契约层的关卡顺序。用假驱动跑，不碰任何系统 API。
 
 use async_trait::async_trait;
+use carter_cua::ConsentGate;
 use carter_cua::consent::{Grant, GrantStore};
 use carter_cua::driver::CuaDriver;
 use carter_cua::policy::{Admission, Cua};
@@ -217,4 +218,79 @@ async fn non_object_arguments_are_rejected_before_anything_runs() {
         ErrorCode::InvalidArgs
     );
     assert!(driver.take_calls().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// 用到时问
+// ---------------------------------------------------------------------------
+
+struct YesGate;
+struct NoGate;
+
+#[async_trait]
+impl ConsentGate for YesGate {
+    async fn ask(&self, _identity: &str, _name: &str) -> bool {
+        true
+    }
+}
+
+#[async_trait]
+impl ConsentGate for NoGate {
+    async fn ask(&self, _identity: &str, _name: &str) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn gate_allows_the_action_and_remembers_the_answer() {
+    let driver = Arc::new(FakeDriver::new());
+    let c = Cua::new(driver, GrantStore::in_memory(), Admission::image_capable())
+        .with_gate(Arc::new(YesGate));
+
+    // 没有任何预批，靠 gate 放行
+    let out = c.run("get_tree", json!({ "app": "0x1" })).await.unwrap();
+    assert_eq!(out["elements"].as_array().unwrap().len(), 3);
+
+    // 答过就要记住 —— 下次不该再问
+    assert!(c.is_allowed("0x1"));
+}
+
+#[tokio::test]
+async fn gate_denial_is_a_plain_access_denied() {
+    let driver = Arc::new(FakeDriver::new());
+    let c = Cua::new(driver, GrantStore::in_memory(), Admission::image_capable())
+        .with_gate(Arc::new(NoGate));
+
+    let err = c
+        .run("get_tree", json!({ "app": "0x1" }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::AppAccessDenied);
+    // 拒绝不落盘：用户只是想拒绝这一次
+    assert!(!c.is_allowed("0x1"));
+}
+
+#[tokio::test]
+async fn auto_approve_skips_both_the_gate_and_the_ledger() {
+    let driver = Arc::new(FakeDriver::new());
+    let c = Cua::new(driver, GrantStore::in_memory(), Admission::image_capable())
+        .with_gate(Arc::new(NoGate))
+        .with_auto_approve(true);
+
+    c.run("get_tree", json!({ "app": "0x1" })).await.unwrap();
+    // 「一律允许」不该在授权表里留下用户没点过的记录
+    assert!(!c.is_allowed("0x1"));
+}
+
+#[tokio::test]
+async fn without_a_gate_an_ungranted_app_is_still_denied() {
+    let driver = Arc::new(FakeDriver::new());
+    let c = Cua::new(driver, GrantStore::in_memory(), Admission::image_capable());
+    assert_eq!(
+        c.run("get_tree", json!({ "app": "0x1" }))
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::AppAccessDenied
+    );
 }

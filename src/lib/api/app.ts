@@ -36,6 +36,13 @@ export type AppSettings = {
    */
   progress_nudge: boolean;
   /**
+   * 电脑操作：不再逐个询问，直接允许所有程序。
+   *
+   * 关着时第一次碰某个程序会弹一次确认，答过就记住（按程序，不按窗口）。
+   * 打开之后一次放行所有程序，并且不写授权表 —— 关掉即恢复逐个询问。
+   */
+  cua_auto_approve: boolean;
+  /**
    * 额外的技能扫描父目录（规范化后的绝对路径）。技能从当前项目的 `.carter/skills`、
    * `~/.carter/skills` 与这些目录**取并集**，项目优先、然后用户、再往后是这里。
    * 改动请走 `addSkillRoot` / `removeSkillRoot` ——

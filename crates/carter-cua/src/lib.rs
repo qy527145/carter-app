@@ -37,7 +37,7 @@ pub mod types;
 
 pub use consent::{Grant, GrantStore};
 pub use driver::{CuaDriver, Registry};
-pub use policy::{Admission, Cua};
+pub use policy::{Admission, ConsentGate, Cua};
 pub use types::{
     ActionSpec, Capabilities, CuaError, Disruption, ErrorCode, Point, Rect, action_schema,
 };

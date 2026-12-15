@@ -14,16 +14,70 @@
 //! 由主对话决定。
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
+use carter::agent::{AskOption, AskQuestion, UiEvent};
 use carter::registry::{Capability, ModelInfo};
 use carter::tools::{Tool, ToolResult};
-use carter_cua::{Admission, Cua, GrantStore, action_schema, driver};
+use carter_cua::{Admission, ConsentGate, Cua, GrantStore, action_schema, driver};
 use serde_json::{Map, Value, json};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::paths;
 
 const NAME: &str = "cua";
+
+const ALLOW: &str = "允许";
+const DENY: &str = "拒绝";
+
+static NEXT_ASK: AtomicU64 = AtomicU64::new(1);
+
+/// 「允许 `Code.exe` 被操作吗？」
+///
+/// 走 carter 的 `UiEvent::AskUser`，前端弹的就是现有那个提问表单 —— 不另造一套
+/// 确认框。答「允许」之后会写进授权表，同一个程序下次不再问。
+struct AskGate {
+    tx: mpsc::UnboundedSender<UiEvent>,
+}
+
+#[async_trait]
+impl ConsentGate for AskGate {
+    async fn ask(&self, identity: &str, name: &str) -> bool {
+        let (reply, rx) = oneshot::channel::<Vec<Vec<String>>>();
+        let question = AskQuestion {
+            question: format!("允许「{name}」被操作吗？\n{identity}"),
+            header: Some("电脑操作".to_string()),
+            multi_select: false,
+            options: vec![
+                AskOption {
+                    label: ALLOW.to_string(),
+                    description: Some("记下来，以后不再询问这个程序".to_string()),
+                },
+                AskOption {
+                    label: DENY.to_string(),
+                    description: Some("这一次拒绝".to_string()),
+                },
+            ],
+        };
+        let event = UiEvent::AskUser {
+            id: NEXT_ASK.fetch_add(1, Ordering::SeqCst),
+            questions: vec![question],
+            response_tx: Arc::new(std::sync::Mutex::new(Some(reply))),
+        };
+        if self.tx.send(event).is_err() {
+            return false;
+        }
+        // 通道断掉、用户关掉窗口 —— 都按拒绝处理。
+        match rx.await {
+            Ok(answers) => answers
+                .first()
+                .and_then(|a| a.first())
+                .is_some_and(|s| s == ALLOW),
+            Err(_) => false,
+        }
+    }
+}
 
 pub struct CuaTool {
     cua: Arc<Cua>,
@@ -34,16 +88,25 @@ impl CuaTool {
     ///
     /// 不能读图的模型拿到 `screenshot` 会直接吃 `MODEL_DOES_NOT_SUPPORT_IMAGES`，
     /// 而不是拿到一张被丢弃的图 —— 后者会让模型以为"看过了"。
-    pub fn new(model: &ModelInfo) -> Self {
+    /// `ask_tx` 有值就「用到时问」，没有就退回设置页预批。
+    /// `auto_approve` 打开时既不问也不落盘。
+    pub fn new(
+        model: &ModelInfo,
+        ask_tx: Option<mpsc::UnboundedSender<UiEvent>>,
+        auto_approve: bool,
+    ) -> Self {
         let grants = GrantStore::open(paths::app_home().join("cua-grants.json"));
         let admission = if model.supports(&Capability::Vision) {
             Admission::image_capable()
         } else {
             Admission::text_only()
         };
-        Self {
-            cua: Arc::new(Cua::new(driver::platform_driver(), grants, admission)),
+        let mut cua =
+            Cua::new(driver::platform_driver(), grants, admission).with_auto_approve(auto_approve);
+        if let Some(tx) = ask_tx {
+            cua = cua.with_gate(Arc::new(AskGate { tx }));
         }
+        Self { cua: Arc::new(cua) }
     }
 
     /// 只用来在设置页列出说明与参数。
@@ -148,7 +211,7 @@ mod tests {
             "pricing": { "input": 0.0, "output": 0.0 },
         }))
         .expect("最小 ModelInfo");
-        CuaTool::new(&model)
+        CuaTool::new(&model, None, false)
     }
 
     #[test]

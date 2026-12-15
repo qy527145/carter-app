@@ -179,6 +179,20 @@ async function loadCua(): Promise<{ status: CuaStatus; rows: CuaRow[] }> {
 function CuaSection() {
   const t = useT();
   const state = useAsync(loadCua, []);
+  const settings = useStore((s) => s.settings);
+  const setSettings = useStore((s) => s.setSettings);
+
+  async function toggleAuto(next: boolean) {
+    if (!settings) return;
+    const value: AppSettings = { ...settings, cua_auto_approve: next };
+    setSettings(value); // 先落界面，开关立刻响应
+    try {
+      await setAppSettings(value);
+    } catch (e) {
+      setSettings(settings);
+      toastError(e);
+    }
+  }
 
   if (!state.data) return null;
   const { status, rows } = state.data;
@@ -206,6 +220,18 @@ function CuaSection() {
       ) : (
         <>
           <div className="mb-3 text-xs leading-relaxed text-dim">{t("cua.intro")}</div>
+
+          <Card className="mb-3 flex items-center gap-2">
+            <span className="text-sm text-ink">{t("cua.autoApprove")}</span>
+            <span className="text-[11px] text-dim">{t("cua.autoApproveHint")}</span>
+            <span className="ml-auto">
+              <Switch
+                checked={settings?.cua_auto_approve ?? false}
+                onChange={(v) => void toggleAuto(v)}
+                label={t("cua.autoApprove")}
+              />
+            </span>
+          </Card>
 
           <div className="space-y-2">
             {rows.length === 0 && <div className="text-xs text-dim">{t("cua.empty")}</div>}

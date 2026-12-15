@@ -513,9 +513,21 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
         .collect();
     // 在 `model` 被 `task` 吃掉之前建好：截图准入要看当前模型能不能读图。
     // 挂在快照之后（见下面的 push），所以子 agent 的工具表里没有它。
-    let cua_tool: Option<Arc<dyn Tool>> = (settings.tool_enabled("cua")
-        && carter_cua::driver::is_supported())
-    .then(|| Arc::new(cua::CuaTool::new(&model)) as Arc<dyn Tool>);
+    // 关掉 `ask_user_question` 的用户就是不想被打断 —— 那就不借它的通道弹确认，
+    // 退回「只能靠设置页预批」。
+    let cua_gate = if settings.tool_enabled("ask_user_question") {
+        ask_tx.clone()
+    } else {
+        None
+    };
+    let cua_tool: Option<Arc<dyn Tool>> =
+        (settings.tool_enabled("cua") && carter_cua::driver::is_supported()).then(|| {
+            Arc::new(cua::CuaTool::new(
+                &model,
+                cua_gate.clone(),
+                settings.cua_auto_approve,
+            )) as Arc<dyn Tool>
+        });
 
     if include_task {
         let factory: carter::agent::ToolFactory = Arc::new(move || snapshot.clone());

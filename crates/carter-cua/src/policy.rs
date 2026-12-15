@@ -15,7 +15,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value};
 
-use crate::consent::GrantStore;
+use async_trait::async_trait;
+
+use crate::consent::{Grant, GrantStore};
 use crate::driver::{ACTION_CATALOG, CuaDriver, find_action};
 use crate::snapshot::{self, Snapshots};
 use crate::types::{ActionSpec, Capabilities, CuaError, CuaResult, ErrorCode};
@@ -42,11 +44,27 @@ impl Admission {
     }
 }
 
+/// 用到时才问：第一次碰某个程序时，把「允许吗」交给宿主弹给用户。
+///
+/// 为什么要这一层：预先在设置里逐个勾选，用户根本不知道模型会碰哪个窗口。
+/// 等到真要动手的那一刻再问，用户看得到上下文，也只答一次。
+#[async_trait]
+pub trait ConsentGate: Send + Sync + 'static {
+    /// `identity` 是稳定身份（可执行文件路径 / bundle id），`name` 是给人看的名字。
+    /// 返回 `true` = 允许。实现方不允许 panic。
+    async fn ask(&self, identity: &str, name: &str) -> bool;
+}
+
 pub struct Cua {
     driver: Arc<dyn CuaDriver>,
     grants: Mutex<GrantStore>,
     snapshots: Mutex<Snapshots>,
     admission: Admission,
+    /// 没有它就只能靠设置页预批；有它就在第一次用时问。
+    gate: Option<Arc<dyn ConsentGate>>,
+    /// 用户选了「不再询问，一律允许」。此时既不问、也不落盘 ——
+    /// 免得关掉这个开关之后，授权表里躺着一堆他没手动点过的记录。
+    auto_approve: bool,
 }
 
 impl Cua {
@@ -56,7 +74,21 @@ impl Cua {
             grants: Mutex::new(grants),
             snapshots: Mutex::new(Snapshots::new()),
             admission,
+            gate: None,
+            auto_approve: false,
         }
+    }
+
+    /// 挂上「用到时问」的通道。
+    pub fn with_gate(mut self, gate: Arc<dyn ConsentGate>) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
+    /// 一律允许，不问也不落盘。
+    pub fn with_auto_approve(mut self, yes: bool) -> Self {
+        self.auto_approve = yes;
+        self
     }
 
     pub fn capabilities(&self) -> Capabilities {
@@ -138,7 +170,7 @@ impl Cua {
         //
         // 按**稳定身份**记账，不按窗口句柄：句柄会被系统回收再分配给别的窗口，
         // 用句柄当键的话，「允许」会在某个时刻悄悄指向另一个程序。
-        if spec.app_scoped {
+        if spec.app_scoped && !self.auto_approve {
             let Some(app) = app.as_deref() else {
                 return Err(CuaError::invalid_args("缺少 app"));
             };
@@ -153,10 +185,23 @@ impl Cua {
                 .map(|g| g.is_allowed(&identity))
                 .unwrap_or(false);
             if !allowed {
-                return Err(CuaError::new(
-                    ErrorCode::AppAccessDenied,
-                    format!("{identity} 尚未授权（默认拒绝）"),
-                ));
+                // 没人可问就还是拒绝 —— 后台会话不该被一个弹窗卡死。
+                let Some(gate) = self.gate.clone() else {
+                    return Err(CuaError::new(
+                        ErrorCode::AppAccessDenied,
+                        format!("{identity} 尚未授权（默认拒绝）"),
+                    ));
+                };
+                if !gate.ask(&identity, &label(&identity)).await {
+                    return Err(CuaError::new(
+                        ErrorCode::AppAccessDenied,
+                        format!("用户拒绝了 {identity}"),
+                    ));
+                }
+                // 记住这次允许：同一个程序下次不再问。
+                if let Ok(mut grants) = self.grants.lock() {
+                    let _ = grants.set(&identity, Grant::Allow);
+                }
             }
         }
 
@@ -204,6 +249,15 @@ impl Cua {
 
         Ok(out)
     }
+}
+
+/// 从路径里取一个人看得懂的名字：`.../Code.exe` → `Code.exe`。
+fn label(identity: &str) -> String {
+    std::path::Path::new(identity)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(identity)
+        .to_string()
 }
 
 /// 给驱动返回的元素贴上 `<gen>:<index>` 形式的 id。
