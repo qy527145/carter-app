@@ -10,6 +10,7 @@
 import {
   BookMarked,
   BookOpen,
+  Bot,
   Brain,
   Cable,
   ChartColumn,
@@ -37,6 +38,7 @@ import { useStore } from "../../store";
 import { AboutPage } from "./AboutPage";
 import { AppearancePage } from "./AppearancePage";
 import { ArchivePage } from "./ArchivePage";
+import { AssistantSettingsPage } from "./AssistantSettingsPage";
 import { CapturesPage } from "./CapturesPage";
 import { ChangesPage } from "./ChangesPage";
 import { ChannelsPage } from "./ChannelsPage";
@@ -74,11 +76,12 @@ export const GROUPS = [
     key: "capability",
     label: "能力",
     tabs: [
+      { id: "assistant", label: "助理", icon: Bot },
       { id: "tools", label: "工具", icon: Wrench },
       { id: "skills", label: "技能", icon: Sparkles },
       { id: "schedules", label: "定时任务", icon: Clock },
       { id: "decision", label: "工单判定", icon: Gavel },
-      { id: "voice", label: "语音", icon: Mic },
+      { id: "voice", label: "语音与文档", icon: Mic },
     ],
   },
   {
@@ -222,6 +225,7 @@ export function SettingsPage() {
             role="tabpanel"
             className="carter-enter carter-settings mx-auto max-w-2xl px-8 py-8"
           >
+            {tab === "assistant" && <AssistantSettingsPage />}
             {tab === "channels" && <ChannelsPage />}
             {tab === "connectors" && <ConnectorsPage />}
             {tab === "models" && <ModelsPage />}

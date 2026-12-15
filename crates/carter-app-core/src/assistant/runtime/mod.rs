@@ -735,11 +735,40 @@ fn on_tool_started(shell: &Arc<AppShell>, session_id: &str, name: &str, args: &s
     if classes.is_empty() {
         return;
     }
-    let authorized = classes.iter().all(|a| t.authorized.contains(a));
     let command = args
         .get("command")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
+    // 逐次授权（请示里点过）优先；否则看授权表：允许 + 条件对上 + 配额没超。
+    // 命令原文就是这里最好的上下文 —— 比值守下指令时那段自然语言可靠。
+    let policy = shell.assistant.read(|s| s.policy.clone());
+    let now = now_ms();
+    let usage = shell.assistant.ledger.action_usage(now);
+    let by_policy = classes.iter().all(|a| {
+        if t.authorized.contains(a) {
+            return true;
+        }
+        if !t.narrowed.is_empty() && !t.narrowed.contains(a) {
+            return false;
+        }
+        let d = policy.decide(*a, &t.cwd, &t.source_id, now);
+        if !d.allowed() {
+            return false;
+        }
+        if let Some(c) = &d.conditions
+            && c.check(*a, command).is_err()
+        {
+            return false;
+        }
+        if let Some(q) = &d.quota {
+            let (hour, day) = usage.get(a.id()).copied().unwrap_or((0, 0));
+            if q.check(charter::Usage { hour, day }).is_err() {
+                return false;
+            }
+        }
+        true
+    });
+    let authorized = by_policy;
     let mut entry = ledger::LedgerEntry::new(ledger::LedgerKind::Action, ledger::Actor::Worker)
         .ticket(t.id.clone())
         .session(session_id.to_string())
@@ -750,7 +779,12 @@ fn on_tool_started(shell: &Arc<AppShell>, session_id: &str, name: &str, args: &s
             "authorized": authorized,
         }));
     if authorized {
-        entry = entry.auth(ledger::AuthRef::UserDirective);
+        let all_by_user = classes.iter().all(|a| t.authorized.contains(a));
+        entry = entry.auth(if all_by_user {
+            ledger::AuthRef::UserDirective
+        } else {
+            ledger::AuthRef::Charter("policy".into())
+        });
         feed(
             shell,
             ticket_feed(
@@ -758,7 +792,7 @@ fn on_tool_started(shell: &Arc<AppShell>, session_id: &str, name: &str, args: &s
                 super::feed::FeedKind::Action,
                 super::feed::FeedActor::Worker,
                 format!(
-                    "对外动作 · {}（{}，你已批准）",
+                    "对外动作 · {}（{}，已授权）",
                     t.label(),
                     classes
                         .iter()

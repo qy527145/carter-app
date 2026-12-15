@@ -3,15 +3,15 @@
 //! ## 能力边界
 //!
 //! 值守**只读不写**：没有 bash、没有文件工具。它能看到工单卡片、台账、git 改动，
-//! 能按授权书重跑检查；但真正动手仍由工单做。这条边界由工具表保证 ——
+//! 能按授权表重跑检查；但真正动手仍由工单做。这条边界由工具表保证 ——
 //! `tools/mod.rs` 给值守会话只挂本模块的工具。
 //!
 //! ## 判断的落点
 //!
 //! `supervise_judge` 是唯一能改变工单状态的写工具，它在写入前逐条校验授权：
 //!
-//! * 动作必须在授权书的 `may` 里；
-//! * 不可逆动作永远拒绝（不管授权书写了什么）；
+//! * 动作在授权表里必须是「允许」（项目例外或临时窗口都算）；
+//! * 条件和次数配额对不上，一样拒绝；
 //! * 观察模式下只记建议、不发送；
 //! * 往返次数用尽时强制升级。
 //!
@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use carter::tools::{Tool, ToolResult};
 
-use crate::assistant::charter::{self, ActionClass, Grant, Scope};
+use crate::assistant::charter::{self, ActionClass, Verdict};
 use crate::assistant::escalation::{self, Choice};
 use crate::assistant::ledger::{Actor, AuthRef, LedgerEntry, LedgerKind};
 use crate::assistant::runtime::{Wake, deliver, launch_queued, push_escalation};
@@ -157,15 +157,15 @@ impl Tool for SupervisorTool {
                  判断之前先看一遍，不要只信汇报。"
             }
             Kind::Verify => {
-                "按工单授权书里的验证命令重跑检查，并把工作目录的 git 改动一起收进证据。\
+                "按工单授权表里的验证命令重跑检查，并把工作目录的 git 改动一起收进证据。\
                  返回一句摘要；证据会写回工单。"
             }
             Kind::Judge => {
                 "在授权内替工单做决定，并把指令送进去。actions 是这条指令涉及的动作类别\
                  （edit_code / run_checks / retry / adjust_plan / inspect / add_dependency / \
                  change_public_api / config_write / push / open_pr / comment_external / \
-                 send_message / delete_files / spend_money）。任何一类不在授权书里都会被拒绝；\
-                 不可逆动作只有用户亲手写进授权书、且没过期时才能自决，否则必须用 \
+                 send_message / delete_files / spend_money）。任何一类不是「允许」都会被拒绝；\
+                 不可逆动作只有授权表放开了、且条件和次数对得上时才能自决，否则必须用 \
                  supervise_escalate 问人。观察模式下只记建议，不发送。"
             }
             Kind::Escalate => {
@@ -325,15 +325,18 @@ impl SupervisorTool {
             if !t.acceptance.is_empty() {
                 out.push_str(&format!("验收：{}\n", t.acceptance.join("；")));
             }
-            let ch = self
-                .shell
-                .assistant
-                .read(|s| s.charter_for(&t).map(|c| (c.name.clone(), c.may.clone())));
-            if let Some((name, may)) = ch {
-                out.push_str(&format!(
-                    "授权：{name}（可自决：{}）\n",
+            let may = self.shell.assistant.read(|s| s.allowed_for(&t));
+            out.push_str(&format!(
+                "授权：可自决 {}\n",
+                if may.is_empty() {
+                    "（无）".to_string()
+                } else {
                     may.iter().map(|a| a.label()).collect::<Vec<_>>().join("、")
-                ));
+                }
+            ));
+            let checks = self.shell.assistant.read(|s| s.checks_for(&t));
+            if !checks.is_empty() {
+                out.push_str(&format!("验证命令：{}\n", checks.join("；")));
             }
             out.push_str(&format!(
                 "预算：{} 轮 / {} 分钟 / 判断 {}/{}\n",
@@ -398,11 +401,7 @@ impl SupervisorTool {
                 miss(&self.shell.assistant, &key)
             ));
         };
-        let checks = self.shell.assistant.read(|s| {
-            s.charter_for(&t)
-                .map(|c| c.checks.clone())
-                .unwrap_or_default()
-        });
+        let checks = self.shell.assistant.read(|s| s.checks_for(&t));
         let mut runs = t.evidence.clone().unwrap_or_default().checks;
         if !checks.is_empty() {
             runs.extend(verify::rerun(&t.cwd, &checks).await);
@@ -479,10 +478,10 @@ impl SupervisorTool {
                 t.status.label()
             ));
         }
-        let (mode, charter) = self
+        let (mode, policy) = self
             .shell
             .assistant
-            .read(|s| (s.settings.supervisor.mode, s.charter_for(&t).cloned()));
+            .read(|s| (s.settings.supervisor.mode, s.policy.clone()));
         if mode == SuperviseMode::Off {
             return ToolResult::err("supervise_judge: 值守已关闭，不能下指令");
         }
@@ -492,36 +491,60 @@ impl SupervisorTool {
                 t.judgement.rounds
             ));
         }
-        let Some(ch) = charter else {
-            return ToolResult::err("supervise_judge: 找不到可用的授权书");
-        };
         let now = now_ms();
+        let usage = self.shell.assistant.ledger.action_usage(now);
+        let mut granted_by: Vec<String> = Vec::new();
         for a in &actions {
-            // 不可逆动作（发消息、推送、删文件、花钱）也能自决 —— 但只在用户亲手
-            // 写进授权书、且授权还没到期的时候。界面上那一条会标「限期」，到期自动收回；
-            // 没写就是没有，照旧请示。
-            if matches!(a.risk(), charter::Risk::Irreversible) && ch.granted != charter::Grant::User
+            // 子工单只能做父单继承下来的那几类。
+            if !t.narrowed.is_empty() && !t.narrowed.contains(a) {
+                return ToolResult::err(format!(
+                    "supervise_judge: 「{}」没有从父工单继承到，不能做。",
+                    a.label()
+                ));
+            }
+            let d = policy.decide(*a, &t.cwd, &t.source_id, now);
+            match d.verdict {
+                Verdict::Allow => {}
+                Verdict::Ask => {
+                    return ToolResult::err(format!(
+                        "supervise_judge: 「{}」现在要问你（{}）。用 supervise_escalate 请示人。",
+                        a.label(),
+                        d.by
+                    ));
+                }
+                Verdict::Deny => {
+                    return ToolResult::err(format!(
+                        "supervise_judge: 「{}」被授权表禁止（{}），不能做。",
+                        a.label(),
+                        d.by
+                    ));
+                }
+            }
+            // 放开不等于无限制：条件对不上就回到请示。
+            if let Some(c) = &d.conditions
+                && let Err(why) = c.check(*a, &directive)
             {
                 return ToolResult::err(format!(
-                    "supervise_judge: 「{}」不可逆，只能由用户写进授权书并带期限；\
-                     现在这份「{}」不是用户授的，先用 supervise_escalate 请示人。",
-                    a.label(),
-                    ch.name
+                    "supervise_judge: 「{}」不满足条件：{why}。用 supervise_escalate 请示人。",
+                    a.label()
                 ));
             }
-            if !ch.allows(*a, now) {
-                return ToolResult::err(format!(
-                    "supervise_judge: 「{}」不在授权书「{}」的可自决范围内。用 supervise_escalate 请示人。",
-                    a.label(),
-                    ch.name
-                ));
+            if let Some(q) = &d.quota {
+                let (hour, day) = usage.get(a.id()).copied().unwrap_or((0, 0));
+                if let Err(why) = q.check(charter::Usage { hour, day }) {
+                    return ToolResult::err(format!(
+                        "supervise_judge: 「{}」{why}。用 supervise_escalate 请示人。",
+                        a.label()
+                    ));
+                }
             }
+            granted_by.push(format!("{}={}", a.label(), d.by));
         }
+        let auth = granted_by.join("，");
         let directive_id = format!("dir_{now}_{}", rand_id());
         let text = format!(
             "【值守指令 · {directive_id}】\n{directive}\n\n\
-             （依据：{basis}；授权：{}。做完用 assistant_report 汇报，in_reply_to 填 {directive_id}。）",
-            ch.name
+             （依据：{basis}；授权：{auth}。做完用 assistant_report 汇报，in_reply_to 填 {directive_id}。）"
         );
         if mode == SuperviseMode::Observe {
             let _ = self.shell.assistant.with(|s| {
@@ -533,13 +556,13 @@ impl SupervisorTool {
             self.shell.assistant.ledger.append(
                 &LedgerEntry::new(LedgerKind::Directive, Actor::Supervisor)
                     .ticket(t.id.clone())
-                    .auth(AuthRef::Charter(ch.id.clone()))
+                    .auth(AuthRef::Charter(auth.clone()))
                     .data(json!({
                         "proposed": true,
                         "directive": directive,
                         "actions": names,
                         "basis": basis,
-                        "charter": ch.name,
+                        "auth": auth,
                     })),
             );
             crate::assistant::runtime::feed(
@@ -611,13 +634,13 @@ impl SupervisorTool {
         self.shell.assistant.ledger.append(
             &LedgerEntry::new(LedgerKind::Directive, Actor::Supervisor)
                 .ticket(t.id.clone())
-                .auth(AuthRef::Charter(ch.id.clone()))
+                .auth(AuthRef::Charter(auth.clone()))
                 .data(json!({
                     "directive_id": directive_id,
                     "directive": directive,
                     "actions": names,
                     "basis": basis,
-                    "charter": ch.name,
+                    "auth": auth,
                 })),
         );
         crate::assistant::runtime::feed(
@@ -628,7 +651,7 @@ impl SupervisorTool {
                 crate::assistant::feed::FeedActor::Secretary,
                 format!("替你拍板 · {}", t.label()),
             )
-            .body(format!("{directive}\n\n依据：{basis}（授权：{}）", ch.name))
+            .body(format!("{directive}\n\n依据：{basis}（授权：{auth}）"))
             .tone("ok"),
         );
         ToolResult::ok(format!(
@@ -802,8 +825,8 @@ impl SupervisorTool {
                 miss(&self.shell.assistant, &parent_key)
             ));
         };
-        let (parent_charter, requested) = self.shell.assistant.read(|s| {
-            let c = s.charter_for(&parent).cloned();
+        let (parent_allowed, requested) = self.shell.assistant.read(|s| {
+            let allowed = s.allowed_for(&parent);
             let requested = vec![
                 ActionClass::Inspect,
                 ActionClass::RunChecks,
@@ -811,40 +834,24 @@ impl SupervisorTool {
                 ActionClass::Retry,
                 ActionClass::AdjustPlan,
             ];
-            (c, requested)
+            (allowed, requested)
         });
-        let Some(pc) = parent_charter else {
-            return ToolResult::err("supervise_dispatch: 父工单没有可用的授权书");
-        };
-        let may = pc.intersect(&requested, now_ms());
-        if may.is_empty() {
+        // 子单只能做父单现在就能自决、而且派单明确要的那几类。窗口与条件不继承 ——
+        // 子单在自己的项目里重新按授权表判定。
+        let narrowed: Vec<ActionClass> = requested
+            .into_iter()
+            .filter(|a| parent_allowed.contains(a))
+            .collect();
+        if narrowed.is_empty() {
             return ToolResult::err("supervise_dispatch: 父授权收窄后什么都不剩，不能派");
         }
-        let mut child = charter::Charter::default_for(Scope::Project(cwd.clone()));
-        child.name = format!("子工单授权 · {}", parent.label());
-        // 继承到了你限期授予的对外动作：子授权同样算「你给的」，期限跟父授权走，
-        // 父授权到期它也一起到期。
-        let inherits_user_grant = may
-            .iter()
-            .any(|a| matches!(a.risk(), charter::Risk::Irreversible));
-        child.must_ask.retain(|a| !may.contains(a));
-        child.may = may;
-        child.checks = pc.checks.clone();
-        if inherits_user_grant {
-            child.granted = Grant::User;
-            child.expires_at = pc.expires_at;
-        } else {
-            child.granted = Grant::Default;
-        }
-        let charter_id = child.id.clone();
         let opened = self.shell.assistant.with(|s| {
-            s.charters.push(child);
             s.assign_ticket_with(
                 &cwd,
                 &title,
                 &task,
                 acceptance.clone(),
-                Some(charter_id),
+                narrowed.clone(),
                 Vec::new(),
             )
         });
@@ -959,7 +966,42 @@ mod tests {
             }))
             .await;
         assert!(!r.ok, "{}", r.content);
-        assert!(r.content.contains("不可逆"), "{}", r.content);
+        assert!(
+            r.content.contains("要问") && r.content.contains("请示"),
+            "{}",
+            r.content
+        );
+    }
+
+    /// 老板开了「到明早」的窗口：这段时间里推送可以自决，过后自动收回。
+    #[tokio::test]
+    async fn a_window_lets_the_supervisor_push_for_its_term() {
+        let (shell, store) = shell("push-window");
+        let id = ticket(&store, TicketStatus::NeedsDecision);
+        let now = now_ms();
+        store
+            .with(|s| {
+                s.settings.supervisor.mode = SuperviseMode::Assist;
+                s.policy.windows.push(crate::assistant::charter::Window {
+                    id: "w".into(),
+                    scope: crate::assistant::charter::Scope::Global,
+                    actions: vec![ActionClass::Push],
+                    until: now + 60_000,
+                    created_at: now,
+                    note: String::new(),
+                });
+            })
+            .unwrap();
+        let tool = SupervisorTool::new(shell, Kind::Judge);
+        let r = tool
+            .execute(json!({
+                "ticket": id,
+                "directive": "git push origin feat/login",
+                "actions": ["push"],
+                "basis": "夜里我睡了"
+            }))
+            .await;
+        assert!(r.ok, "{}", r.content);
     }
 
     #[tokio::test]
@@ -1041,7 +1083,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_child_charter_is_strictly_narrower() {
+    async fn a_child_is_strictly_narrower() {
         let (shell, store) = shell("child");
         let parent = ticket(&store, TicketStatus::Working);
         let tool = SupervisorTool::new(shell.clone(), Kind::Dispatch);
@@ -1063,14 +1105,8 @@ mod tests {
                 .cloned()
                 .unwrap()
         });
-        let ch = store.read(|s| {
-            s.charters
-                .iter()
-                .find(|c| Some(&c.id) == child.charter.as_ref())
-                .cloned()
-        });
-        let ch = ch.unwrap();
-        assert!(ch.may.iter().all(|a| a.default_grantable()));
-        assert!(!ch.may.contains(&ActionClass::Push));
+        assert!(!child.narrowed.is_empty());
+        assert!(child.narrowed.iter().all(|a| a.baseline_grantable()));
+        assert!(!child.narrowed.contains(&ActionClass::Push));
     }
 }

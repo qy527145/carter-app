@@ -641,9 +641,9 @@ pub struct Ticket {
     /// 「等回复」时在等什么。只在 [`TicketStatus::Waiting`] 时有；唤醒时清掉。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<Wait>,
-    /// 用哪份授权书（id）。决策时现场解析，不在工单上存副本。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub charter: Option<String>,
+    /// 子工单从父单继承到的更窄范围。空 = 不额外收窄。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub narrowed: Vec<charter::ActionClass>,
     /// 验收标准：汇报里的证据要能对上。
     #[serde(default)]
     pub acceptance: Vec<String>,
@@ -906,8 +906,11 @@ pub struct State {
     pub memories: Vec<memory::Memory>,
     /// 助理对话已经结束的各期纪要（旧的在前）。原始消息在往期存档里。
     pub episodes: Vec<memory::Episode>,
-    /// 授权书。至少有一份全局默认。
-    pub charters: Vec<charter::Charter>,
+    /// 授权表：出厂基线 + 项目/来源例外 + 临时窗口。
+    pub policy: charter::Policy,
+    /// 旧版授权书。只在读旧文件时用来迁移，不再写回。
+    #[serde(default, skip_serializing, rename = "charters")]
+    pub legacy_charters: Vec<charter::LegacyCharter>,
     /// 请示（新的在前）。
     pub escalations: Vec<escalation::Escalation>,
     /// 等待值守处理的事件（持久化，重启可恢复）。
@@ -965,29 +968,34 @@ impl State {
 }
 
 impl State {
-    /// 读盘 / 新建之后补齐不变量：默认授权书、过期请示、恢复中断的判断。
-    pub fn ensure_defaults(&mut self) {
-        charter::ensure_default(&mut self.charters);
+    /// 读盘 / 新建之后补齐不变量：迁移旧授权书、清掉过期窗口、过期请示。
+    /// 返回是否改动了该写回的内容（迁移 / 补基线）。
+    pub fn ensure_defaults(&mut self) -> bool {
+        let migrated = self.policy.migrate(&self.legacy_charters);
+        self.legacy_charters.clear();
+        self.policy.normalize();
         let now = now_ms();
         for e in &mut self.escalations {
             e.expire(now);
         }
+        migrated
     }
 
-    pub fn charter_for(&self, t: &Ticket) -> Option<&charter::Charter> {
-        let now = now_ms();
-        if let Some(id) = &t.charter
-            && let Some(c) = self.charters.iter().find(|c| &c.id == id)
-            && c.live(now)
-        {
-            return Some(c);
-        }
-        charter::resolve(&self.charters, &t.cwd, &t.source_id, now)
+    /// 这张工单当前能自决的动作。
+    pub fn allowed_for(&self, t: &Ticket) -> Vec<charter::ActionClass> {
+        self.policy.allowed_for(
+            &charter::TicketRef {
+                cwd: &t.cwd,
+                source: &t.source_id,
+                narrowed: &t.narrowed,
+            },
+            now_ms(),
+        )
     }
 
-    /// 某个目录该用哪份授权书（派单时写到工单上）。
-    pub fn charter_id_for(&self, cwd: &str) -> Option<String> {
-        charter::resolve(&self.charters, cwd, "", now_ms()).map(|c| c.id.clone())
+    /// 这张工单该跑的验证命令。
+    pub fn checks_for(&self, t: &Ticket) -> Vec<String> {
+        self.policy.checks_for(&t.cwd, &t.source_id)
     }
 
     /// 记一件用户交代的长期事项。
@@ -1234,20 +1242,20 @@ impl State {
         self.open("", "", ASSIGNED_SOURCE, cwd, title, task, Vec::new())
     }
 
-    /// 带任务书与授权书的工单（值守派子工单、前台派单时用）。
+    /// 带任务书与继承范围的工单（值守派子工单、前台派单时用）。
     pub fn assign_ticket_with(
         &mut self,
         cwd: &str,
         title: &str,
         task: &str,
         acceptance: Vec<String>,
-        charter: Option<String>,
+        narrowed: Vec<charter::ActionClass>,
         grants: Vec<TicketGrant>,
     ) -> String {
         let id = self.assign_ticket(cwd, title, task);
         if let Some(t) = self.ticket_mut(&id) {
             t.acceptance = acceptance;
-            t.charter = charter;
+            t.narrowed = narrowed;
             t.grants = grants;
             t.claims = vec![cwd.to_string()];
         }
@@ -1296,7 +1304,7 @@ impl State {
             runs: 0,
             nudges: 0,
             wait: None,
-            charter: None,
+            narrowed: Vec::new(),
             acceptance: Vec::new(),
             budget: Budget::default(),
             used: BudgetUse::default(),
@@ -1475,12 +1483,12 @@ impl AssistantStore {
                 )
             }
         };
-        state.ensure_defaults();
-        // 新装、或升级上来的状态文件里没有授权书：补一份并写回，界面第一次打开就能看到。
+        let migrated = state.ensure_defaults();
+        // 新装、或升级上来的旧状态里还留着授权书：迁移后写回，界面第一次打开就是新表。
         // 读不出来的文件不能走这条路 —— 那正是覆盖数据的地方。
         if read_only.is_none() {
             let missing = !path.exists();
-            if missing || state.charters.is_empty() {
+            if missing || migrated {
                 let _ = write_file(&path, &state);
             }
         }
@@ -1946,7 +1954,7 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(backup.path()).unwrap(), raw);
     }
 
-    /// 没装过助理（没有这个文件）时照旧写一份默认状态：授权书第一次打开就在。
+    /// 没装过助理（没有这个文件）时照旧写一份默认状态：授权表第一次打开就在。
     #[test]
     fn a_missing_file_is_created_with_defaults() {
         let path = tmp("missing");
@@ -1954,7 +1962,17 @@ pub(crate) mod tests {
         let store = AssistantStore::open(path.clone());
         assert!(path.exists(), "新装要落一份状态文件");
         assert!(store.read_only_reason().is_none());
-        assert!(!store.snapshot().charters.is_empty(), "默认授权书");
+        let s = store.snapshot();
+        assert_eq!(
+            s.policy.baseline.get(&charter::ActionClass::EditCode),
+            Some(&charter::Verdict::Allow),
+            "默认授权表：改代码可以自决"
+        );
+        assert_eq!(
+            s.policy.baseline.get(&charter::ActionClass::Push),
+            Some(&charter::Verdict::Ask),
+            "默认授权表：推送要先问"
+        );
     }
 
     /// 新装好的助理什么都不会自己做：没有规则，而且在观察模式。

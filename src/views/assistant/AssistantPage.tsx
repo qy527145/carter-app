@@ -4,13 +4,12 @@
 //
 //   1. 有没有事等我 —— 等你拍板的请示、观察模式下「本来会接」的、连续失败的观察源。
 //      没有就整块不出现。
-//   2. 它在盯什么、按什么规矩接活 —— 观察源与接单规则。模板不从表单硬填：点一下带到
-//      助理对话里，让它先跑出真实输出再存。
-//   3. 它平时怎么拍板 —— 折叠着。权限、汇报节奏、授权书、台账是偶尔调的配置，不该
-//      和每天都在看的观察源抢同一层版面。
+//   2. 它在盯什么、按什么规矩接活、能自己决定什么 —— 这些是配置，已经挪到
+//      「设置 → 助理」。这页不再重复它们，只留一个入口。
+//   3. 它最近做了什么 —— 观察记录与已结束的工单。
 //
-// 长期记忆不在这里：它已经是所有会话共用的一份数据，管理入口在「设置 → 记忆」，
-// 这页只留一行链接。数据整份来自 store 里的 `assistant`，这页不自己存副本。
+// 长期记忆不在这里：它已经是所有会话共用的一份数据，管理入口在「设置 → 记忆」。
+// 数据整份来自 store 里的 `assistant`，这页不自己存副本。
 
 import {
   Brain,
@@ -23,6 +22,7 @@ import {
   Pencil,
   Play,
   Radar,
+  SlidersHorizontal,
   Square,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -56,11 +56,9 @@ import {
 } from "../../lib/ticketUi";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
-import { RulesSection, SourcesSection } from "./AssistantSettings";
 import { Disclosure, FAILURES_TO_SHOW } from "./bits";
 import { DecisionActions } from "./DecisionActions";
-import { PushSection } from "./PushSection";
-import { EscalationCard, SuperviseSection } from "./SuperviseSection";
+import { EscalationCard } from "./SuperviseSection";
 
 // ---------------------------------------------------------------------------
 // 词表
@@ -141,15 +139,27 @@ export function AssistantPage() {
 
         <AtAGlance metrics={a.metrics} name={name} />
 
-        <SourcesSection
-          sources={a.sources}
-          busy={a.busy}
-          triggers={a.triggers}
-          urgent={a.urgent_sources}
-        />
-        <RulesSection settings={a.settings} />
-        <SuperviseSection a={a} />
-        <PushSection settings={a.settings} />
+        <Section title={tr("配置", "Setup")}>
+          <Card className="flex items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-ink/[0.045] text-dim">
+              <SlidersHorizontal size={15} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[12px] font-medium">
+                {tr("观察源、接单规则、授权表", "Sources, rules, permissions")}
+              </div>
+              <div className="text-[11px] text-dim">
+                {tr(
+                  "这些是偶尔才改的，已经挪到设置里的「助理」",
+                  "Rarely changed — now under Settings → Assistant",
+                )}
+              </div>
+            </div>
+            <Button size="sm" onClick={() => openSettings("assistant")}>
+              {tr("打开设置", "Open settings")}
+            </Button>
+          </Card>
+        </Section>
         <MemoryLink name={name} count={(a.memories ?? []).length} />
         <HistorySection decisions={a.decisions} ended={ended} />
       </div>

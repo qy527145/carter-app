@@ -104,21 +104,31 @@ pub(crate) async fn answer_assistant_escalation(
     assistant::answer_escalation(shell.inner(), &id, choice, text).await
 }
 
-/// 新增或修改一份授权书。不可逆动作不能进默认授权；用户授予时必须带期限。
+/// 保存整张授权表。界面按列编辑后一次性提交，避免半张表落盘。
 #[tauri::command]
-pub(crate) fn save_assistant_charter(
+pub(crate) fn save_assistant_policy(
     shell: State<'_, Arc<AppShell>>,
-    charter: carter_app_core::assistant::charter::Charter,
-) -> Result<carter_app_core::assistant::charter::Charter, String> {
-    assistant::save_charter(shell.inner(), charter)
+    policy: carter_app_core::assistant::charter::Policy,
+) -> Result<carter_app_core::assistant::charter::Policy, String> {
+    assistant::save_policy(shell.inner(), policy)
 }
 
+/// 开一个临时窗口：一段时间内放开几个动作，到点自动收回。
 #[tauri::command]
-pub(crate) fn delete_assistant_charter(
+pub(crate) fn add_assistant_window(
+    shell: State<'_, Arc<AppShell>>,
+    window: carter_app_core::assistant::charter::Window,
+) -> Result<carter_app_core::assistant::charter::Window, String> {
+    assistant::add_window(shell.inner(), window)
+}
+
+/// 提前收回一个临时窗口。
+#[tauri::command]
+pub(crate) fn close_assistant_window(
     shell: State<'_, Arc<AppShell>>,
     id: String,
 ) -> Result<(), String> {
-    assistant::delete_charter(shell.inner(), &id)
+    assistant::close_window(shell.inner(), &id)
 }
 
 /// 秘书工作流（工作台页面）。`before` 给了就取那之前的（往上翻）；`ticket` 只看那一张。

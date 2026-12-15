@@ -549,13 +549,12 @@ impl AssistantTicketTool {
             picked
                 .iter()
                 .map(|(title, task, cwd, acceptance, grants)| {
-                    let charter = s.charter_id_for(cwd);
                     s.assign_ticket_with(
                         cwd,
                         title,
                         task,
                         acceptance.clone(),
-                        charter,
+                        Vec::new(),
                         grants.clone(),
                     )
                 })

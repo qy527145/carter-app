@@ -247,10 +247,7 @@ pub(super) async fn finish_verification(shell: &Arc<AppShell>, ticket_id: &str) 
     let Some((cwd, mut ev, checks_cfg, level, label)) = shell.assistant.read(|s| {
         let t = s.ticket(ticket_id)?;
         let ev = t.evidence.clone().unwrap_or_default();
-        let checks = s
-            .charter_for(t)
-            .map(|c| c.checks.clone())
-            .unwrap_or_default();
+        let checks = s.checks_for(t);
         Some((
             t.cwd.clone(),
             ev,

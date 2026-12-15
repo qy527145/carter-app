@@ -131,38 +131,50 @@ pub fn delete_source(shell: &Arc<AppShell>, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 新增或改一份授权书。校验在 `Charter::validate` 里：不可逆动作不能进默认授权，
-/// 用户授予不可逆动作必须带期限。
-pub fn save_charter(
+/// 保存整张授权表。界面按列编辑后一次性提交，避免半张表落盘。
+pub fn save_policy(
     shell: &Arc<AppShell>,
-    mut c: charter::Charter,
-) -> Result<charter::Charter, String> {
-    c.name = c.name.trim().to_string();
-    c.note = c.note.trim().to_string();
-    if c.id.trim().is_empty() {
-        c.id = new_id("ch", now_ms());
-    }
-    c.validate()?;
-    shell
-        .assistant
-        .with(|s| match s.charters.iter_mut().find(|x| x.id == c.id) {
-            Some(slot) => *slot = c.clone(),
-            None => s.charters.push(c.clone()),
-        })?;
+    mut policy: charter::Policy,
+) -> Result<charter::Policy, String> {
+    policy.normalize();
+    policy.validate()?;
+    shell.assistant.with(|s| s.policy = policy.clone())?;
     changed(shell);
-    Ok(c)
+    Ok(policy)
 }
 
-/// 删一份授权书。删空了会补回默认那份 —— 没有授权书时值守什么都不敢定，
-/// 整个链路的默认行为反而是最难解释的。
-pub fn delete_charter(shell: &Arc<AppShell>, id: &str) -> Result<(), String> {
+/// 开一个临时窗口：在一段时间内放开几个动作，到点自动收回。
+pub fn add_window(
+    shell: &Arc<AppShell>,
+    mut w: charter::Window,
+) -> Result<charter::Window, String> {
+    let now = now_ms();
+    if w.id.trim().is_empty() {
+        w.id = new_id("win", now);
+    }
+    w.created_at = now;
+    if w.until <= now {
+        return Err("临时窗口的结束时间要在以后".into());
+    }
+    if w.actions.is_empty() {
+        return Err("至少选一个动作".into());
+    }
     shell.assistant.with(|s| {
-        let before = s.charters.len();
-        s.charters.retain(|c| c.id != id);
-        if before == s.charters.len() {
-            return Err(format!("没有这份授权书：{id}"));
+        s.policy.windows.retain(|x| x.id != w.id);
+        s.policy.windows.push(w.clone());
+    })?;
+    changed(shell);
+    Ok(w)
+}
+
+/// 提前收回一个临时窗口。
+pub fn close_window(shell: &Arc<AppShell>, id: &str) -> Result<(), String> {
+    shell.assistant.with(|s| {
+        let before = s.policy.windows.len();
+        s.policy.windows.retain(|w| w.id != id);
+        if before == s.policy.windows.len() {
+            return Err(format!("没有这个临时窗口：{id}"));
         }
-        charter::ensure_default(&mut s.charters);
         Ok(())
     })??;
     changed(shell);

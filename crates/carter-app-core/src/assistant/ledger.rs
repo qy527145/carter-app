@@ -14,7 +14,7 @@
 //! ## 关联
 //!
 //! 每条记录有 `id`。汇报用 `in_reply_to` 指回指令，指令用 `auth` 指回授权来源
-//! （用户答复 / 授权书 / 上一条指令）。界面据此画出一条完整的因果链。
+//! （用户答复 / 授权表的例外或窗口 / 上一条指令）。界面据此画出一条完整的因果链。
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -78,7 +78,7 @@ pub enum Actor {
 pub enum AuthRef {
     /// 用户回答的某条请示。
     UserAnswer(String),
-    /// 某份授权书（记录当时的 id；需要复盘时按台账里的快照对）。
+    /// 授权表的例外 / 窗口（记录当时是谁放开的；复盘时按台账里的快照对）。
     Charter(String),
     /// 上一条指令。
     Directive(String),
@@ -239,6 +239,34 @@ impl Ledger {
             .collect();
         let start = v.len().saturating_sub(limit);
         v.split_off(start)
+    }
+
+    /// 最近一小时 / 一天内各动作被放行的次数（按指令记录里的 `actions` 算）。
+    /// 授权表的配额用它判断「今天已经自动执行几次」。
+    pub fn action_usage(&self, now: u64) -> std::collections::BTreeMap<String, (u32, u32)> {
+        let hour = now.saturating_sub(3_600_000);
+        let day = now.saturating_sub(86_400_000);
+        let mut out: std::collections::BTreeMap<String, (u32, u32)> = Default::default();
+        for e in self.tail(500) {
+            if e.at < day {
+                continue;
+            }
+            // 观察模式下只记了「本来会下」的指令，没真执行，不算配额。
+            if e.data.get("proposed").and_then(|v| v.as_bool()) == Some(true) {
+                continue;
+            }
+            let Some(list) = e.data.get("actions").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for a in list.iter().filter_map(|v| v.as_str()) {
+                let slot = out.entry(a.to_string()).or_default();
+                slot.1 += 1;
+                if e.at >= hour {
+                    slot.0 += 1;
+                }
+            }
+        }
+        out
     }
 
     /// 某张工单在 `since` 之后有没有任何记录 —— 值守判断「这条事件处理过了没有」。

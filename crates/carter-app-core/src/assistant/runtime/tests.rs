@@ -338,7 +338,7 @@ fn a_config_grant_shows_up_in_the_task_book() {
         "配钉钉观察源",
         "探明 dws 的输出形状并把源建好",
         vec!["源能跑出事件".into()],
-        None,
+        Vec::new(),
         vec![TicketGrant::Config],
     );
     let m = compose(&settings(), s.ticket(&id).unwrap(), None);

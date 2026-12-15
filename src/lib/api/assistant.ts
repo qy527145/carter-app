@@ -219,8 +219,8 @@ export type AssistantTicket = {
   ignored?: boolean;
   /** `waiting` 时在等什么。唤醒后就没有了。 */
   wait?: AssistantWait;
-  /** 用哪份授权书。 */
-  charter?: string | null;
+  /** 子工单从父单继承到的更窄范围；空 = 不额外收窄。 */
+  narrowed?: ActionClass[];
   /** 验收标准。 */
   acceptance?: string[];
   budget?: AssistantBudget;
@@ -290,8 +290,8 @@ export const ACTION_CLASS_LABEL: Record<ActionClass, string> = {
 };
 
 /**
- * 不可逆动作：默认每次都请示；你可以在授权书里亲手限期授予（与 core 的
- * `charter::Risk::Irreversible` 一一对应）。
+ * 不可逆动作：默认每次都请示；可以在授权表的项目例外里放开，但要带条件或次数上限
+ * （与 core 的 `charter::Risk::Irreversible` 一一对应）。
  */
 export const IRREVERSIBLE_ACTIONS: ActionClass[] = [
   "push",
@@ -307,17 +307,50 @@ export type CharterScope =
   | { kind: "project"; value: string }
   | { kind: "source"; value: string };
 
-export type Charter = {
+/** 一个动作在授权表里的裁决：允许 / 问我 / 禁止。 */
+export type PolicyVerdict = "allow" | "ask" | "deny";
+
+/** 放开一个动作时附带的条件。空列表 / null = 不限。 */
+export type PolicyConditions = {
+  push_branches: string[];
+  message_targets: string[];
+  delete_paths: string[];
+  spend_per_action: number | null;
+};
+
+/** 频率配额：超过就回到请示。null = 不限。 */
+export type PolicyQuota = {
+  per_hour: number | null;
+  per_day: number | null;
+};
+
+/** 一个项目 / 来源的例外，只存与基线不同的格子。 */
+export type PolicyRule = {
   id: string;
-  name: string;
   scope: CharterScope;
-  may: ActionClass[];
-  must_ask: ActionClass[];
+  label: string;
+  overrides: Partial<Record<ActionClass, PolicyVerdict>>;
+  conditions: PolicyConditions;
+  quota: PolicyQuota;
   checks: string[];
-  notify: "immediate" | "digest" | "silent";
-  granted: "default" | "user";
-  expires_at: number | null;
   note: string;
+};
+
+/** 临时窗口：到点自动收回。 */
+export type PolicyWindow = {
+  id: string;
+  scope: CharterScope;
+  actions: ActionClass[];
+  until: number;
+  created_at: number;
+  note: string;
+};
+
+/** 授权表：出厂基线 + 例外 + 临时窗口。 */
+export type Policy = {
+  baseline: Record<ActionClass, PolicyVerdict>;
+  rules: PolicyRule[];
+  windows: PolicyWindow[];
 };
 
 export type EscalationChoice = {
@@ -455,8 +488,8 @@ export type AssistantView = {
   tickets: AssistantTicket[];
   /** 新的在前。 */
   escalations?: Escalation[];
-  /** 授权书。至少有一份全局默认。 */
-  charters?: Charter[];
+  /** 授权表：出厂基线 + 项目例外 + 临时窗口。 */
+  policy?: Policy;
   next_number: number;
   /** 正在检查的观察源 id。 */
   busy: string[];
@@ -567,13 +600,21 @@ export function answerAssistantEscalation(
   return invoke<void>("answer_assistant_escalation", { id, choice, text });
 }
 
-/** 新增或修改一份授权书。 */
-export function saveAssistantCharter(charter: Charter): Promise<Charter> {
-  return invoke<Charter>("save_assistant_charter", { charter });
+/** 保存整张授权表。界面按列编辑后一次性提交。 */
+export function saveAssistantPolicy(policy: Policy): Promise<Policy> {
+  return invoke<Policy>("save_assistant_policy", { policy });
 }
 
-export function deleteAssistantCharter(id: string): Promise<void> {
-  return invoke<void>("delete_assistant_charter", { id });
+/** 开一个临时窗口：一段时间内放开几个动作，到点自动收回。 */
+export function addAssistantWindow(
+  window: Omit<PolicyWindow, "id" | "created_at"> & { id?: string; created_at?: number },
+): Promise<PolicyWindow> {
+  return invoke<PolicyWindow>("add_assistant_window", { window });
+}
+
+/** 提前收回一个临时窗口。 */
+export function closeAssistantWindow(id: string): Promise<void> {
+  return invoke<void>("close_assistant_window", { id });
 }
 
 /** 秘书工作流。`before` 给了就取那之前的（往上翻页）；`ticket` 只看那一张。 */

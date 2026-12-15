@@ -8,7 +8,7 @@
 //!
 //! 1. 汇报里声明的检查（命令、是否成功、输出尾巴）；
 //! 2. 工作目录的 git 状态与改动摘要（由运行时实际执行，不是模型转述）；
-//! 3. 授权书里配置的验证命令，按 `VerifyLevel` 决定要不要重跑。
+//! 3. 授权表里配置的验证命令，按 `VerifyLevel` 决定要不要重跑。
 //!
 //! 证据不足就降成 `Rework`，把缺什么具体退回去。这样「假完成」在一个回合内被抓住。
 //!
@@ -98,7 +98,7 @@ pub enum Level {
     /// 收下汇报里声明的检查，再用 git 状态补改动列表。
     #[default]
     Recorded,
-    /// 在 Recorded 之上，把授权书里的命令重跑一遍。
+    /// 在 Recorded 之上，把授权表里的命令重跑一遍。
     Rerun,
     /// 不验证（不推荐；只给「查清楚」类工单）。
     Off,
@@ -122,7 +122,7 @@ pub async fn collect(cwd: &str, declared: Vec<CheckRun>, note: String, level: Le
     ev
 }
 
-/// 按授权书重跑检查。返回的结果追加进证据。
+/// 按授权表重跑检查。返回的结果追加进证据。
 pub async fn rerun(cwd: &str, checks: &[String]) -> Vec<CheckRun> {
     let mut out = Vec::new();
     for cmd in checks.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
