@@ -74,6 +74,55 @@ export function refreshAssistant(): Promise<void> {
 }
 
 /**
+ * 「立即检查观察源」：把开着的来源挨个跑一次，跑完用一句话说清结果。
+ *
+ * 与设置页每行那个「立即检查」是同一个后端命令（`pollAssistantSource`）。放在
+ * 这里是因为它还要挂在助理对话的顶栏上 —— 等消息是高频动作，不该每次都先钻进
+ * 设置里点。
+ *
+ * 串行跑：一条命令可能要拉网络（GitHub、钉钉、CI），一起起只会让所有来源都变慢，
+ * 出了错也看不出是哪条拖的。正在被定时检查占住的来源直接跳过 —— 那不是失败，
+ * 再报一次错只会让人以为哪里坏了。
+ */
+export async function checkAssistantSources(): Promise<void> {
+  const sources = (useStore.getState().assistant?.sources ?? []).filter((s) => s.enabled);
+  if (sources.length === 0) {
+    toastOk(tr("还没有开着的观察源", "No enabled sources yet"));
+    return;
+  }
+  let fresh = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (const s of sources) {
+    // 上一轮还没跑完（定时检查，或者刚点过一次）：不排队、也不报错。
+    if (useStore.getState().assistant?.busy.includes(s.id)) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      fresh += await api.pollAssistantSource(s.id);
+    } catch {
+      failed += 1;
+    }
+  }
+  await refreshAssistant();
+  const done = sources.length - skipped;
+  if (done === 0) {
+    toastOk(tr(`${skipped} 个观察源正在检查中`, `${skipped} sources are already being checked`));
+    return;
+  }
+  const parts = [
+    tr(`检查了 ${done} 个观察源`, `Checked ${done} sources`),
+    fresh > 0 ? tr(`${fresh} 条新事件`, `${fresh} new events`) : tr("没有新事件", "no new events"),
+  ];
+  if (skipped > 0) parts.push(tr(`${skipped} 个正在检查，跳过`, `${skipped} already running`));
+  if (failed > 0) parts.push(tr(`${failed} 个没查成`, `${failed} failed`));
+  const message = parts.join(tr("，", ", "));
+  if (failed > 0) toastError(message);
+  else toastOk(message);
+}
+
+/**
  * 换会话 = 关掉当前 + 新建/打开。
  *
  * 会话任务的存活跟着句柄走：不先关掉旧的，它会继续占着后台任务，

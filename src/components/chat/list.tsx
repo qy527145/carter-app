@@ -9,6 +9,7 @@ import {
   Megaphone,
   MessageSquare,
   Radar,
+  RefreshCw,
   Settings2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +19,14 @@ import { fullTime } from "../../lib/format";
 import { useT } from "../../lib/i18n";
 import { displayName, modelTitle, useModelCatalog } from "../../lib/modelLabel";
 import { useSecretaryName } from "../../lib/secretaryName";
-import { ASSISTANT_CHAT_ID, fork, regenerate, retryReply } from "../../lib/sessionOps";
+import {
+  ASSISTANT_CHAT_ID,
+  checkAssistantSources,
+  fork,
+  regenerate,
+  retryReply,
+} from "../../lib/sessionOps";
+import { openSettings } from "../../lib/settingsTab";
 import { toastError, toastOk } from "../../lib/toast";
 import { historyToTurns, type Turn, useStore } from "../../store";
 import { IconButton } from "../ui/Button";
@@ -723,8 +731,8 @@ export function AssistantHeader() {
   const a = useStore((s) => s.assistant);
   const name = useSecretaryName();
   const tab = useStore((s) => s.assistantTab);
-  const setView = useStore((s) => s.setView);
   const [confirmNew, setConfirmNew] = useState(false);
+  const [checking, setChecking] = useState(false);
   const running =
     a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
   const queued = a?.tickets.filter((t) => t.status === "queued").length ?? 0;
@@ -778,10 +786,23 @@ export function AssistantHeader() {
             <Eraser size={15} />
           </IconButton>
         )}
+        {/* 等消息是每天点得最多的一下：开着的观察源一起跑一次，不用先进设置。
+            两栏都在这一条上，看工作台时也能顺手催一下。 */}
+        <IconButton
+          title={t("assistant.checkNowTip")}
+          aria-label={t("assistant.checkNow")}
+          disabled={checking}
+          onClick={() => {
+            setChecking(true);
+            checkAssistantSources().finally(() => setChecking(false));
+          }}
+        >
+          <RefreshCw size={15} className={checking ? "animate-spin" : undefined} />
+        </IconButton>
         <IconButton
           title={t("assistant.settings", { name })}
           aria-label={t("assistant.settings", { name })}
-          onClick={() => setView("assistant")}
+          onClick={() => openSettings("assistant")}
         >
           <Settings2 size={15} />
         </IconButton>

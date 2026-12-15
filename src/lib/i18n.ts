@@ -810,6 +810,11 @@ const DICT: Record<string, readonly [string, string]> = {
   ],
   "assistant.newEpisode": ["开新一期", "New episode"],
   "assistant.settings": ["{name}的设置", "{name}'s settings"],
+  "assistant.checkNow": ["立即检查观察源", "Check sources now"],
+  "assistant.checkNowTip": [
+    "把开着的观察源各跑一次，看有没有新事件",
+    "Run every enabled source once to look for new events",
+  ],
   "assistant.newEpisodeTitle": ["开新一期对话", "Start a new episode"],
   "assistant.newEpisodeMessage": [
     "之前的对话整理成一条纪要，你说过的偏好记进长期记忆，原话存进往期存档（面板「往期纪要」里能翻）。之后{name}只看纪要与记忆，不再带着原话。正在说话的话，等这一轮说完再切。",
