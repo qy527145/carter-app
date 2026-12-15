@@ -312,6 +312,8 @@ export type PolicyVerdict = "allow" | "ask" | "deny";
 
 /** 放开一个动作时附带的条件。空列表 / null = 不限。 */
 export type PolicyConditions = {
+  /** 用户明确选择「不限条件」，不再按分支/对象/路径/金额拦截。 */
+  unrestricted: boolean;
   push_branches: string[];
   message_targets: string[];
   delete_paths: string[];

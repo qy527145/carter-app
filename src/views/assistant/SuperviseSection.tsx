@@ -6,7 +6,7 @@
 import { ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/ui/Button";
-import { Input, Segmented, Textarea } from "../../components/ui/Input";
+import { Input, Segmented, Switch, Textarea } from "../../components/ui/Input";
 import { Badge, Banner, Card, Collapse, Section } from "../../components/ui/Panel";
 import {
   ACTION_CLASS_LABEL,
@@ -293,6 +293,7 @@ function hasContent(r: PolicyRule): boolean {
   const c = r.conditions;
   return (
     Object.keys(r.overrides).length > 0 ||
+    c.unrestricted ||
     c.push_branches.length > 0 ||
     c.message_targets.length > 0 ||
     c.delete_paths.length > 0 ||
@@ -311,6 +312,7 @@ function newRule(scope: CharterScope): PolicyRule {
     label: scopeName(scope),
     overrides: {},
     conditions: {
+      unrestricted: false,
       push_branches: [],
       message_targets: [],
       delete_paths: [],
@@ -425,6 +427,7 @@ function TriState({
 function needsCondition(r: PolicyRule, a: ActionClass): boolean {
   const c = r.conditions;
   const noCondition =
+    !c.unrestricted &&
     c.push_branches.length === 0 &&
     c.message_targets.length === 0 &&
     c.delete_paths.length === 0 &&
@@ -506,8 +509,10 @@ function DetailFields({
     rule?.quota.per_day == null ? "" : String(rule.quota.per_day),
   );
   const [checks, setChecks] = useState(rule?.checks.join("\n") ?? "");
+  const [unrestricted, setUnrestricted] = useState(rule?.conditions.unrestricted ?? false);
 
   const conditions = (push: Partial<PolicyRule["conditions"]> = {}) => ({
+    unrestricted,
     push_branches: splitList(branches),
     message_targets: splitList(targets),
     delete_paths: splitList(paths),
@@ -521,11 +526,13 @@ function DetailFields({
     set: (v: string) => void,
     placeholder: string,
     patch: (v: string) => Partial<PolicyRule>,
+    disabled = false,
   ) => (
-    <label className="space-y-1">
+    <label className={`space-y-1 ${disabled ? "opacity-45" : ""}`}>
       <span className="block text-[10px] text-dim">{label}</span>
       <Input
         value={value}
+        disabled={disabled}
         onChange={(e) => {
           set(e.target.value);
           onChange(withRule(p, scope, patch(e.target.value)));
@@ -538,6 +545,23 @@ function DetailFields({
 
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Switch
+          checked={unrestricted}
+          label={tr("不限条件", "No condition limit")}
+          onChange={(v) => {
+            setUnrestricted(v);
+            onChange(withRule(p, scope, { conditions: { ...conditions(), unrestricted: v } }));
+          }}
+        />
+        <span className="text-[11px]">{tr("不限条件", "No condition limit")}</span>
+        <span className="text-[10px] text-dim">
+          {tr(
+            "勾上就真的放开，不再按分支 / 对象 / 路径 / 金额拦截",
+            "When on, the grant is no longer gated by branch, target, path or amount",
+          )}
+        </span>
+      </div>
       <div className="grid gap-2 sm:grid-cols-2">
         {field(
           tr("推送只允许这些分支", "Push only to these branches"),
@@ -545,6 +569,7 @@ function DetailFields({
           setBranches,
           "main, release/*",
           (v) => ({ conditions: conditions({ push_branches: splitList(v) }) }),
+          unrestricted,
         )}
         {field(
           tr("发消息只允许这些对象", "Message only these targets"),
@@ -552,6 +577,7 @@ function DetailFields({
           setTargets,
           tr("群名 / 人名", "group / person"),
           (v) => ({ conditions: conditions({ message_targets: splitList(v) }) }),
+          unrestricted,
         )}
         {field(
           tr("删除只允许这些路径", "Delete only under these paths"),
@@ -559,6 +585,7 @@ function DetailFields({
           setPaths,
           "/tmp/build, target/",
           (v) => ({ conditions: conditions({ delete_paths: splitList(v) }) }),
+          unrestricted,
         )}
         {field(
           tr("单次花钱上限（美元）", "Spend cap per action (USD)"),
@@ -570,6 +597,7 @@ function DetailFields({
               spend_per_action: v.trim() === "" ? null : Number(v),
             }),
           }),
+          unrestricted,
         )}
         {field(tr("每小时最多自动几次", "At most per hour"), perHour, setPerHour, "3", (v) => ({
           quota: {
@@ -761,15 +789,42 @@ function PolicyTable({ policy }: { policy?: Policy }) {
         <Banner
           kind="error"
           action={
-            <Button
-              size="sm"
-              onClick={() => {
-                setScopeSel(scopeKey(violations[0].scope));
-                setDetails(true);
-              }}
-            >
-              {tr("去填条件", "Fix")}
-            </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  const v = violations[0];
+                  const r = ruleOf(draft, v.scope);
+                  const c = r?.conditions ?? {
+                    unrestricted: false,
+                    push_branches: [],
+                    message_targets: [],
+                    delete_paths: [],
+                    spend_per_action: null,
+                  };
+                  setDraft(
+                    withRule(draft, v.scope, {
+                      conditions: { ...c, unrestricted: true },
+                    }),
+                  );
+                  setScopeSel(scopeKey(v.scope));
+                  setRev((n) => n + 1);
+                  setDetails(true);
+                }}
+              >
+                {tr("不限条件", "No limit")}
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setScopeSel(scopeKey(violations[0].scope));
+                  setDetails(true);
+                }}
+              >
+                {tr("去填条件", "Fix")}
+              </Button>
+            </div>
           }
         >
           {tr(

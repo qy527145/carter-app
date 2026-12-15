@@ -245,6 +245,9 @@ impl Scope {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Conditions {
+    /// 明确选择「不限制条件」。勾上之后不再按分支 / 对象 / 路径 / 金额拦截；
+    /// 这是用户亲手做的决定，不是「忘了填」。
+    pub unrestricted: bool,
     /// 推送只允许这些分支；空 = 不限。
     pub push_branches: Vec<String>,
     /// 对外发消息只允许这些对象（群 / 人 / 频道）；空 = 不限。
@@ -257,7 +260,8 @@ pub struct Conditions {
 
 impl Conditions {
     pub fn is_empty(&self) -> bool {
-        self.push_branches.is_empty()
+        !self.unrestricted
+            && self.push_branches.is_empty()
             && self.message_targets.is_empty()
             && self.delete_paths.is_empty()
             && self.spend_per_action.is_none()
@@ -265,6 +269,9 @@ impl Conditions {
 
     /// 用指令原文核对条件。不满足返回原因，调用方据此降级成请示。
     pub fn check(&self, action: ActionClass, detail: &str) -> Result<(), String> {
+        if self.unrestricted {
+            return Ok(());
+        }
         match action {
             ActionClass::Push if !self.push_branches.is_empty() => {
                 let Some(branch) = push_branch(detail) else {
@@ -892,6 +899,9 @@ fn or_none(v: &[&str]) -> String {
 
 impl Conditions {
     pub fn describe(&self) -> String {
+        if self.unrestricted {
+            return "不限条件".into();
+        }
         let mut parts = Vec::new();
         if !self.push_branches.is_empty() {
             parts.push(format!("只在 {} 分支推", self.push_branches.join(" / ")));
@@ -1202,6 +1212,29 @@ mod tests {
         p.normalize();
         assert!(p.allows(ActionClass::Push, "/other", "", 1));
         assert!(!p.allows(ActionClass::Push, "/p", "", 1), "项目可以收紧");
+    }
+
+    #[test]
+    fn an_explicit_unrestricted_grant_is_allowed() {
+        let mut p = p();
+        p.set(&Scope::Global, ActionClass::Push, Some(Verdict::Allow));
+        p.rule_mut(&Scope::Global).unwrap().conditions.unrestricted = true;
+        p.validate().unwrap();
+        assert!(p.allows(ActionClass::Push, "/p", "", 1));
+        assert!(
+            p.decide(ActionClass::Push, "/p", "", 1)
+                .conditions
+                .unwrap()
+                .check(ActionClass::Push, "git push origin main")
+                .is_ok()
+        );
+        assert_eq!(
+            p.decide(ActionClass::Push, "/p", "", 1)
+                .conditions
+                .unwrap()
+                .describe(),
+            "不限条件"
+        );
     }
 
     #[test]
