@@ -368,6 +368,18 @@ type Store = Conv & {
   /** 用后端给的整表覆盖（对账）。 */
   resetBusy: (ids: string[]) => void;
   /**
+   * 秘书对话里老板还没看到的消息有几条（侧栏入口与顶栏药丸共用这一个数）。
+   *
+   * 只在**秘书往对话里写东西**时加一：推送、简报、完工汇报、请示都是这条路径。
+   * 老板自己说的话不算 —— 他刚打过，没有「没看到」这回事。看着那一栏的时候
+   * 也不加，进来就把计数清零（见 [`secretaryOnScreen`]）。
+   */
+  secretaryUnread: number;
+  /** 收到一条写进秘书对话的消息。`fromBoss` = 这一轮是老板自己开头的那句。 */
+  noteSecretaryMessage: (sessionId: string, fromBoss: boolean) => void;
+  /** 老板看到了那一栏：计数清零。切到对话页 / 切到「和秘书说话」时自动调。 */
+  clearSecretaryUnread: () => void;
+  /**
    * 把某条会话的 `updated_at` 记成现在（它刚被写过）。不碰 `sessionsNonce`。
    *
    * 列表里还没有这一行（新会话的第一句）时补一行出来 —— 新对话从这一刻起才算存在。
@@ -686,6 +698,25 @@ function rememberTeamCwd(cwd: string): string {
   return cwd;
 }
 
+/**
+ * 秘书对话的固定会话 id，与后端 `assistant::CHAT_SESSION_ID` 一致。
+ *
+ * 这里不能再写一份 import：`lib/sessionOps.ts` 引 store，反过来引会成环。
+ */
+const SECRETARY_SESSION = "assistant";
+
+/** 老板此刻正看着秘书对话吗？看到了就不该再往侧栏挂「有新消息」。 */
+function secretaryOnScreen(s: {
+  view: Store["view"];
+  sessionId: string | null;
+  assistantTab: Store["assistantTab"];
+}): boolean {
+  // 三个条件缺一不可：在对话页、会话是秘书那条、那一栏是「和秘书说话」。
+  // 助理面板（`view === "assistant"`）不算 —— 那页只有工单与请示，看不到对话正文；
+  // 工作台也不算，那时这边正好是最该提示的地方。
+  return s.view === "chat" && s.sessionId === SECRETARY_SESSION && s.assistantTab === "chat";
+}
+
 export const useStore = create<Store>((set) => ({
   sessionId: null,
   model: "",
@@ -699,6 +730,7 @@ export const useStore = create<Store>((set) => ({
   inspectorTurn: null,
   sessions: [],
   busy: {},
+  secretaryUnread: 0,
   appInfo: null,
   updateAvailable: null,
   settings: null,
@@ -759,6 +791,14 @@ export const useStore = create<Store>((set) => ({
         ? { teamCwd: rememberTeamCwd(c.cwd) }
         : {}),
       sessionId: c.session_id,
+      // 接上的就是秘书对话、而这一栏正开着：那些「新消息」已经在眼前了。
+      ...(secretaryOnScreen({
+        view: s.view,
+        sessionId: c.session_id,
+        assistantTab: s.assistantTab,
+      })
+        ? { secretaryUnread: 0 }
+        : {}),
       model: c.model,
       modelRef: c.model_ref ?? c.model,
       cwd: c.cwd,
@@ -828,7 +868,12 @@ export const useStore = create<Store>((set) => ({
   openInspector: (turn = null) => set({ inspectorOpen: true, inspectorTurn: turn }),
   closeInspector: () => set({ inspectorOpen: false }),
   setInspectorTurn: (turn) => set({ inspectorTurn: turn }),
-  setView: (view) => set({ view }),
+  setView: (view) =>
+    set((s) =>
+      secretaryOnScreen({ view, sessionId: s.sessionId, assistantTab: s.assistantTab })
+        ? { view, secretaryUnread: 0 }
+        : { view },
+    ),
   setTeamCwd: (teamCwd) => set({ teamCwd: rememberTeamCwd(teamCwd) }),
   setAssistant: (assistant) => set({ assistant }),
   setFeed: (feed) => set({ feed }),
@@ -841,7 +886,21 @@ export const useStore = create<Store>((set) => ({
       const seen = new Set(st.feed.map((x) => x.id));
       return { feed: [...items.filter((x) => !seen.has(x.id)), ...st.feed] };
     }),
-  setAssistantTab: (assistantTab) => set({ assistantTab }),
+  setAssistantTab: (assistantTab) =>
+    set((s) =>
+      // 切到「和秘书说话」就是来看这些话的：计数当场清零，不必等下一帧再对一次。
+      secretaryOnScreen({ view: s.view, sessionId: s.sessionId, assistantTab })
+        ? { assistantTab, secretaryUnread: 0 }
+        : { assistantTab },
+    ),
+  noteSecretaryMessage: (sessionId, fromBoss) =>
+    set((s) => {
+      // 只认秘书那条对话；老板自己打的那句不是「他没看到的消息」。
+      if (fromBoss || sessionId !== SECRETARY_SESSION) return s;
+      if (secretaryOnScreen(s)) return s;
+      return { secretaryUnread: s.secretaryUnread + 1 };
+    }),
+  clearSecretaryUnread: () => set((s) => (s.secretaryUnread === 0 ? s : { secretaryUnread: 0 })),
   setDeskView: (deskView) => set({ deskView }),
   setDeskTicket: (deskTicket) => set({ deskTicket }),
   // 每次请求换一个新 id —— 见 `focusTurn` 的说明。

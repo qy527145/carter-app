@@ -830,6 +830,7 @@ function AssistantTabs() {
   const tab = useStore((s) => s.assistantTab);
   const setTab = useStore((s) => s.setAssistantTab);
   const a = useStore((s) => s.assistant);
+  const unread = useStore((s) => s.secretaryUnread);
   const running =
     a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
   const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
@@ -859,10 +860,20 @@ function AssistantTabs() {
         "chat",
         <MessageSquare size={12} />,
         t("assistant.talkTo", { name }),
-        asks > 0 && (
+        asks > 0 ? (
           <span className="min-w-4 rounded-full bg-tone-orange px-1 text-center text-[10px] font-medium leading-4 text-white">
             {asks}
           </span>
+        ) : (
+          // 工作台这一栏开着的时候，新消息正好落在看不见的另一面 —— 就挂在这里。
+          unread > 0 && (
+            <span
+              title={t("sidebar.newMessages", { n: unread })}
+              className="min-w-4 rounded-full bg-tone-blue px-1 text-center text-[10px] font-medium leading-4 text-white"
+            >
+              {unread}
+            </span>
+          )
         ),
       )}
       {item(

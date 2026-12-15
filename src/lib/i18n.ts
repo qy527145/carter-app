@@ -2012,6 +2012,7 @@ const DICT: Record<string, readonly [string, string]> = {
   "sidebar.paused": ["已暂停", "Paused"],
   "sidebar.running": ["{n} 件事在做", "{n} in progress"],
   "sidebar.asks": ["{n} 件事等你拍板", "{n} waiting on you"],
+  "sidebar.newMessages": ["{n} 条新消息", "{n} new message(s)"],
   "mode.detailed": ["详细", "Detailed"],
   "mode.compact": ["精简", "Compact"],
   "mode.detailedHint": [

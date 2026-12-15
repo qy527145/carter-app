@@ -347,14 +347,19 @@ function ProjectGroups({
 /**
  * 卡特助理（秘书）的入口。
  *
- * 角标 = 等你拍板的请示数，只有这个才需要你；还有工单在跑时右侧点一颗安静的小点。
- * 「秘书在做什么」不再单开一个菜单项 —— 它是助理页里的另一栏，顶栏药丸一切就过去。
+ * 角标 = 等你拍板的请示数，只有这个才需要你；再有就是秘书往对话里写的新消息，
+ * 还有工单在跑时右侧点一颗安静的小点。「秘书在做什么」不再单开一个菜单项 ——
+ * 它是助理页里的另一栏，顶栏药丸一切就过去。
+ *
+ * 三种标记有先后：请示（要你动手）> 新消息（有东西可说）> 在跑（只是在干活）。
+ * 同时挂两个只会让人先去看不需要回应的那个。
  */
 function AssistantEntry() {
   const t = useT();
   const view = useStore((s) => s.view);
   const sessionId = useStore((s) => s.sessionId);
   const a = useStore((s) => s.assistant);
+  const unread = useStore((s) => s.secretaryUnread);
   const active = view === "assistant" || (view === "chat" && sessionId === ASSISTANT_CHAT_ID);
   const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
   const running =
@@ -368,19 +373,28 @@ function AssistantEntry() {
       {t("sidebar.assistant")}
       {a?.settings.paused && <span className="text-[10px] text-dim">{t("sidebar.paused")}</span>}
       <span className="ml-auto flex items-center gap-1.5">
-        {running > 0 && asks === 0 && (
-          <span
-            title={t("sidebar.running", { n: running })}
-            className="size-1.5 animate-pulse rounded-full bg-tone-blue"
-          />
-        )}
-        {asks > 0 && (
+        {asks > 0 ? (
           <span
             title={t("sidebar.asks", { n: asks })}
             className="min-w-4 rounded-full bg-tone-orange px-1 text-center text-[10px] font-medium leading-4 text-white"
           >
             {asks}
           </span>
+        ) : unread > 0 ? (
+          // 蓝色而不是橙色：这些不用你动手，只是一条你还没读的话。
+          <span
+            title={t("sidebar.newMessages", { n: unread })}
+            className="min-w-4 rounded-full bg-tone-blue px-1 text-center text-[10px] font-medium leading-4 text-white"
+          >
+            {unread}
+          </span>
+        ) : (
+          running > 0 && (
+            <span
+              title={t("sidebar.running", { n: running })}
+              className="size-1.5 animate-pulse rounded-full bg-tone-blue"
+            />
+          )
         )}
       </span>
     </button>

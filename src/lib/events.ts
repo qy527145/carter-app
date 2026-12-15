@@ -175,8 +175,15 @@ export function useAppEvents() {
         if (e.type === "assistant_episode") void refreshAssistant();
         // 「在跑」的标记按所有会话记，不只是当前这条：切走之后它还在后台跑，
         // 侧栏那一行的点要留着，跑完再灭。
-        if (e.type === "turn_started") useStore.getState().setBusy(sid, true);
-        else if (e.type === "idle") useStore.getState().setBusy(sid, false);
+        if (e.type === "turn_started") {
+          useStore.getState().setBusy(sid, true);
+          // 秘书往对话里写了一条（推送、简报、完工汇报、请示都是这条路）。老板不在
+          // 那一栏时记一笔未读，侧栏入口与顶栏药丸据此亮起来 —— 否则推送落到对话里
+          // 只有一条一闪而过的系统通知，人一转身就不知道刚才说了什么。
+          // 只认真写了一句话的那种：`prompt_id` 有值 = 老板自己开头的那句；
+          // `prompt` 空的是重试 / 重建历史那类复述事件，不算新消息。
+          useStore.getState().noteSecretaryMessage(sid, e.prompt_id != null || e.prompt == null);
+        } else if (e.type === "idle") useStore.getState().setBusy(sid, false);
         // 增量进缓冲 —— 只认「确实属于当前主对话或当前侧边聊天」的，别的会话
         // 直接丢，免得缓冲里堆着永远不会被交出去的字。
         if (e.type === "text_delta" || e.type === "thinking_delta") {
