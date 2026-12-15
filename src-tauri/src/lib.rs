@@ -17,6 +17,17 @@ use carter_app_core::{AppEvent, AppShell};
 /// 改这里就必须同步改 `src/lib/api.ts` 里的 `EVENT_NAME`。
 const CARTER_EVENT: &str = "carter://event";
 
+/// 全局快捷键截好了一张图，载荷是图片 token。
+///
+/// 与上面那条总线**分开**：总线上的东西是「会话/助理发生了什么」，界面收到都要
+/// 更新某一份状态；而这条只是一次输入框操作，混进去会让 `AppEvent` 里多一个与
+/// 会话无关的分支。同样要同步改 `src/lib/api.ts` 里的 `SHOT_EVENT`。
+const SHOT_EVENT: &str = "carter://shot";
+
+/// 截图快捷键的默认键位。换成别的键的唯一理由是撞车（很多 IDE 用 Ctrl+Alt+S），
+/// 所以留了 `CARTER_SHOT_SHORTCUT` 可改，见 README 的环境变量表。
+const SHOT_SHORTCUT_DEFAULT: &str = "Ctrl+Alt+Shift+S";
+
 /// 桌面应用没有「当前工作目录」这个概念 —— 进程的 cwd 取决于从哪启动的，
 /// 用户不会预期会话记在 `/` 或 `C:\Windows\System32` 下。默认落在家目录。
 /// 日志写进 `~/.carter-app/app.log`。
@@ -52,6 +63,105 @@ fn default_cwd() -> PathBuf {
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// 截图快捷键。`CARTER_SHOT_SHORTCUT` 写坏了就退回默认键，**不能让应用起不来** ——
+/// 一个可选的便利功能没配上，代价不该是整个程序打不开。
+#[cfg(desktop)]
+fn shot_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
+    use std::str::FromStr;
+    let raw = std::env::var("CARTER_SHOT_SHORTCUT").unwrap_or_default();
+    let raw = raw.trim();
+    if !raw.is_empty()
+        && let Ok(shortcut) = tauri_plugin_global_shortcut::Shortcut::from_str(raw)
+    {
+        return shortcut;
+    }
+    tauri_plugin_global_shortcut::Shortcut::from_str(SHOT_SHORTCUT_DEFAULT)
+        .expect("默认截图快捷键写错了")
+}
+
+/// 藏起来等截图的那批窗口。`focused` 记着原来谁有焦点，截完还给谁。
+pub(crate) struct HiddenWindows {
+    windows: Vec<tauri::WebviewWindow>,
+    focused: Option<tauri::WebviewWindow>,
+}
+
+/// 截图前把 Carter 的窗口全收起来。
+///
+/// 不只收发起截图的那一个：独立会话窗口、助理面板都可能摆在同一块屏幕上，
+/// 它们一样会被截进去。返回的这批要交给 [`restore_after_capture`] 放回来。
+pub(crate) fn hide_for_capture(app: &tauri::AppHandle) -> HiddenWindows {
+    let mut hidden = HiddenWindows {
+        windows: Vec::new(),
+        focused: None,
+    };
+    for (_, window) in app.webview_windows() {
+        if !window.is_visible().unwrap_or(false) {
+            continue;
+        }
+        if window.is_focused().unwrap_or(false) {
+            hidden.focused = Some(window.clone());
+        }
+        let _ = window.hide();
+        hidden.windows.push(window);
+    }
+    hidden
+}
+
+/// 把 [`hide_for_capture`] 收起来的窗口放回去。成功、失败、用户取消都走这条 ——
+/// 少走一次，用户点一下截图整个应用就从屏幕上消失了。
+pub(crate) fn restore_after_capture(hidden: HiddenWindows) {
+    for window in &hidden.windows {
+        let _ = window.show();
+    }
+    if let Some(window) = hidden.focused {
+        let _ = window.set_focus();
+    }
+}
+
+/// 窗口从 `hide()` 到真的不在屏幕上，中间隔着一帧合成（Windows 上尤其明显）。
+/// 立刻叫截图工具，会把这扇正在淡出的窗口一起截进去。
+const HIDE_SETTLE: std::time::Duration = std::time::Duration::from_millis(180);
+
+/// 全局快捷键截一张图，直接挂到输入框上。
+///
+/// 与输入框那个相机按钮是同一条路，差别只在结果没法顺着返回值带回去 ——
+/// 没有哪个前端在 await 这次按键。所以走事件：图先存进图片库，token 推给主窗口，
+/// 由输入框自己接住（见 `Composer` 里 `pendingShot` 那一段）。
+///
+/// **只发给主窗口**：屏幕上的独立会话窗口各有自己的一份前端 store，广播的话每条
+/// 对话都会挂上同一张图。代价是焦点在独立窗口时图会落到主窗口 —— 快捷键截的本来
+/// 就是「刚刚屏幕上那块」，落在主窗口是它可以接受的归属。
+#[cfg(desktop)]
+fn capture_to_composer(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let hidden = hide_for_capture(&app);
+        if !hidden.windows.is_empty() {
+            tokio::time::sleep(HIDE_SETTLE).await;
+        }
+        let shot =
+            tokio::task::spawn_blocking(carter_app_core::screenshot::capture_region_data_url)
+                .await
+                .unwrap_or_else(|e| Err(format!("截图失败：{e}")));
+        restore_after_capture(hidden);
+        let outcome = match shot {
+            // 用户按 Esc：他不是在要什么东西，不该弹一条提示。
+            Err(e) if e.contains("取消") => return,
+            Ok(data) => carter_app_core::images::save_image(&data, Some("png")),
+            Err(e) => Err(e),
+        };
+        match outcome {
+            Ok(token) => {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.emit(SHOT_EVENT, token);
+                }
+            }
+            Err(e) => {
+                let _ = app.emit(CARTER_EVENT, AppEvent::Error { message: e });
+            }
+        }
+    });
 }
 
 /// 各命令文件共用的导入。命令散在 `commands/` 下十几个文件里，每个都重抄一遍
@@ -95,6 +205,8 @@ pub fn run() {
     #[cfg(desktop)]
     {
         use tauri_plugin_window_state::StateFlags;
+        // 快捷键只解析一次：处理函数每按一次都会跑，别在里面重读环境变量。
+        let shot_key = shot_shortcut();
         // 单实例必须最先注册：重复启动时唤起已有窗口（它可能正藏在托盘里），
         // 而不是再起一个进程 —— 两个助理同时盯观察源会重复接单。
         //
@@ -113,6 +225,20 @@ pub fn run() {
                 tauri_plugin_window_state::Builder::new()
                     .with_state_flags(StateFlags::all() - StateFlags::VISIBLE)
                     .build(),
+            )
+            // 截图快捷键：在哪儿都按得着 —— 用户往往正在看别的窗口，想让 Carter
+            // 让开好截它背后那块。键位在 `setup` 里注册（这里注册失败会让整个
+            // 应用起不来，而一个被别的程序占掉的快捷键不该有这种代价）。
+            .plugin(
+                tauri_plugin_global_shortcut::Builder::new()
+                    .with_handler(move |app, pressed, event| {
+                        if *pressed == shot_key
+                            && event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed
+                        {
+                            capture_to_composer(app.clone());
+                        }
+                    })
+                    .build(),
             );
     }
 
@@ -124,6 +250,17 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             init_logging();
+            // 截图快捷键单独注册，而不是挂在插件 Builder 上：注册失败（被别的程序
+            // 占了）只该记一条日志。挂在 Builder 上会变成插件初始化失败，整个应用
+            // 起不来 —— 输入框里那个相机按钮本来就能干同样的事。
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
+                let shortcut = shot_shortcut();
+                if let Err(e) = app.global_shortcut().register(shortcut) {
+                    tracing::warn!(error = %e, "截图快捷键注册失败，可能被别的程序占用了");
+                }
+            }
             // 一个渠道都没有（首次安装）时先建一个空的起步渠道，给设置页一个现成的位置；
             // 还缺的模型、密钥由界面提示去设置里配。
             if let Err(e) = carter_app_core::config_edit::ensure_starter() {

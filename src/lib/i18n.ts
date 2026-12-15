@@ -585,8 +585,8 @@ const DICT: Record<string, readonly [string, string]> = {
     "Message   / commands   @ reference files/dirs   paste images directly",
   ],
   "composer.screenshot": [
-    "区域截图（截完直接作为图片附上）",
-    "Screenshot a region (attached as an image)",
+    "区域截图（窗口会让开，截完直接作为图片附上；全局快捷键 Ctrl+Alt+Shift+S）",
+    "Screenshot a region (the window steps aside; global shortcut Ctrl+Alt+Shift+S)",
   ],
   "composer.document": [
     "识别文档（PDF / Word / PPT / 图片 → 文字附上）",

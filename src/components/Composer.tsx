@@ -308,6 +308,15 @@ export function Composer() {
     focusEnd(taRef.current, taRef.current?.value.length ?? 0);
   }, [incomingQuote]);
 
+  // 全局快捷键截的图：后端已经存进图片库，这里只负责挂上去。取走即清空 ——
+  // 留在 store 里的话，下次切回这条对话会再挂一遍。
+  const pendingShot = useStore((s) => s.pendingShot);
+  useEffect(() => {
+    if (!pendingShot) return;
+    useStore.getState().clearPendingShot();
+    setAttachments((a) => (a.includes(pendingShot) ? a : [...a, pendingShot]));
+  }, [pendingShot]);
+
   // 命令列表按 cwd 取一次。自定义命令来自磁盘，cwd 变了要重取。
   useEffect(() => {
     listCommands(cwd || null)

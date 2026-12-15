@@ -44,8 +44,25 @@ sha2 = { workspace = true }
 # Windows 上用 MultiByteToWideChar 按 OEM 代码页解 cmd 的输出。
 # 中文环境下 `dir`/`ipconfig` 吐的是 GBK，直接 utf8_lossy 会得到一片 �。
 # windows-sys 本来就在依赖树里（经 tauri），这里只是显式声明 + 开 feature。
+#
+# 截图那几项（`DataExchange` / `WindowsAndMessaging` / `Threading`）是
+# `screenshot.rs` 要的：Windows 的截图浮层只把图放进剪贴板，得自己看剪贴板序号、
+# 看前台窗口是不是浮层，才知道「截完了 / 取消了」。
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_System_DataExchange",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# 从剪贴板把截图捞出来。arboard 本来就在依赖树里（经 carter），这里显式声明 ——
+# 语义上它属于「读剪贴板」而不是「被谁顺带带进来」。默认特性 image-data 要开着，
+# 否则 `get_image` 不存在。
+arboard = "3.6"
+# 剪贴板里是裸位图（BGRA + 行内 padding），要编成 PNG 才能进图片库。
+# 与 carter-cua 那一份同版本、同特性，不会多编一遍。
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Unix 上 bash 工具用 setsid 开独立进程组、超时时 kill(-pgid) 清理整棵进程树。
 # libc 本来就在依赖树里，这里只是显式声明。

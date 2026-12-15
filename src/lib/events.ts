@@ -26,6 +26,7 @@ import {
   EVENT_NAME,
   type ReleaseInfo,
   type SessionEvent,
+  SHOT_EVENT,
   UPDATE_AVAILABLE,
 } from "./api";
 import { refreshAssistant, refreshSessions } from "./sessionOps";
@@ -223,11 +224,24 @@ export function useAppEvents() {
       else unlistenUpdate = fn;
     });
 
+    // 全局快捷键截的图。**不直接挂到输入框上**，而是先落进 store：按快捷键的那一刻
+    // 输入框可能还没挂载（正停在设置页），直接改组件状态的话这次截图就凭空没了。
+    let unlistenShot: (() => void) | undefined;
+    let shotCancelled = false;
+    listen<string>(SHOT_EVENT, ({ payload }) => {
+      useStore.getState().shotToComposer(payload);
+    }).then((fn) => {
+      if (shotCancelled) fn();
+      else unlistenShot = fn;
+    });
+
     return () => {
       cancelled = true;
       unlisten?.();
       updateCancelled = true;
       unlistenUpdate?.();
+      shotCancelled = true;
+      unlistenShot?.();
       // 卸载（退出应用）时攒着的增量直接丢掉，不再交出去。
       for (const buf of buffers.values()) {
         cancelAnimationFrame(buf.raf);

@@ -168,6 +168,7 @@ lark-cli 这类装在 npm 上的连接器 CLI，默认改用 **bun**：本机 `P
 | `CARTER_APP_HOME`  | `~/.carter-app`                         | 本应用独有的数据目录         |
 | `CARTER_ACCEL`     | `1`                                     | `0` 关掉 GitHub 加速站（排障用） |
 | `CARTER_NO_NETWORK` | 不设                                   | `1` 时不再主动联网补模型目录 |
+| `CARTER_SHOT_SHORTCUT` | `Ctrl+Alt+Shift+S`                   | 全局截图快捷键。写坏了退回默认键 |
 
 第一次跑需要至少一个渠道。可以直接在**设置 → 渠道**里新建（界面会写回
 `~/.carter/config.toml`），也可以先在文件里配好：

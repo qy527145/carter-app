@@ -20,6 +20,12 @@
 /// 与 `src-tauri/src/lib.rs` 的 `CARTER_EVENT` 必须一致。
 export const EVENT_NAME = "carter://event";
 
+/// 「全局快捷键截好了一张图」，载荷是图片 token。
+///
+/// 与上面那条总线分开走：它要的只是「把这张图挂到输入框上」，而总线上的每一条
+/// 都要更新某一份会话状态。同理与 `src-tauri/src/lib.rs` 的 `SHOT_EVENT` 必须一致。
+export const SHOT_EVENT = "carter://shot";
+
 export * from "./api/app";
 export * from "./api/archive";
 export * from "./api/assistant";

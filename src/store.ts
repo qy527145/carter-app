@@ -341,6 +341,15 @@ type Store = Conv & {
   quoteToComposer: (text: string) => void;
   clearComposerQuote: () => void;
   /**
+   * 全局快捷键刚截下的一张图（图片 token），等输入框来取。
+   *
+   * 与 `composerQuote` 同一条一次性通道：按键发生在窗口之外，输入框可能还没挂载，
+   * 直接写进组件状态的话这次截图就丢了。输入框取走即清空。
+   */
+  pendingShot: string | null;
+  shotToComposer: (token: string) => void;
+  clearPendingShot: () => void;
+  /**
    * 会话正在新建 / 切换，还没接上。
    *
    * 「交给卡特」现在先切到对话页、把卡片摆进输入框，再等后端把会话开出来 ——
@@ -747,6 +756,7 @@ export const useStore = create<Store>((set) => ({
   sessionsNonce: 0,
   composerDraft: null,
   composerQuote: null,
+  pendingShot: null,
   opening: false,
   composerContexts: [],
 
@@ -909,6 +919,8 @@ export const useStore = create<Store>((set) => ({
   setComposerDraft: (composerDraft) => set({ composerDraft }),
   quoteToComposer: (text) => set({ composerQuote: { text, id: nextQuoteId() } }),
   clearComposerQuote: () => set({ composerQuote: null }),
+  shotToComposer: (token) => set({ pendingShot: token }),
+  clearPendingShot: () => set({ pendingShot: null }),
   setComposerContexts: (contexts) => set({ composerContexts: contexts }),
   toggleComposerContext: (card) =>
     set((s) => {

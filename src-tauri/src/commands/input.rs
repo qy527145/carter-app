@@ -177,9 +177,19 @@ pub(crate) async fn revert_file(
 ///
 /// 选区交互交给系统工具（见 core 的 `screenshot.rs`）：行为与用户平时截图一致，
 /// 也不用自己画一层全屏遮罩。用户取消时返回一句人话，界面直接提示即可。
+///
+/// **截之前先把 Carter 收起来**：截的是整块屏幕，自己的窗口盖在上面就白截了。
+/// 用户常常正是想让 Carter 让开、好截它背后的东西。截完（含取消、失败）放回来。
 #[tauri::command]
-pub(crate) async fn capture_region() -> Result<String, String> {
-    tokio::task::spawn_blocking(carter_app_core::screenshot::capture_region_data_url)
+pub(crate) async fn capture_region(webview: tauri::WebviewWindow) -> Result<String, String> {
+    let hidden = crate::hide_for_capture(&webview.app_handle().clone());
+    if !hidden.windows.is_empty() {
+        tokio::time::sleep(crate::HIDE_SETTLE).await;
+    }
+    // 不能用 `?`：失败也要先把窗口放回来，否则用户点一下截图，应用就没了。
+    let shot = tokio::task::spawn_blocking(carter_app_core::screenshot::capture_region_data_url)
         .await
-        .map_err(|e| format!("截图失败：{e}"))?
+        .unwrap_or_else(|e| Err(format!("截图失败：{e}")));
+    crate::restore_after_capture(hidden);
+    shot
 }
