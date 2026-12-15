@@ -50,6 +50,7 @@ pub mod assistant_push;
 pub mod assistant_report;
 pub mod assistant_ticket;
 pub mod control;
+pub mod cua;
 pub mod cwd;
 pub mod guard;
 pub mod multi_skill;
@@ -510,6 +511,12 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
             ) as Arc<dyn Tool>
         })
         .collect();
+    // 在 `model` 被 `task` 吃掉之前建好：截图准入要看当前模型能不能读图。
+    // 挂在快照之后（见下面的 push），所以子 agent 的工具表里没有它。
+    let cua_tool: Option<Arc<dyn Tool>> = (settings.tool_enabled("cua")
+        && carter_cua::driver::is_supported())
+    .then(|| Arc::new(cua::CuaTool::new(&model)) as Arc<dyn Tool>);
+
     if include_task {
         let factory: carter::agent::ToolFactory = Arc::new(move || snapshot.clone());
         let mut task = carter::agent::TaskTool::new(
@@ -528,6 +535,12 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
             task = task.with_background(agents.clone());
         }
         push(Arc::new(task), &mut tools);
+    }
+
+    // 桌面操作。同样挂在快照之后：几个子 agent 各自接管桌面，等于几只手抢同一
+    // 套鼠标键盘，而且谁也说不清某个点击是谁点的。
+    if let Some(tool) = cua_tool {
+        push(tool, &mut tools);
     }
 
     push(Arc::new(GoalUpdateTool::new(goal_signal)), &mut tools);

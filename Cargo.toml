@@ -13,6 +13,9 @@ carter = "0.3.4"
 # 要直接用 IR 类型，所以显式依赖一次。版本必须与 carter 依赖的那个一致 ——
 # 两个新类型共存会在类型检查上炸（同一个 crate 的两个版本是两套类型）。
 llm_adapt_core = "0.2.0"
+# computer use 的契约层（本仓库内的 crate）：动作表、授权、快照代际、坐标换算。
+# 驱动按平台选；桌面端以外是 NullDriver。
+carter-cua = { path = "crates/carter-cua" }
 
 # `process` 是 bash 工具起子进程要用的；`io-util` 是前台命令的管道读取任务
 # （`AsyncReadExt`）要用的 —— 不能指望别的 crate 顺带开这两个 feature。

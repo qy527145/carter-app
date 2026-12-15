@@ -7,6 +7,8 @@ description = "carter-app 的应用核心：会话编排、事件桥、状态根
 [dependencies]
 carter = { workspace = true }
 llm_adapt_core = { workspace = true }
+# `cua` 工具背后的桌面操作契约层。
+carter-cua = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

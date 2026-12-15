@@ -189,6 +189,14 @@ impl Registry {
     }
 }
 
+/// 当前平台有没有真正能用的驱动。
+///
+/// `NullDriver` 一个动作都没有 —— 工具层据此决定**不要**把 `cua` 挂进池子，
+/// 免得模型在 macOS/Linux 上对着一个永远报错的工具反复试。
+pub fn is_supported() -> bool {
+    !platform_driver().capabilities().methods.is_empty()
+}
+
 /// 当前平台能用的驱动。桌面平台在各自模块里实现，其余一律降级为 [`NullDriver`]。
 pub fn platform_driver() -> Arc<dyn CuaDriver> {
     #[cfg(windows)]
