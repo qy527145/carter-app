@@ -21,9 +21,9 @@ import {
   UserRound,
 } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
-import { MarkdownBlock } from "../../components/Markdown";
+import { ReadingModal } from "../../components/ReadingModal";
 import { Button, IconButton } from "../../components/ui/Button";
-import { ConfirmDialog, Loading, Modal, Section } from "../../components/ui/Panel";
+import { ConfirmDialog, Loading, Section } from "../../components/ui/Panel";
 import {
   bootstrapMemory,
   consolidateMemory,
@@ -329,33 +329,23 @@ export function ArchivePage() {
       {/* 正文放进弹窗读，不在列表里就地展开：档案是成篇的文章，挤在行下面
           一层层缩进的容器里，右侧只剩二十来个字的位置，表格和代码全被压扁。 */}
       {openDocMeta && (
-        <Modal title={openDocMeta.doc.title} onClose={closeDoc} width={780}>
-          <div className="mx-auto max-w-[46em] pb-2">
-            <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-dim">
+        <ReadingModal
+          title={openDocMeta.doc.title}
+          onClose={closeDoc}
+          loading={body === null}
+          text={body === null ? "" : stripTitle(body)}
+          empty={t("archive.emptyFile")}
+          meta={
+            <>
               <span className="mono">
                 {openDocMeta.domain.dir}/{openDocMeta.doc.file}
               </span>
               <span className="tabular-nums">
                 {t("archive.chars", { n: fmt(openDocMeta.doc.chars) })}
               </span>
-            </div>
-            {body === null ? (
-              <div
-                className="space-y-2.5 motion-safe:animate-pulse"
-                aria-label={t("archive.reading")}
-              >
-                <div className="h-3.5 w-1/3 rounded bg-ink/10" />
-                <div className="h-3 w-full rounded bg-ink/[0.06]" />
-                <div className="h-3 w-11/12 rounded bg-ink/[0.06]" />
-                <div className="h-3 w-5/6 rounded bg-ink/[0.06]" />
-              </div>
-            ) : stripTitle(body) === "" ? (
-              <span className="text-[12px] text-dim">{t("archive.emptyFile")}</span>
-            ) : (
-              <MarkdownBlock text={stripTitle(body)} />
-            )}
-          </div>
-        </Modal>
+            </>
+          }
+        />
       )}
 
       {bootOpen && (

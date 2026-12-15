@@ -5,6 +5,7 @@
 
 import { LoaderCircle, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 
 import { tNow } from "../../lib/i18n";
 
@@ -82,7 +83,7 @@ export function Modal({
     };
   }, []);
 
-  return (
+  return createPortal(
     <div
       data-modal-layer
       className="carter-modal-scrim fixed inset-0 z-40 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
@@ -119,7 +120,10 @@ export function Modal({
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">{children}</div>
         {footer && <div className="mt-4 flex justify-end gap-2">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    // 挂到 body 而不是原地：对话列表是滚动容器，模态在它里面时 `fixed` 会被
+    // 祖先的 overflow / 层叠上下文困住 —— 表现的正是「点了没弹出来」。
+    document.body,
   );
 }
 

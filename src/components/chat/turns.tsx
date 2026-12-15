@@ -27,6 +27,7 @@ import { TOAST_MS } from "../../lib/toast";
 import { type Item, type RetryView, type Turn, useStore } from "../../store";
 import { MessageImages } from "../Composer";
 import { ContextChips } from "../ContextChip";
+import { ReadingModal } from "../ReadingModal";
 import { hasSelection, type MenuEntry, useContextMenu } from "../ui/ContextMenu";
 import { ConfirmDialog } from "../ui/Panel";
 import { assistantActionSlots, forkTarget, mergeAssistantRuns } from "./changes";
@@ -553,21 +554,44 @@ const EVENT_MARK = "【新事件】";
  * 不从里面解析任何东西：那是给模型看的文字，写法随时会变，也可能带着外部内容。
  */
 function ReportTurn({ mark, text }: { mark: string; text: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
   const rest = text.slice(mark.length);
   const cut = rest.indexOf("\n");
   const title = cut < 0 ? rest : rest.slice(0, cut);
   const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
+  const event = mark === EVENT_MARK;
   return (
     <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
       <div className="flex items-center gap-1.5 text-xs font-medium text-tone-blue">
-        {mark === EVENT_MARK ? (
+        {event ? (
           <Radar size={12} className="shrink-0" />
         ) : (
           <Megaphone size={12} className="shrink-0" />
         )}
-        <span className="truncate">{title}</span>
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        {/* 汇报正文可能是好几段的长文，卡片里只留开头，完整内容进阅读弹窗。
+            新事件照旧就地展开 —— 它通常就是一句话。 */}
+        {!event && body && (
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-normal text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+          >
+            {t("sec.seeDetail")}
+            <ChevronRight size={11} />
+          </button>
+        )}
       </div>
-      {body && <div className="mt-1 whitespace-pre-wrap break-words text-sm text-ink">{body}</div>}
+      {body &&
+        (event ? (
+          <div className="mt-1 whitespace-pre-wrap break-words text-sm text-ink">{body}</div>
+        ) : (
+          <div className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink/80">
+            {body}
+          </div>
+        ))}
+      {open && <ReadingModal title={title} onClose={() => setOpen(false)} text={body} />}
     </div>
   );
 }

@@ -27,9 +27,9 @@ import { openAssistantDesk, openTicketBoard } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
 import { Markdown } from "../Markdown";
+import { ReadingModal } from "../ReadingModal";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
-import { Modal } from "../ui/Panel";
 
 export const BRIEFING_MARK = "【简报】";
 /** 老版本写进历史的简报标记，仍然要认得。 */
@@ -142,24 +142,24 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
         </p>
       )}
       {detail && (
-        <Modal title={title} onClose={() => setDetail(false)} width={760}>
-          <div className="space-y-4">
-            <Markdown text={details || summary} />
-            <div className="flex justify-end gap-2 border-t border-edge pt-3">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setDetail(false);
-                  void openTicketBoard(ticketId);
-                }}
-              >
-                <ListChecks size={12} />
-                {t("sec.openInTickets")}
-              </Button>
-            </div>
-          </div>
-        </Modal>
+        <ReadingModal
+          title={title}
+          onClose={() => setDetail(false)}
+          text={details || summary}
+          footer={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setDetail(false);
+                void openTicketBoard(ticketId);
+              }}
+            >
+              <ListChecks size={12} />
+              {t("sec.openInTickets")}
+            </Button>
+          }
+        />
       )}
       {ticketLabel && <div className="sr-only">{ticketLabel}</div>}
     </div>
@@ -297,15 +297,37 @@ export function EscalationTurn({ id, fallback }: { id: string; fallback: string 
   );
 }
 
+/**
+ * 正文的一小段摘要，给卡片用。
+ *
+ * 简报正文是 Markdown：卡片里放三行纯文本，比把整篇 Markdown 塞进卡片更像
+ * 「一眼看个大概」，也不会在卡片里再长出一套标题和表格。
+ */
+function plainPreview(md: string, max = 150): string {
+  const s = md
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-*+]\s+/gm, "· ")
+    .replace(/^\s*\d+\.\s+/gm, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`~|>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
 /** 秘书的定期简报。 */
 export function BriefingTurn({ text }: { text: string }) {
   const t = useT();
   const name = useSecretaryName();
+  const [open, setOpen] = useState(false);
   const mark = text.startsWith(LEGACY_BRIEFING_MARK) ? LEGACY_BRIEFING_MARK : BRIEFING_MARK;
   const rest = text.slice(mark.length);
   const cut = rest.indexOf("\n");
   const title = cut < 0 ? rest : rest.slice(0, cut);
   const body = cut < 0 ? "" : rest.slice(cut + 1).trim();
+  const preview = plainPreview(body);
   return (
     <div className="rounded-xl border border-edge bg-card px-3.5 py-3">
       <CardHead
@@ -313,16 +335,29 @@ export function BriefingTurn({ text }: { text: string }) {
         icon={<Megaphone size={12} className="shrink-0" />}
         title={t("sec.briefingTitle", { name, title })}
         action={
-          <Inline onClick={() => void openAssistantDesk()}>
-            {t("assistant.watch", { name })}
-            <ArrowUpRight size={11} />
-          </Inline>
+          <>
+            {body && (
+              <Inline onClick={() => setOpen(true)}>
+                {t("sec.seeDetail")}
+                <ChevronRight size={11} />
+              </Inline>
+            )}
+            <Inline onClick={() => void openAssistantDesk()}>
+              {t("assistant.watch", { name })}
+              <ArrowUpRight size={11} />
+            </Inline>
+          </>
         }
       />
-      {body && (
-        <div className="mt-1.5">
-          <Markdown text={body} />
-        </div>
+      {preview && (
+        <p className="mt-1.5 line-clamp-3 text-[13px] leading-relaxed text-ink/85">{preview}</p>
+      )}
+      {open && (
+        <ReadingModal
+          title={t("sec.briefingTitle", { name, title })}
+          onClose={() => setOpen(false)}
+          text={body}
+        />
       )}
     </div>
   );
@@ -363,6 +398,7 @@ export function PushTurn({ text }: { text: string }) {
 export function LegacyReportTurn({ title, body }: { title: string; body: string }) {
   const t = useT();
   const name = useSecretaryName();
+  const [open, setOpen] = useState(false);
   return (
     <div className="rounded-xl border border-edge bg-card px-3.5 py-2.5">
       <CardHead
@@ -370,13 +406,26 @@ export function LegacyReportTurn({ title, body }: { title: string; body: string 
         icon={<Bot size={12} className="shrink-0" />}
         title={title}
         action={
-          <Inline onClick={() => void openAssistantDesk()}>
-            {t("assistant.watch", { name })}
-            <ArrowUpRight size={11} />
-          </Inline>
+          <>
+            {body && (
+              <Inline onClick={() => setOpen(true)}>
+                {t("sec.seeDetail")}
+                <ChevronRight size={11} />
+              </Inline>
+            )}
+            <Inline onClick={() => void openAssistantDesk()}>
+              {t("assistant.watch", { name })}
+              <ArrowUpRight size={11} />
+            </Inline>
+          </>
         }
       />
-      {body && <div className="mt-1 whitespace-pre-wrap break-words text-sm text-ink">{body}</div>}
+      {body && (
+        <div className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-ink/80">
+          {body}
+        </div>
+      )}
+      {open && <ReadingModal title={title} onClose={() => setOpen(false)} text={body} />}
     </div>
   );
 }
