@@ -21,7 +21,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
-import { MarkdownBlock } from "../../components/chat/secretary";
+import { MarkdownBlock } from "../../components/Markdown";
 import { Button, IconButton } from "../../components/ui/Button";
 import { ConfirmDialog, Loading, Section } from "../../components/ui/Panel";
 import {
@@ -297,7 +297,7 @@ export function ArchivePage() {
 
                             {isOpen && (
                               <div className="px-4 pb-4">
-                                <div className="ml-10 rounded-lg bg-base px-4 py-3">
+                                <div className="ml-10 rounded-lg bg-base px-5 py-4">
                                   {body === null ? (
                                     <div
                                       className="space-y-2 motion-safe:animate-pulse"
@@ -312,7 +312,7 @@ export function ArchivePage() {
                                       {t("archive.emptyFile")}
                                     </span>
                                   ) : (
-                                    <div className="max-w-[44em]">
+                                    <div className="max-w-[46em]">
                                       <MarkdownBlock text={stripTitle(body)} />
                                     </div>
                                   )}

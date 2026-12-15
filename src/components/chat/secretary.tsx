@@ -18,9 +18,7 @@ import {
   ListChecks,
   Megaphone,
 } from "lucide-react";
-import { useMemo, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useState } from "react";
 import { answerAssistantEscalation } from "../../lib/api";
 import { useT } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
@@ -28,6 +26,7 @@ import { useSecretaryName } from "../../lib/secretaryName";
 import { openAssistantDesk, openTicketBoard } from "../../lib/sessionOps";
 import { toastError, toastOk } from "../../lib/toast";
 import { useStore } from "../../store";
+import { Markdown } from "../Markdown";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Modal } from "../ui/Panel";
@@ -48,32 +47,6 @@ export const PUSH_MARK = "【推送】";
 /** 正文末尾的「（请示 esc_…）」。 */
 export function escalationIdOf(text: string): string | null {
   return /（请示 (esc_[^）\s]+)）\s*$/.exec(text)?.[1] ?? null;
-}
-
-/** 渲染一段 Markdown（详情、工单结论都走它）。样式沿用对话正文的 `.carter-md`。 */
-export function MarkdownBlock({ text }: { text: string }) {
-  const components = useMemo(
-    () => ({
-      a: (props: { href?: string; children?: React.ReactNode }) => (
-        <a
-          href={props.href}
-          target="_blank"
-          rel="noreferrer"
-          className="text-tone-blue hover:underline"
-        >
-          {props.children}
-        </a>
-      ),
-    }),
-    [],
-  );
-  return (
-    <div className="carter-md text-[13px] leading-relaxed">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
 }
 
 /** 标题行统一的样子：一个小图标 + 一句话 + 右侧动作。 */
@@ -171,7 +144,7 @@ export function CompletionTurn({ text, ticketId }: { text: string; ticketId: str
       {detail && (
         <Modal title={title} onClose={() => setDetail(false)} width={680}>
           <div className="space-y-3">
-            <MarkdownBlock text={details || summary} />
+            <Markdown text={details || summary} />
             <div className="flex justify-end gap-2 border-t border-edge pt-3">
               <Button
                 size="sm"
@@ -346,7 +319,11 @@ export function BriefingTurn({ text }: { text: string }) {
           </Inline>
         }
       />
-      {body && <div className="mt-1.5">{<MarkdownBlock text={body} />}</div>}
+      {body && (
+        <div className="mt-1.5">
+          <Markdown text={body} />
+        </div>
+      )}
     </div>
   );
 }
@@ -373,7 +350,11 @@ export function PushTurn({ text }: { text: string }) {
         }
       />
       <p className="mt-1.5 text-[14px] font-medium leading-relaxed text-ink">{title}</p>
-      {body && <div className="mt-1">{<MarkdownBlock text={body} />}</div>}
+      {body && (
+        <div className="mt-1">
+          <Markdown text={body} />
+        </div>
+      )}
     </div>
   );
 }

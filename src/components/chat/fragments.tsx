@@ -7,6 +7,7 @@ import { parseContexts } from "../../lib/promptContext";
 import type { Item, Turn } from "../../store";
 import { MessageImages } from "../Composer";
 import { ContextChips } from "../ContextChip";
+import { MarkdownTable } from "../Markdown";
 import { MarkdownImage, MarkdownLink, MarkdownPre, transformMarkdownUrl } from "../Media";
 import { Glyph, ServerCard, ToolCard } from "../toolcards/ToolCard";
 import { Collapse } from "../ui/Panel";
@@ -66,6 +67,7 @@ function MarkdownText({ text, cwd, live }: { text: string; cwd: string; live: bo
       pre: (props: { children?: React.ReactNode }) => (
         <MarkdownPre live={live}>{props.children}</MarkdownPre>
       ),
+      table: MarkdownTable,
     }),
     [cwd, live],
   );

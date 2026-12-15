@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { MarkdownBlock } from "../../components/chat/secretary";
+import { MarkdownBlock } from "../../components/Markdown";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Badge, ConfirmDialog, EmptyState, Loading, Modal } from "../../components/ui/Panel";
 import {
