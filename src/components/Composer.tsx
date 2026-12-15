@@ -20,6 +20,7 @@ import {
   Folder,
   ListOrdered,
   LoaderCircle,
+  Phone,
   Send,
   Sparkles,
   Square,
@@ -53,6 +54,7 @@ import { type Recorder, startRecording } from "../lib/voice/recorder";
 import { type QueuedPrompt, useStore } from "../store";
 import { ContextChips } from "./ContextChip";
 import { ContextPanel } from "./ContextPanel";
+import { CallOverlay } from "./call/CallOverlay";
 
 // ---------------------------------------------------------------------------
 // 弹出菜单
@@ -166,6 +168,14 @@ export function Composer() {
   const ocrReady = useStore((s) =>
     Boolean(s.settings?.ocr_enabled && s.settings?.tool_api_key?.trim()),
   );
+  // 通话要「能听」也要「能说」：两样都就绪才给入口，否则点进去只会卡在某一步。
+  const ttsReady = useStore(
+    (s) =>
+      Boolean(s.settings?.tts_enabled) &&
+      Boolean(s.settings?.tool_api_key?.trim()) &&
+      Boolean(s.settings?.tool_api_base_url?.trim()),
+  );
+  const [callOpen, setCallOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   // Recorder 不是可渲染的值，放 ref 里；`recording` 只负责按钮的样子。
@@ -844,6 +854,17 @@ export function Composer() {
                 }
               />
             )}
+            {/* 通话：转写与朗读都配好了才出现。它是半双工的对讲机式对话 ——
+                点击后在新面板里开始，不在输入框里启动录音。 */}
+            {sttReady && ttsReady && (
+              <button
+                onClick={() => setCallOpen(true)}
+                title={t("composer.call")}
+                className="rounded-full p-2 text-dim transition-colors hover:bg-ink/5 hover:text-ink"
+              >
+                <Phone size={14} />
+              </button>
+            )}
             {/* 停止和发送共用一个位置，互斥出现：生成中且输入框是空的 → 停止；
                 一旦打了字 → 变回发送（插话，⌘/Ctrl+Enter 插队）。
                 两个按钮并排时停止很容易被忽略，也容易点错。 */}
@@ -880,6 +901,8 @@ export function Composer() {
           <Popup title={t("composer.files")} items={fileItems} active={active} onPick={onPick} />
         )}
       </div>
+      {/* 通话面板。它自己在 body 上开一层，与输入框的布局无关。 */}
+      {callOpen && <CallOverlay onClose={() => setCallOpen(false)} />}
     </div>
   );
 }

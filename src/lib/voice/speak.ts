@@ -11,7 +11,16 @@
 // 所以要按预约末尾等到真播完，按钮才变回「朗读」。
 
 import { useSyncExternalStore } from "react";
-import { SPEAK_EVENT, type SpeakEvent, speakText, stopSpeaking } from "../api";
+import {
+  SPEAK_EVENT,
+  type SpeakEvent,
+  speakText,
+  stopSpeaking,
+  ttsCancel,
+  ttsFinish,
+  ttsOpen,
+  ttsSay,
+} from "../api";
 import { toastError } from "../toast";
 
 export type SpeakStatus = "idle" | "loading" | "playing";
@@ -91,15 +100,81 @@ function stopNodes() {
   }
   nodes = [];
   endAt = 0;
+  // 一段结束了，半个采样不该带到下一段去。
+  carry = null;
 }
 
 /** 回到空闲（真播完了，或被停掉了）。 */
 function settle(error: string | null = null) {
+  const ended = currentId;
   clearTimer();
   stopNodes();
   currentId = null;
   set({ id: null, status: "idle", error });
   if (error) toastError(error);
+  if (ended !== null) {
+    for (const w of waiters) if (w.id === ended) w.resolve();
+    waiters = waiters.filter((w) => w.id !== ended);
+  }
+}
+
+/** 等某一段真正播完（或被打断）。`speakAndWait` / `endStream` 的上层用它编排。 */
+let waiters: { id: string; resolve: () => void }[] = [];
+
+export function waitForSettle(id: string): Promise<void> {
+  if (currentId !== id) return Promise.resolve();
+  return new Promise((resolve) => {
+    waiters.push({ id, resolve });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 流式会话：文字边生成边送
+// ---------------------------------------------------------------------------
+
+/**
+ * 开一段流式朗读。之后用同一个 `id` 逐句 `feedStream`，说完 `endStream`。
+ *
+ * 与 [`speak`] 共用同一条播放管线：`start` / `chunk` / `done` 事件不区分是
+ * 一次性文本还是流式会话，所以听感、解码、调度都是同一套。
+ */
+export async function beginStream(id: string): Promise<void> {
+  await ensureStyles();
+  if (currentId !== null) {
+    // 上一段立刻停：两段人声叠在一起没有意义，后端也只有一个播放槽。
+    const prev = currentId;
+    stopNodes();
+    clearTimer();
+    void stopSpeaking().catch(() => {});
+    void ttsCancel(prev).catch(() => {});
+    settle();
+  }
+  carry = null;
+  currentId = id;
+  set({ id, status: "loading", error: null });
+  try {
+    await ttsOpen(id);
+  } catch (e) {
+    if (currentId === id) settle(String(e));
+  }
+}
+
+/** 送一句进去。会话已经结束（或换了段）时静默丢弃。 */
+export function feedStream(id: string, text: string): void {
+  if (currentId !== id || !text.trim()) return;
+  void ttsSay(id, text).catch(() => {});
+}
+
+/** 文字送完了：剩下的音频会继续流回来，播完自动回到空闲。 */
+export function endStream(id: string): void {
+  if (currentId !== id) return;
+  void ttsFinish(id).catch(() => {});
+}
+
+/** 立刻停下并关掉会话。 */
+export async function cancelStream(id: string): Promise<void> {
+  void ttsCancel(id).catch(() => {});
+  if (currentId === id) settle();
 }
 
 /** 预约在还剩多少秒之后回空闲 —— 最后一块可能还在播。 */
@@ -115,26 +190,49 @@ function scheduleIdle() {
   );
 }
 
-function b64ToInt16(b64: string): Int16Array | null {
+function b64ToBytes(b64: string): Uint8Array | null {
   try {
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    // 奇数长度说明这一块从中间断开（服务端按任意边界切块）。丢掉最后半个采样，
-    // 下一块会从它的起点继续 —— 代价是一个采样的误差，听不出来。
-    const samples = bytes.byteLength >> 1;
-    const view = new DataView(bytes.buffer, bytes.byteOffset, samples * 2);
-    const out = new Int16Array(samples);
-    for (let i = 0; i < samples; i++) out[i] = view.getInt16(i * 2, true);
-    return out;
+    return bytes;
   } catch {
     return null;
   }
 }
 
-function push(pcmB64: string, sampleRate: number) {
+/**
+ * 跨块的半个采样。
+ *
+ * 裸 PCM 没有帧边界：HTTP 分块（以及 WSS 的二进制帧）可以在任意字节处切开，
+ * 一个 16 位采样可能横跨两块。早先的实现对每块单独 `getInt16`、奇数长度时
+ * 把最后一个字节丢掉 —— 那一个字节一丢，后面**整段**采样都错位，每个采样
+ * 的高低字节读反，听起来就是持续的电流声。留着它、拼到下一块开头即可。
+ */
+let carry: number | null = null;
+
+function decodeChunk(b64: string): Int16Array | null {
+  const raw = b64ToBytes(b64);
+  if (!raw) return null;
+  let bytes = raw;
+  if (carry !== null) {
+    bytes = new Uint8Array(raw.length + 1);
+    bytes[0] = carry;
+    bytes.set(raw, 1);
+    carry = null;
+  }
+  const samples = bytes.byteLength >> 1;
+  if (bytes.byteLength % 2 === 1) carry = bytes[bytes.byteLength - 1];
+  if (samples === 0) return new Int16Array(0);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, samples * 2);
+  const out = new Int16Array(samples);
+  for (let i = 0; i < samples; i++) out[i] = view.getInt16(i * 2, true);
+  return out;
+}
+
+function push(pcmB64: string) {
   const audio = ensureContext();
-  const ints = b64ToInt16(pcmB64);
+  const ints = decodeChunk(pcmB64);
   if (!ints || ints.length === 0) return;
   const buffer = audio.createBuffer(1, ints.length, sampleRate);
   const ch = buffer.getChannelData(0);
@@ -168,7 +266,7 @@ function onEvent(ev: SpeakEvent) {
       set({ status: "loading", error: null });
       break;
     case "chunk":
-      push(ev.pcm, sampleRate);
+      push(ev.pcm);
       break;
     case "done":
       scheduleIdle();

@@ -28,6 +28,8 @@ notify = { workspace = true }
 globset = { workspace = true }
 # 拉上游模型清单（`GET {base}/v1/models`）。渠道编辑器里那一排「从上游获取」用它。
 reqwest = { workspace = true }
+# 朗读的 WebSocket 会话：文字分段送进去，音频从同一条连接流回来。
+tokio-tungstenite = { workspace = true }
 # 内置 ripgrep：grep 工具不依赖系统的 `rg` 二进制。
 ignore = { workspace = true }
 grep-searcher = { workspace = true }

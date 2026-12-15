@@ -126,6 +126,33 @@ export function stopSpeaking(): Promise<void> {
   return invoke<void>("stop_tts");
 }
 
+// ---------------------------------------------------------------------------
+// 流式朗读会话（WebSocket）
+//
+// 与 `speakText` 的区别：文字可以**边生成边送**。电话式的对话里回答是一段段
+// 到达的，等整段齐了再开口就晚了。音频仍然走 `SPEAK_EVENT` 的 chunk。
+// ---------------------------------------------------------------------------
+
+/** 开一段流式朗读会话。连不上会以 `error` 事件回来，不会卡住调用方。 */
+export function ttsOpen(id: string): Promise<void> {
+  return invoke<void>("tts_open", { id });
+}
+
+/** 送一句文字进去。返回 false 表示会话已经结束。 */
+export function ttsSay(id: string, text: string): Promise<boolean> {
+  return invoke<boolean>("tts_say", { id, text });
+}
+
+/** 文字送完了；之后仍会继续收音频。 */
+export function ttsFinish(id: string): Promise<void> {
+  return invoke<void>("tts_finish", { id });
+}
+
+/** 不要了：关掉连接。 */
+export function ttsCancel(id: string): Promise<void> {
+  return invoke<void>("tts_cancel", { id });
+}
+
 /** 一次朗读配置的测试结果。成功时 `data_url` 是可直接播放的 WAV。 */
 export type TtsTestOutcome = {
   endpoint: string;

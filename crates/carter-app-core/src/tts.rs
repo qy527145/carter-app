@@ -250,6 +250,230 @@ fn connect_error(e: &reqwest::Error, settings: &AppSettings) -> String {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 流式会话（WebSocket）
+//
+// 与上面那条 HTTP 路的区别只有一个：**文字可以在合成过程中继续送**。
+//
+// 电话式的对话里，回答是一边生成一边到达的。HTTP 那条要等整段文字齐了才能开口，
+// 而模型写完最后一句之前就有一个能念的第一句。WSS 把两件事拆开：文字分段送进去
+// （`{"event":"text"}`），音频从同一条连接流回来，最后 `{"event":"finish_text"}`
+// 收尾。适合「回答还没写完就开始说」。
+//
+// 连接是**有状态**的，所以 API 不是一次性函数，而是一个会话句柄。读完（或出错）
+// 时回调 `on_end`，一条连接只回一次。
+// ---------------------------------------------------------------------------
+
+/// 往会话里送一条指令。
+#[derive(Debug)]
+enum Cmd {
+    Text(String),
+    Finish,
+    Cancel,
+}
+
+/// 一条已经建立的朗读会话。
+///
+/// `say` / `finish` / `cancel` 都是非阻塞的：它们只把指令放进队列，真正写连接
+/// 在后台任务里。队列关闭（会话已经结束）时 `say` 返回 false —— 调用方据此
+/// 停止喂文字，而不是对着一个死连接一直发。
+#[derive(Clone)]
+pub struct Session {
+    cmd: tokio::sync::mpsc::UnboundedSender<Cmd>,
+}
+
+impl Session {
+    /// 送一段文字。返回 false 表示会话已经结束。
+    pub fn say(&self, text: &str) -> bool {
+        !text.trim().is_empty() && self.cmd.send(Cmd::Text(text.to_string())).is_ok()
+    }
+
+    /// 告诉服务端「文字送完了」。之后仍会继续收音频，直到 `finish` 事件。
+    pub fn finish(&self) {
+        let _ = self.cmd.send(Cmd::Finish);
+    }
+
+    /// 不要了：关掉连接，已收到的音频保留。
+    pub fn cancel(&self) {
+        let _ = self.cmd.send(Cmd::Cancel);
+    }
+}
+
+/// 服务端回来的控制消息。音频是二进制帧，文字帧只有这一类。
+#[derive(Debug, serde::Deserialize)]
+struct ServerEvent {
+    #[serde(default)]
+    event: String,
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    message: String,
+}
+
+/// 建立一条流式会话。
+///
+/// `on_audio` 每收到一块 PCM 调一次（24 kHz / 16 位 / 单声道）；`on_end` 在连接
+/// 结束、出错或取消时调一次，带累计的字节数。两个回调都在后台任务里跑，调用方
+/// 自己负责把它们转发到需要的地方。
+pub fn open<A, E>(cfg: Config, mut on_audio: A, on_end: E) -> Session
+where
+    A: FnMut(Vec<u8>) + Send + 'static,
+    E: FnOnce(Result<Streamed, String>) + Send + 'static,
+{
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Cmd>();
+    tokio::spawn(async move {
+        let mut end = Some(on_end);
+        let result = run(&cfg, &mut rx, &mut on_audio).await;
+        if let Some(f) = end.take() {
+            f(result);
+        }
+    });
+    Session { cmd: tx }
+}
+
+async fn run<A>(
+    cfg: &Config,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Cmd>,
+    on_audio: &mut A,
+) -> Result<Streamed, String>
+where
+    A: FnMut(Vec<u8>),
+{
+    use futures::{SinkExt, StreamExt};
+
+    let req = request(cfg)?;
+    let (ws, _resp) = tokio_tungstenite::connect_async(req)
+        .await
+        .map_err(|e| format!("连不上朗读连接：{e}"))?;
+    let (mut sink, mut stream) = ws.split();
+
+    let mut bytes = 0usize;
+    let mut chars = 0usize;
+    // 单次会话最长 30 分钟音频；客户端给 5 分钟就够一段正常回答，也避免一条
+    // 卡住的连接把任务永远挂在那里。
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+
+    loop {
+        tokio::select! {
+            cmd = rx.recv() => match cmd {
+                Some(Cmd::Text(text)) => {
+                    chars += charged_chars(&text);
+                    let msg = serde_json::json!({ "event": "text", "text": text }).to_string();
+                    sink.send(tungstenite_text(msg)).await.map_err(write_error)?;
+                }
+                Some(Cmd::Finish) => {
+                    let msg = serde_json::json!({ "event": "finish_text" }).to_string();
+                    sink.send(tungstenite_text(msg)).await.map_err(write_error)?;
+                }
+                // 取消、或调用方把会话丢了：关掉就走。
+                Some(Cmd::Cancel) | None => {
+                    let _ = sink.close().await;
+                    return Ok(stats(bytes, chars));
+                }
+            },
+            msg = stream.next() => match msg {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(b))) => {
+                    bytes += b.len();
+                    on_audio(b.to_vec());
+                }
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Text(t))) => {
+                    let Ok(ev) = serde_json::from_str::<ServerEvent>(&t) else { continue };
+                    if ev.event != "finish" {
+                        continue;
+                    }
+                    let _ = sink.close().await;
+                    if ev.code == "success" {
+                        return Ok(stats(bytes, chars));
+                    }
+                    return Err(finish_error(&ev));
+                }
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None => {
+                    return Ok(stats(bytes, chars));
+                }
+                Some(Ok(_)) => {}
+                Some(Err(e)) => return Err(format!("朗读连接中断：{e}")),
+            },
+            _ = tokio::time::sleep_until(deadline) => {
+                let _ = sink.close().await;
+                return Err("朗读会话超时".into());
+            }
+        }
+    }
+}
+
+fn stats(bytes: usize, chars: usize) -> Streamed {
+    let frame = (PCM_BITS as usize / 8) * PCM_CHANNELS as usize;
+    Streamed {
+        bytes,
+        chars,
+        secs: bytes as f64 / (PCM_SAMPLE_RATE as f64 * frame as f64),
+    }
+}
+
+fn tungstenite_text(s: String) -> tokio_tungstenite::tungstenite::Message {
+    tokio_tungstenite::tungstenite::Message::Text(s.into())
+}
+
+fn write_error(e: tokio_tungstenite::tungstenite::Error) -> String {
+    format!("朗读连接写不进去：{e}")
+}
+
+/// `finish` 事件里带的是业务结果：`success` 之外还有内容审核、超时、服务出错。
+fn finish_error(ev: &ServerEvent) -> String {
+    let detail = if ev.message.trim().is_empty() {
+        String::new()
+    } else {
+        format!("：{}", ev.message.trim())
+    };
+    match ev.code.as_str() {
+        "invalid_input" => format!("没有可朗读的文字（content_filter？）{detail}"),
+        "content_filter" => format!("文字没过内容审核{detail}"),
+        "input_timeout" => "60 秒内没有收到文字，会话已结束".into(),
+        "service_error" => format!("朗读服务出错{detail}"),
+        "" => "朗读会话异常结束".into(),
+        other => format!("朗读会话结束（{other}）{detail}"),
+    }
+}
+
+/// WebSocket 地址：在 HTTP 端点的基础上换协议、补查询参数。
+///
+/// 查询参数是这段协议里唯一「必须对」的细节：`format` 不写会退回 pcm 之外的值，
+/// 而 `filter_markdown` 不写就按 false 处理 —— 让它在地址里显式出现。
+pub fn ws_endpoint(cfg: &Config) -> String {
+    let http = cfg.endpoint();
+    let ws = if let Some(rest) = http.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = http.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        http
+    };
+    let sep = if ws.contains('?') { '&' } else { '?' };
+    format!(
+        "{ws}{sep}voice_id={}&format=pcm&filter_markdown=true",
+        cfg.voice
+    )
+}
+
+/// 建 WebSocket 握手请求：鉴权既要 `Authorization`，也要子协议里的 `bearer.<key>`。
+fn request(
+    cfg: &Config,
+) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, String> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+    let mut req = ws_endpoint(cfg)
+        .into_client_request()
+        .map_err(|e| format!("朗读地址不对：{e}"))?;
+    let auth = HeaderValue::from_str(&format!("Bearer {}", cfg.api_key))
+        .map_err(|_| "密钥里有不能放进请求头的字符".to_string())?;
+    req.headers_mut().insert("authorization", auth);
+    let proto = HeaderValue::from_str(&format!("tts, bearer.{}", cfg.api_key))
+        .map_err(|_| "密钥里有不能放进请求头的字符".to_string())?;
+    req.headers_mut().insert("sec-websocket-protocol", proto);
+    Ok(req)
+}
+
 /// HTTP 错误 → 一句能照着改的话。
 fn explain(code: u16, body: &str) -> String {
     let snippet = concise(body);
@@ -376,6 +600,54 @@ mod tests {
         // 真正为空的是空串。
         assert_eq!(spoken_text(""), "");
         assert!(!spoken_text("```\nx\n```").is_empty());
+    }
+
+    /// WebSocket 地址：换协议、补查询参数，已有的查询串不能被吃掉。
+    #[test]
+    fn the_websocket_endpoint_swaps_scheme_and_adds_params() {
+        let c = Config::new("https://api.deepseek.com", "sk", "tide").unwrap();
+        assert_eq!(
+            ws_endpoint(&c),
+            "wss://api.deepseek.com/v1/tools/tts?voice_id=tide&format=pcm&filter_markdown=true"
+        );
+        let c = Config::new("http://gw:8000/v1", "sk", "stella").unwrap();
+        assert_eq!(
+            ws_endpoint(&c),
+            "ws://gw:8000/v1/tools/tts?voice_id=stella&format=pcm&filter_markdown=true"
+        );
+        // 用户直接粘了完整路径时不再拼一遍，查询串也只出现一次。
+        let c = Config::new("http://gw/v1/tools/tts", "sk", "stella").unwrap();
+        let url = ws_endpoint(&c);
+        assert!(url.starts_with("ws://gw/v1/tools/tts?"), "{url}");
+        assert_eq!(url.matches('?').count(), 1, "{url}");
+    }
+
+    /// 鉴权两处都要：`Authorization` 与子协议里的 `bearer.<key>`。
+    #[test]
+    fn the_handshake_carries_both_auth_forms() {
+        let c = Config::new("https://api.deepseek.com", "sk-abc", "stella").unwrap();
+        let req = request(&c).unwrap();
+        assert_eq!(req.uri().scheme_str(), Some("wss"));
+        assert_eq!(req.headers().get("authorization").unwrap(), "Bearer sk-abc");
+        assert_eq!(
+            req.headers().get("sec-websocket-protocol").unwrap(),
+            "tts, bearer.sk-abc"
+        );
+    }
+
+    /// 结束码要翻成人话。`success` 走的是另一条路（正常返回），不在这个函数里。
+    #[test]
+    fn finish_codes_are_explained() {
+        let ev = |code: &str, message: &str| ServerEvent {
+            event: "finish".into(),
+            code: code.into(),
+            message: message.into(),
+        };
+        assert!(finish_error(&ev("content_filter", "")).contains("审核"));
+        assert!(finish_error(&ev("invalid_input", "")).contains("没有可朗读"));
+        assert!(finish_error(&ev("input_timeout", "")).contains("60 秒"));
+        assert!(finish_error(&ev("service_error", "boom")).contains("boom"));
+        assert!(finish_error(&ev("weird", "")).contains("weird"));
     }
 
     /// 试听用的 WAV 头必须自洽：浏览器按它取采样率与长度。

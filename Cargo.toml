@@ -67,6 +67,14 @@ chrono = { version = "0.4", default-features = false, features = [
 # 传递依赖，这里显式声明一次，语义上它属于「校验」而不是「被谁顺带带进来」。
 sha2 = "0.10"
 
+# 朗读的 WebSocket 会话（`/v1/tools/tts` 的 wss 形态）：边生成边把文字送进去，
+# 音频从同一条连接流回来。不用 tls 的默认后端，跟 reqwest 一样走 rustls。
+tokio-tungstenite = { version = "0.26", default-features = false, features = [
+    "connect",
+    "handshake",
+    "rustls-tls-webpki-roots",
+] }
+
 # 见 https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1

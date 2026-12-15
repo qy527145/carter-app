@@ -26,6 +26,17 @@ pub(crate) struct TtsState {
     cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
+/// 正在进行的**流式会话**，按前端给的 id 存放。
+///
+/// 与 [`TtsState`] 分开：那一个是「一整段文字一次性送进去」的取消开关，这一个是
+/// 「边生成边送文字」的长连接。两者互斥地使用，但语义不同，混成一张表就会让
+/// 「取消一段」和「结束一段」变成同一个动作。
+///
+/// 用 `Arc` 而不是裸 `Mutex`：后台任务结束时要把自己从表里摘掉，而
+/// `State<'_>` 借不进 `'static` 的闭包里。
+pub(crate) type TtsSessions =
+    Arc<Mutex<std::collections::HashMap<String, carter_app_core::tts::Session>>>;
+
 /// 一条朗读事件。`kind` 决定前端怎么处理：
 ///
 /// * `start` 开一段新的播放，`sample_rate` 让前端按同一组数字建 `AudioBuffer`；
@@ -171,6 +182,121 @@ pub(crate) fn stop_tts(state: State<'_, TtsState>) {
         && let Some(flag) = slot.as_ref()
     {
         flag.store(true, Ordering::SeqCst);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 流式会话（WebSocket）
+//
+// 四个命令对应一段朗读的四个动作：开、送一句、说完了、不要了。文字**可以**
+// 在回答还没写完时一段段送进来 —— 这是它区别于 `speak_text` 的全部意义。
+//
+// 音频仍然走 `carter://tts` 的 `chunk` 事件，前端不需要区分这两条路。
+// ---------------------------------------------------------------------------
+
+/// 开一段流式朗读。`id` 由前端给，之后用同一个 id 送文字。
+///
+/// 连接是异步建立的：这里立刻返回，连不上会以 `error` 事件的形式回来。这样
+/// 界面能先画出「正在说」的状态，而不是卡在一个没有反馈的等待上。
+#[tauri::command]
+pub(crate) fn tts_open(
+    app: tauri::AppHandle,
+    state: State<'_, TtsSessions>,
+    id: String,
+) -> Result<(), String> {
+    let settings = AppSettings::load();
+    if !settings.tts_ready() {
+        return Err("朗读没有开启（设置 → 语音 → 接口密钥）".into());
+    }
+    let cfg = carter_app_core::tts::Config::from_settings(&settings)?;
+
+    emit(
+        &app,
+        SpeakEvent::Start {
+            id: id.clone(),
+            sample_rate: carter_app_core::tts::PCM_SAMPLE_RATE,
+        },
+    );
+
+    let sessions = state.inner().clone();
+    let audio_app = app.clone();
+    let audio_id = id.clone();
+    let end_app = app.clone();
+    let end_id = id.clone();
+    let session = carter_app_core::tts::open(
+        cfg,
+        move |pcm| {
+            emit(
+                &audio_app,
+                SpeakEvent::Chunk {
+                    id: audio_id.clone(),
+                    pcm: base64::engine::general_purpose::STANDARD.encode(pcm),
+                },
+            );
+        },
+        move |result| {
+            match result {
+                Ok(done) => emit(
+                    &end_app,
+                    SpeakEvent::Done {
+                        id: end_id.clone(),
+                        bytes: done.bytes,
+                        secs: done.secs,
+                        chars: done.chars,
+                    },
+                ),
+                Err(message) => emit(
+                    &end_app,
+                    SpeakEvent::Error {
+                        id: end_id.clone(),
+                        message,
+                    },
+                ),
+            }
+            if let Ok(mut map) = sessions.lock() {
+                map.remove(&end_id);
+            }
+        },
+    );
+
+    if let Ok(mut map) = state.inner().lock() {
+        // 同 id 的旧会话先取消：重复点「朗读」不该让两段声音叠在一起。
+        if let Some(old) = map.insert(id, session) {
+            old.cancel();
+        }
+    }
+    Ok(())
+}
+
+/// 送一句文字进去。返回 false 表示这段会话已经结束（连不上、或被取消了）。
+#[tauri::command]
+pub(crate) fn tts_say(
+    state: State<'_, TtsSessions>,
+    id: String,
+    text: String,
+) -> bool {
+    let Ok(map) = state.inner().lock() else {
+        return false;
+    };
+    map.get(&id).is_some_and(|s| s.say(&text))
+}
+
+/// 文字送完了。之后仍会继续收音频，直到服务端发 `finish`。
+#[tauri::command]
+pub(crate) fn tts_finish(state: State<'_, TtsSessions>, id: String) {
+    if let Ok(map) = state.inner().lock()
+        && let Some(s) = map.get(&id)
+    {
+        s.finish();
+    }
+}
+
+/// 不要了：关连接。已经收到的音频保留，前端自己决定播完还是立刻掐掉。
+#[tauri::command]
+pub(crate) fn tts_cancel(state: State<'_, TtsSessions>, id: String) {
+    let session = state.inner().lock().ok().and_then(|mut m| m.remove(&id));
+    if let Some(s) = session {
+        s.cancel();
     }
 }
 
