@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/carter-app-core", "crates/carter-cua", "src-tauri"]
 
 [workspace.package]
-version = "0.5.3"
+version = "0.5.4"
 edition = "2024"
 
 [workspace.dependencies]
