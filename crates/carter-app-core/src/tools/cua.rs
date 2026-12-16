@@ -155,8 +155,9 @@ impl Tool for CuaTool {
             前者不挪鼠标、不抢焦点，而且一定生效；后者会真的接管用户的键盘鼠标。\n\
             invoke 默认按 AXPress，别的动作（confirm / show_menu / increment 等）\n\
             用 ax_action 参数指定 —— 注意不是 action，那个字段是用来选要执行哪个\n\
-            工具动作的。要「选中列表里的某一行」，用 ax_action: \"select\"：\n\
-            选中不是动作而是属性，大纲行、表格单元格大多不实现 AXPress。\n\
+            工具动作的。选中列表行用 ax_action: \"select\" —— 它写的是 AXSelected\n\
+            属性和容器的 AXSelectedRows：并非所有控件都买账（Finder 的大纲行就\n\
+            不吃这一套），写不进去会直接报错，别把它当成一定会成功。\n\
             focus 只决定输入落到哪个控件，**不会**把应用提到前台——它的返回里有\n\
             frontmost 字段，为 false 说明这时打字还落不下去。真要往具体控件里写字，\n\
             顺序是 activate → focus → type_text，或者干脆只用 set_value。\n\
