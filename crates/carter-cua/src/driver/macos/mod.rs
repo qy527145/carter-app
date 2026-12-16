@@ -302,6 +302,7 @@ impl CuaDriver for MacosDriver {
                     "x": point.x,
                     "y": point.y,
                     "mode": mode_name(target),
+                    "frontmost": is_frontmost(pid),
                     // 坐标基准一起交回去：窗口原点 + 窗口内坐标 = 屏幕落点。
                     // 数字对不上时，一眼就能看出是窗口 rect 变了还是换算错了。
                     "window": {
@@ -323,6 +324,7 @@ impl CuaDriver for MacosDriver {
                     "x": point.x,
                     "y": point.y,
                     "mode": mode_name(target),
+                    "frontmost": is_frontmost(pid),
                     "window": {
                         "x": window.rect.x,
                         "y": window.rect.y,
@@ -362,6 +364,7 @@ impl CuaDriver for MacosDriver {
                 Ok(json!({
                     "dispatched": true,
                     "mode": mode_name(target),
+                    "frontmost": is_frontmost(pid),
                     "from": { "x": from.x, "y": from.y },
                     "to": { "x": to.x, "y": to.y },
                     "window": {
@@ -386,6 +389,7 @@ impl CuaDriver for MacosDriver {
                 Ok(json!({
                     "dispatched": true,
                     "mode": mode_name(target),
+                    "frontmost": is_frontmost(pid),
                     "x": point.x,
                     "y": point.y,
                     "window": {
@@ -414,6 +418,7 @@ impl CuaDriver for MacosDriver {
                     "dispatched": true,
                     "chars": text.chars().count(),
                     "mode": mode_name(target),
+                    "frontmost": is_frontmost(pid),
                 }))
             }
             "press_key" => {
@@ -634,6 +639,15 @@ fn frontmost_pid() -> Option<i32> {
     NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .map(|app| app.processIdentifier())
+}
+
+/// 发事件那一刻目标是不是前台应用。
+///
+/// `mode: "background"` 的投递没有回执：事件进了目标的队列，成没成只有目标自己知道。
+/// 而 AppKit 应用对「非前台时收到的投递事件」处理得五花八门，所以「点下去没效果」
+/// 到底是投递方式不灵还是当时它不在前台，事后查不出来 —— 只能记录发的那一刻的状态。
+fn is_frontmost(pid: i32) -> bool {
+    frontmost_pid() == Some(pid)
 }
 
 /// 系统模式的前置：把目标应用提到前台，并等到它真的成了前台应用。
