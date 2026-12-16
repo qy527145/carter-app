@@ -431,6 +431,14 @@ async fn changing_max_elements_invalidates_the_diff_baseline() {
         .await
         .unwrap();
     assert_eq!(out["diff"], json!(false));
+    // 光有 `diff: false` 分不清「没变化」和「基线没法用」，原因要一并交出去。
+    assert!(
+        out["diff_reason"]
+            .as_str()
+            .unwrap()
+            .contains("遍历参数和上一代不同"),
+        "降级成全量时必须说明原因: {out}"
+    );
     assert_ne!(out["elements"][0]["id"], json!(old_id));
 
     let err = c
@@ -452,5 +460,6 @@ async fn first_diff_read_still_returns_the_full_tree() {
         .await
         .unwrap();
     assert_eq!(out["diff"], json!(false));
+    assert_eq!(out["diff_reason"], json!("还没有基线，这一代从头读"));
     assert_eq!(out["elements"].as_array().unwrap().len(), 3);
 }

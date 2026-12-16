@@ -331,10 +331,29 @@ impl Cua {
         //
         // 被字节预算截断的树不参与差分：尾部元素没进基线，下一次 diff 会把它们
         // 误报成新增、把丢掉的尾部误报成消失。
-        let reusable = if show_diff && omitted == 0 {
-            prev.filter(|p| p.can_diff(&elements, max_elements, max_depth))
+        //
+        // 降级成全量时把原因一并说出去。`show_diff: true` 却拿到一整棵树，光看
+        // `diff: false` 分不清是「没变化」还是「基线没法用」—— 实测模型会以为
+        // 这轮没变化，直接漏掉它刚做的那次操作。最常见的原因是两次读的
+        // `max_elements` 不同：默认值是 200，显式传过 600 之后不传就变回来了。
+        let (reusable, skip) = if !show_diff {
+            (None, None)
+        } else if omitted > 0 {
+            (
+                None,
+                Some("这一代的树被字节预算截断，截断的树不当基线".to_string()),
+            )
         } else {
-            None
+            match prev {
+                Some(p) if p.can_diff(&elements, max_elements, max_depth) => (Some(p), None),
+                Some(_) => (
+                    None,
+                    Some(format!(
+                        "遍历参数和上一代不同（这一代 max_elements={max_elements}、max_depth={max_depth}，两次必须一致），或元素结构变了"
+                    )),
+                ),
+                None => (None, Some("还没有基线，这一代从头读".to_string())),
+            }
         };
 
         let generation = match &reusable {
@@ -389,13 +408,20 @@ impl Cua {
                 "truncated": truncated,
                 "omitted": omitted,
             }),
-            None => json!({
-                "generation": generation,
-                "diff": false,
-                "elements": elements,
-                "truncated": truncated,
-                "omitted": omitted,
-            }),
+            None => {
+                let mut out = json!({
+                    "generation": generation,
+                    "diff": false,
+                    "elements": elements,
+                    "truncated": truncated,
+                    "omitted": omitted,
+                });
+                // 只在要过差分却没走成时才解释。没要差分时这是全量读取，不是降级。
+                if let Some(reason) = skip {
+                    out["diff_reason"] = Value::from(reason);
+                }
+                out
+            }
         })
     }
 }
