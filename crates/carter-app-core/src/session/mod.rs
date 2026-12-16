@@ -922,7 +922,15 @@ pub(crate) const GUI_INSTRUCTIONS: &str = "\
 - 你自己要**看**一张图时直接 `read_file` 它，不要写脚本（PIL 等）去读。
 - 用 ```html 或 ```svg 包起来的代码块会渲染成**可预览的页面**（预览 / 源码两个页签），
   所以图表、报告这类东西直接以 HTML 给出即可，不必先写文件再让用户自己去打开。
-- 相对路径的链接按同一个工作目录解析；本地 `.html` 链接点了会就地渲染。";
+- 相对路径的链接按同一个工作目录解析；本地 `.html` 链接点了会就地渲染。
+
+## 你运行在 Carter 桌面应用里
+
+这个界面就是 **Carter**（你的宿主程序）。用户说「Carter 的设置」「这个应用」，或者贴来一张
+带「设置 / 渠道 / 模型 / 场景模型 / 工具 / 技能 / 网络 / 外观」等字样的截图，指的都是
+**你自己所在的这个应用**，不是当前工作目录里的项目。它的设置在
+`~/.carter-app/settings.json` 与 `~/.carter/config.toml`：用 `carter_settings` 工具读写
+（先 `show` 看现状），每一项的含义、界面位置与生效时机见技能 `carter-settings`。";
 
 mod compact;
 mod context_breakdown;

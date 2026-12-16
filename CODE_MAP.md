@@ -74,6 +74,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `tools/multi_skill.rs` | 多根 `skill` 工具 |
 | `tools/cwd.rs` / `control.rs` / `record.rs` | 相对路径解析、按调用控制（实现 carter 的 `CommandControl`）、调用记录 |
 | `tools/schedule.rs` | 定时任务 |
+| `tools/settings.rs` | `carter_settings`：对话里读写本应用的 `settings.json` 与 `config.toml`（定点、带校验、密钥打码） |
 
 ### 配置与模型
 
@@ -101,6 +102,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `skills/scan.rs` | `Scan`：扫描根、并集、列表、读取。**符号链接按目录处理** |
 | `skills/edit.rs` | 启停（搬目录 / 忽略名单）、新建、删除 |
 | `skills/roots.rs` | 扫描路径管理与预设 |
+| `skills/host.rs` | 内置技能 `carter-settings`：启动时写进 `~/.carter/skills/`，教模型每个设置项的含义、界面位置与生效时机。**改正文要把 `VERSION` +1**，否则装好的旧版不更新 |
 | `connectors/mod.rs` | IM 连接器：厂商表、CLI / skill / 登录态三层探测、安装与登录 |
 | `connectors/bun.rs` | 包管理器选路：优先 bun，没有就下载一份，再没有退回 npm；国内源兜底 |
 

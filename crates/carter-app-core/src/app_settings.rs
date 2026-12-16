@@ -282,12 +282,177 @@ impl AppSettings {
         self.save_to(&Self::path())
     }
 
+    /// 原子写盘：先写同目录的临时文件再改名。
+    ///
+    /// 直接 `write` 的话，写到一半崩溃 / 断电会留下**半份 JSON**，而
+    /// [`Self::load_from`] 遇到解析失败是**静默回落默认值**的 —— 用户那边就是
+    /// 「所有设置忽然变回出厂状态」。临时文件与目标同目录，改名在同一个文件系统里
+    /// 是原子的，盘上要么是旧文件、要么是完整的新文件。
     pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("建目录失败：{e}"))?;
         }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(path, json).map_err(|e| format!("写 {} 失败：{e}", path.display()))
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json).map_err(|e| format!("写 {} 失败：{e}", tmp.display()))?;
+        std::fs::rename(&tmp, path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("写 {} 失败：{e}", path.display())
+        })
+    }
+
+    /// 只改给出的一部分键，其余原样保留；返回真正变了的键名（按给出顺序）。
+    ///
+    /// 这条路径是给**模型**用的（`carter_settings` 工具）。为什么不让它直接改文件：
+    ///
+    /// * [`Self::load_from`] 解析失败时回落默认值是静默的，一个手滑的 JSON 语法
+    ///   错误就会让用户所有设置「看起来被重置」，而模型那边只会说「改好了」。
+    /// * 手写整份 JSON 时漏掉一个键，`serde(default)` 会把它补成默认值 —— 同样是
+    ///   静默的。只合并顶层键、其余从盘上读到的现值出发，漏写不会发生。
+    /// * 类型错误（`"theme": true`）在对话框里没人会去核对，必须在这里挡住。
+    ///
+    /// 任何一步失败都**不碰原文件**：`self` 只在全部校验通过之后才被覆盖。
+    pub fn patch(&mut self, patch: serde_json::Value) -> Result<Vec<String>, String> {
+        let serde_json::Value::Object(given) = patch else {
+            return Err("patch 必须是一个 JSON 对象，例如 {\"theme\":\"light\"}".into());
+        };
+        let known = self.known_keys();
+        let mut unknown: Vec<&str> = given
+            .keys()
+            .filter(|k| !known.iter().any(|n| n == *k))
+            .map(String::as_str)
+            .collect();
+        if !unknown.is_empty() {
+            unknown.sort_unstable();
+            return Err(format!(
+                "不认识的设置项：{}。一次一小步，键名照 settings.json 里的写。",
+                unknown.join("、")
+            ));
+        }
+
+        let mut current = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        let map = current
+            .as_object_mut()
+            .ok_or_else(|| "设置本身不是 JSON 对象".to_string())?;
+        let mut changed = Vec::new();
+        for (key, value) in given {
+            if map.get(&key) == Some(&value) {
+                continue;
+            }
+            map.insert(key.clone(), value);
+            changed.push(key);
+        }
+        if changed.is_empty() {
+            return Ok(changed);
+        }
+
+        let next: Self =
+            serde_json::from_value(current).map_err(|e| format!("设置的取值不对：{e}"))?;
+        next.validate(&changed)?;
+        *self = next;
+        Ok(changed)
+    }
+
+    /// 把若干项恢复成默认值，返回真正变了的键名。
+    pub fn reset(&mut self, keys: &[String]) -> Result<Vec<String>, String> {
+        let defaults = serde_json::to_value(Self::default()).map_err(|e| e.to_string())?;
+        let known = self.known_keys();
+        let mut patch = serde_json::Map::new();
+        for key in keys {
+            if !known.iter().any(|n| n == key) {
+                return Err(format!("不认识的设置项：{key}"));
+            }
+            let value = defaults
+                .get(key)
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
+            patch.insert(key.clone(), value);
+        }
+        self.patch(serde_json::Value::Object(patch))
+    }
+
+    /// 当前这份设置认识哪些键 —— 由序列化自己给出，不手抄一份名单。
+    fn known_keys(&self) -> Vec<String> {
+        serde_json::to_value(Self::default())
+            .ok()
+            .and_then(|v| v.as_object().map(|m| m.keys().cloned().collect()))
+            .unwrap_or_default()
+    }
+
+    /// 语义校验：类型对了但值不合法（`"theme": "purple"`）同样要挡住。
+    ///
+    /// 只看**这一次改过**的键。整份设置一起校验的话，盘上某个旧字段取值不合法
+    /// （手改过、或来自更早的版本）会把「改主题」这种无关的请求也一起挡掉。
+    ///
+    /// 这一层只拒绝**运行期会出错的**取值。留空、留旧值都不拦 —— 设置文件允许
+    /// 「还没配」，只有拼错的枚举与格式不对的引用才是错误。
+    fn validate(&self, changed: &[String]) -> Result<(), String> {
+        use crate::proxy;
+        let touched = |key: &str| changed.iter().any(|c| c == key);
+        if touched("theme") {
+            one_of("theme", &self.theme, &["system", "light", "dark"])?;
+        }
+        if touched("locale") {
+            one_of("locale", &self.locale, &["zh", "en"])?;
+        }
+        if touched("conversation_mode") {
+            one_of(
+                "conversation_mode",
+                &self.conversation_mode,
+                &["detailed", "compact"],
+            )?;
+        }
+        if touched("proxy_mode") {
+            one_of(
+                "proxy_mode",
+                &self.proxy_mode,
+                &[proxy::SYSTEM, proxy::DIRECT, proxy::CUSTOM],
+            )?;
+        }
+        for key in ["stt_proxy_mode", "tool_proxy_mode", "decision_proxy_mode"] {
+            if !touched(key) {
+                continue;
+            }
+            let value = match key {
+                "stt_proxy_mode" => &self.stt_proxy_mode,
+                "tool_proxy_mode" => &self.tool_proxy_mode,
+                _ => &self.decision_proxy_mode,
+            };
+            one_of(
+                key,
+                value,
+                &[proxy::INHERIT, proxy::SYSTEM, proxy::DIRECT, proxy::CUSTOM],
+            )?;
+        }
+        if touched("stt_dialect") {
+            one_of("stt_dialect", &self.stt_dialect, &["openai", "deepseek"])?;
+        }
+        if touched("tts_voice") {
+            one_of("tts_voice", &self.tts_voice, &["stella", "tide"])?;
+        }
+        if touched("scene_models") {
+            for (scene, model) in &self.scene_models {
+                if crate::scene_models::Scene::from_id(scene).is_none() {
+                    return Err(format!(
+                        "`scene_models` 里没有 `{scene}` 这个场景（可用：{}）",
+                        crate::scene_models::Scene::ALL
+                            .iter()
+                            .map(|s| s.id())
+                            .collect::<Vec<_>>()
+                            .join("、")
+                    ));
+                }
+                if !model.trim().is_empty()
+                    && !matches!(model.as_str(), "@main" | "@fast")
+                    && !model.contains('/')
+                {
+                    return Err(format!(
+                        "`scene_models.{scene}` 要写 `渠道/模型`（如 `ws/sonnet`）、`@main` 或 `@fast`，现在是 `{model}`"
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// 某个工具是否启用。
@@ -409,6 +574,17 @@ impl AppSettings {
         }
         true
     }
+}
+
+/// 枚举型字段的取值检查。报错里直接列出可选值 —— 模型的下一步就是照它重写一遍。
+fn one_of(key: &str, value: &str, allowed: &[&str]) -> Result<(), String> {
+    if allowed.contains(&value) {
+        return Ok(());
+    }
+    Err(format!(
+        "`{key}` 只能是 {} 之一，现在是 `{value}`",
+        allowed.join(" / ")
+    ))
 }
 
 #[cfg(test)]
@@ -652,6 +828,94 @@ mod tests {
             "dark",
             "坏文件回落默认值，而不是 panic"
         );
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// 只改给出的键：其余原样留着。模型改一项设置时，别的东西一概不该动。
+    #[test]
+    fn a_patch_touches_only_the_given_keys() {
+        let mut s = AppSettings {
+            proxy_mode: crate::proxy::CUSTOM.into(),
+            proxy_url: "http://127.0.0.1:7897".into(),
+            tool_api_key: "sk-keep".into(),
+            ..Default::default()
+        };
+
+        let changed = s.patch(serde_json::json!({"theme": "light"})).unwrap();
+        assert_eq!(changed, vec!["theme".to_string()]);
+        assert_eq!(s.theme, "light");
+        assert_eq!(s.proxy_mode, crate::proxy::CUSTOM);
+        assert_eq!(s.proxy_url, "http://127.0.0.1:7897");
+        assert_eq!(s.tool_api_key, "sk-keep");
+    }
+
+    /// 键名拼错要报出来，而且整份设置原样不动。静默忽略会让模型以为改成功了。
+    #[test]
+    fn a_patch_with_an_unknown_key_is_rejected_and_changes_nothing() {
+        let mut s = AppSettings::default();
+        let err = s
+            .patch(serde_json::json!({"theme": "light", "tema": "x"}))
+            .unwrap_err();
+        assert!(err.contains("tema"), "{err}");
+        assert_eq!(s.theme, "dark", "失败时一个键都不该落地");
+    }
+
+    /// 类型错、枚举值拼错都要挡住：前者反序列化就失败，后者会一路写进盘里，
+    /// 再被前端当成未知值静默忽略。
+    #[test]
+    fn a_patch_of_the_wrong_type_or_value_is_rejected() {
+        let mut s = AppSettings::default();
+        assert!(
+            s.patch(serde_json::json!({"theme": 1}))
+                .unwrap_err()
+                .contains("取值")
+        );
+        let err = s.patch(serde_json::json!({"theme": "purple"})).unwrap_err();
+        assert!(err.contains("system"), "报错要列出可选值：{err}");
+        assert_eq!(s.theme, "dark");
+    }
+
+    /// 场景模型的取值要能对上是哪个场景、值是不是 `渠道/模型`。
+    #[test]
+    fn a_patch_of_scene_models_is_checked() {
+        let mut s = AppSettings::default();
+        assert!(
+            s.patch(serde_json::json!({"scene_models": {"nope": "@fast"}}))
+                .is_err()
+        );
+        assert!(
+            s.patch(serde_json::json!({"scene_models": {"title": "no-slash"}}))
+                .is_err()
+        );
+        s.patch(serde_json::json!({"scene_models": {"title": "ws/haiku"}}))
+            .unwrap();
+        assert_eq!(
+            s.scene_models.get("title").map(String::as_str),
+            Some("ws/haiku")
+        );
+    }
+
+    #[test]
+    fn reset_restores_one_key_to_its_default() {
+        let mut s = AppSettings::default();
+        s.patch(serde_json::json!({"theme": "light", "nickname": "徐侨"}))
+            .unwrap();
+
+        let changed = s.reset(&["theme".to_string()]).unwrap();
+        assert_eq!(changed, vec!["theme".to_string()]);
+        assert_eq!(s.theme, "dark");
+        assert_eq!(s.nickname, "徐侨", "没点名的键不受影响");
+        assert!(s.reset(&["nope".to_string()]).is_err());
+    }
+
+    /// 原子写的副产品：落完盘不该留下临时文件。
+    #[test]
+    fn save_leaves_no_temporary_file_behind() {
+        let path = tmp_path("atomic");
+        AppSettings::default().save_to(&path).unwrap();
+        assert!(path.is_file());
+        assert!(!path.with_extension("json.tmp").exists());
 
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

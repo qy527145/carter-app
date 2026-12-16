@@ -314,6 +314,13 @@ server_tools = ["web_search"]      # 可选：让模型自己联网搜索
 - **`schedule`** 用对话建定时任务（`create` / `list` / `update` / `delete` 四个动作）。
   时间是本机时间的字符串，模型不必自己做日期运算。与 `goal_update` 一样挂在子 agent
   快照之后 —— 子 agent 看不到它。
+- **`carter_settings`** 在对话里读写**本应用自己的**设置（`~/.carter-app/settings.json`
+  与 `~/.carter/config.toml`）：`show` / `set` / `reset` / `config_set` / `reload`。
+  `set` 只合并给出的键、校验类型与枚举值后原子写盘；`config_set` 按点分路径只改一个键，
+  注释与 `${ENV}` 字面量原样保留。`show` 里的密钥打码。配套的内置技能 `carter-settings`
+  （启动时装进 `~/.carter/skills/`，用户改过不覆盖）讲每一项的含义、界面位置与生效时机，
+  于是「把主题改浅色」或者贴一张设置页截图问「这里为什么灰着」都能在对话里解决。
+  只挂在主对话、侧边聊天与助理对话里；工单、值守、选题这类后台会话拿不到它。
 
 - **文件工具**（`read_file` / `write_file` / `edit_file` / `glob` / `grep`）包一层
   `CwdScoped`：把相对路径按**会话的**工作目录解析。carter 那五个工具直接

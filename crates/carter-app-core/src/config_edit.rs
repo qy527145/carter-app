@@ -538,6 +538,112 @@ fn apply(shell: &crate::shell::AppShell, doc: &DocumentMut) -> Result<(), String
     Ok(())
 }
 
+/// 写回一份调用方改过的文档（`carter_settings` 工具的 `config_set` 走这里）。
+///
+/// 与界面上那几个 `*_reload` 是**同一条路**：`write_and_reload` 会先校验、
+/// 失败时把原内容还原。定向写一个键不会碰别处的注释与 `${ENV}` 字面量 ——
+/// 前提是调用方走 [`set_raw_value`]，而不是自己拼新文本。
+pub fn apply_doc(shell: &crate::shell::AppShell, doc: &DocumentMut) -> Result<(), String> {
+    apply(shell, doc)
+}
+
+/// 磁盘上的 `config.toml` 被外部（模型用 `edit_file`、用户用编辑器）改过之后重读。
+///
+/// 只重读、不写：文件里已经是什么就是什么，读不回来（语法错）就报错并**保持**
+/// 内存里原来那份 —— 一份能用的配置不能被一次手滑换掉。这种情况下文件本身仍是
+/// 坏的，界面上会立刻显示错误，用户/模型照着改回来再调一次。
+pub fn reload_config(shell: &crate::shell::AppShell) -> Result<(), String> {
+    let config = carter::config::Config::load().map_err(|e| format!("配置读不回来：{e}"))?;
+    shell.config.store(std::sync::Arc::new(config));
+    crate::models_sync::spawn_for_models_sync(shell);
+    shell.emit(crate::protocol::AppEvent::ConfigChanged);
+    Ok(())
+}
+
+/// 按点分路径改一个键：`agent.model`、`providers.ws.base_url`、
+/// `mcp.servers.fs.enabled`……
+///
+/// 这是给模型用的**定点**写法：只碰这一个键，注释、缩进、`${ENV}` 字面量、
+/// 本应用还不认识的未来字段全部原样留下。整份重写会把 `api_key = "${KEY}"`
+/// 变成 `load()` 插值后的明文密钥（见模块头的说明），那条路不能走。
+///
+/// `json` 为 `null` = 删掉这个键（回落到默认值）。中间的表不存在时会建出来。
+pub fn set_raw_value(
+    doc: &mut DocumentMut,
+    dotted: &str,
+    json: serde_json::Value,
+) -> Result<(), String> {
+    let segs: Vec<&str> = dotted.split('.').filter(|s| !s.trim().is_empty()).collect();
+    if segs.is_empty() {
+        return Err("路径不能为空，例如 `agent.model`".into());
+    }
+    set_path_value(doc.as_table_mut(), &segs, json)
+}
+
+fn set_path_value(table: &mut Table, segs: &[&str], json: serde_json::Value) -> Result<(), String> {
+    let seg = segs[0].trim();
+    if segs.len() == 1 {
+        return match json {
+            // 删键而不是写空串：`key = ""` 在 carter 那边往往是个坏值，而
+            // `Option` 字段的「没配」就是键不存在。
+            serde_json::Value::Null => {
+                table.remove(seg);
+                Ok(())
+            }
+            v => {
+                let mut next = json_to_toml(v)?;
+                // 换值时把原来那一项的前后缀（`=` 两侧的空格、行尾注释）搬过来。
+                // 直接 insert 会用默认装饰，`model = "x"   # 默认模型` 的注释就没了。
+                if let Some(old) = table.get(seg).and_then(Item::as_value) {
+                    *next.decor_mut() = old.decor().clone();
+                }
+                table.insert(seg, Item::Value(next));
+                Ok(())
+            }
+        };
+    }
+    let item = table.entry(seg).or_insert(Item::Table(Table::new()));
+    // `[hooks]` 那种数组表（`[[hooks]]`）与内联表都不往里走：结构不一样，
+    // 硬写只会写出读不回来的东西。让调用方整段改或直接编辑文件。
+    let Some(next) = item.as_table_mut() else {
+        return Err(format!(
+            "`{seg}` 不是一个表段（可能是数组或普通值），不能按路径往里写"
+        ));
+    };
+    set_path_value(next, &segs[1..], json)
+}
+
+/// JSON → TOML 值。对象写成内联表（`env = { TOKEN = "x" }`），数组逐项转换。
+fn json_to_toml(v: serde_json::Value) -> Result<toml_edit::Value, String> {
+    Ok(match v {
+        serde_json::Value::Null => return Err("null 只能用来删键".into()),
+        serde_json::Value::Bool(b) => b.into(),
+        serde_json::Value::String(s) => s.into(),
+        serde_json::Value::Number(n) => match (n.as_i64(), n.as_f64()) {
+            (Some(i), _) => i.into(),
+            (None, Some(f)) => f.into(),
+            _ => return Err(format!("数字 {n} 超出范围")),
+        },
+        serde_json::Value::Array(items) => {
+            let mut arr = Array::new();
+            for item in items {
+                arr.push(json_to_toml(item)?);
+            }
+            toml_edit::Value::Array(arr)
+        }
+        serde_json::Value::Object(map) => {
+            let mut inline = InlineTable::new();
+            for (k, item) in map {
+                if item.is_null() {
+                    continue;
+                }
+                inline.insert(&k, json_to_toml(item)?);
+            }
+            toml_edit::Value::InlineTable(inline)
+        }
+    })
+}
+
 /// 保存一个渠道并热重载。返回写回后的原始详情。
 pub fn save_provider_reload(
     shell: &crate::shell::AppShell,
@@ -1602,6 +1708,78 @@ whatever = true
         save_provider(&mut doc, &draft).unwrap();
         let p = parse_provider_proxies(&doc.to_string());
         assert_eq!(p.get("a").map(|p| p.url.as_str()), Some("127.0.0.1:7897"));
+    }
+
+    /// 按点分路径改一个键：只动那一行，注释与 `${ENV}` 字面量原样留着。
+    #[test]
+    fn set_raw_value_touches_only_that_key() {
+        let mut d = doc();
+        set_raw_value(&mut d, "agent.model", serde_json::json!("proxy/sonnet")).unwrap();
+        let out = d.to_string();
+        assert!(out.contains(r#"model = "proxy/sonnet""#), "{out}");
+        // 定点改只换值：同一行的注释不能丢。
+        assert!(out.contains("# 默认模型"), "{out}");
+        // 渠道里的 `${ENV}` 是字面量，不能被展开成明文。
+        assert!(out.contains(r#"api_key = "${ANTHROPIC_API_KEY}""#), "{out}");
+    }
+
+    /// 中间的表不存在时建出来；`null` 是删键，不是写空值。
+    #[test]
+    fn set_raw_value_creates_and_deletes() {
+        let mut d = doc();
+        set_raw_value(
+            &mut d,
+            "providers.ws.models.haiku.meta",
+            serde_json::json!("anthropic/claude-haiku-4-5"),
+        )
+        .unwrap();
+        let out = d.to_string();
+        assert!(out.contains("[providers.ws.models.haiku]"), "{out}");
+        assert!(
+            out.contains(r#"meta = "anthropic/claude-haiku-4-5""#),
+            "{out}"
+        );
+
+        set_raw_value(&mut d, "providers.ws.models.haiku", serde_json::Value::Null).unwrap();
+        let out = d.to_string();
+        assert!(!out.contains("haiku"), "{out}");
+    }
+
+    /// 各种 JSON 值都写得进去：布尔、数字、数组、对象（内联表）。
+    #[test]
+    fn set_raw_value_writes_each_json_type() {
+        let mut d = doc();
+        set_raw_value(&mut d, "agent.compact_enabled", serde_json::json!(false)).unwrap();
+        set_raw_value(&mut d, "agent.max_output_tokens", serde_json::json!(64_000)).unwrap();
+        set_raw_value(
+            &mut d,
+            "providers.ws.server_tools",
+            serde_json::json!(["web_search"]),
+        )
+        .unwrap();
+        set_raw_value(
+            &mut d,
+            "mcp.servers.fs.env",
+            serde_json::json!({ "TOKEN": "x" }),
+        )
+        .unwrap();
+        let out = d.to_string();
+        assert!(out.contains("compact_enabled = false"), "{out}");
+        assert!(out.contains("max_output_tokens = 64000"), "{out}");
+        assert!(out.contains(r#"server_tools = ["web_search"]"#), "{out}");
+        assert!(out.contains("TOKEN"), "{out}");
+    }
+
+    /// 往标量里按路径走要报错，而不是写出读不回来的东西。
+    #[test]
+    fn set_raw_value_refuses_to_walk_into_a_scalar() {
+        let mut d = doc();
+        let err = set_raw_value(&mut d, "agent.model.deeper", serde_json::json!(1)).unwrap_err();
+        assert!(err.contains("model"), "{err}");
+        assert!(
+            d.to_string().contains(r#"model = "ws/sonnet""#),
+            "拒绝时原值不动"
+        );
     }
 
     // 测试辅助：不落盘的 provider_detail。

@@ -198,6 +198,11 @@ export type AppEvent =
   | { type: "session"; session_id: string; event: SessionEvent }
   /** `~/.carter/config.toml` 被改过并已热重载，各设置页据此重拉数据。 */
   | { type: "config_changed" }
+  /**
+   * `~/.carter-app/settings.json` 被改过（模型通过 `carter_settings` 工具，或用户手改
+   * 之后调了 reload）。界面要重拉应用信息 —— 主题、语言、工具开关都跟着它变。
+   */
+  | { type: "settings_changed" }
   | {
       /** 定时任务触发了：新开了一条会话。界面只刷新列表，不切过去。 */
       type: "schedule_fired";

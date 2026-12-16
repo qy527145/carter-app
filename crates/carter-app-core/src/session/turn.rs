@@ -375,6 +375,8 @@ impl Runner {
             crate::assistant::runtime::ticket_for_session(&self.ctx.shell, &self.ctx.handle);
         // 助理对话同样可能没人在看（汇报推起来的那一轮）：表单没人答，这一轮卡住，
         // 后面的汇报就全堵在队列里。要问什么直接写在回复里。
+        // 这条会话能不能改宿主设置（`carter_settings`）。见下面 `host` 字段的说明。
+        let can_touch_host = !is_supervisor && !is_push && ticket.is_none();
         let bare = build_tools(
             ToolBuildArgs {
                 provider: self.ctx.provider.clone(),
@@ -445,6 +447,10 @@ impl Runner {
                 // `save_memory` 写进统一的长期记忆：与建议条、assistant_memory、工单复盘
                 // 共用一张表，所有会话按 cwd 过滤后都读得到。
                 memory: Some(self.ctx.shell.assistant.clone()),
+                // 宿主设置只能在**人在场**的对话里改：值守与选题是后台跑的一轮，
+                // 工单执行会话读的是外部事件的文字 —— 它们顺手改掉全局设置，
+                // 用户下次开应用发现主题、代理、工具开关全变了，且不知道是谁改的。
+                host: can_touch_host.then(|| self.ctx.shell.clone()),
             },
             &self.ctx.settings,
         );

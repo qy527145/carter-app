@@ -161,6 +161,19 @@ export function useAppEvents() {
           .catch(() => {});
         return;
       }
+      if (payload.type === "settings_changed") {
+        // 应用自己的设置（`settings.json`）被改过 —— 模型在对话里改的，或用户手改
+        // 文件后调了 reload。重拉应用信息：`setAppInfo` 会把 settings 一起换掉，
+        // 主题、语言、工具开关随之刷新。
+        void appInfo()
+          .then((info) => useStore.getState().setAppInfo(info))
+          .catch(() => {});
+        // 工具清单与技能扫描也读这份设置（`disabled_tools` / `skill_roots`），
+        // 它们走 `useAsync`、只跟着 `configNonce` 重拉 —— 不 bump 的话这两页会
+        // 停在一份过期的列表上，而 store 里的开关状态已经变了。
+        useStore.getState().bumpConfig();
+        return;
+      }
       if (payload.type === "schedule_fired") {
         // 定时任务开了一条新对话。**不切过去** —— 用户可能正在读别的对话，
         // 被强行拽走只会让人莫名。只刷新侧栏，让它出现在列表里。

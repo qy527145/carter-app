@@ -105,6 +105,25 @@ pub(crate) fn list_tools(shell: State<'_, Arc<AppShell>>, cwd: Option<String>) -
         });
     }
 
+    // 宿主设置（`carter_settings`）：在对话里读写本应用自己的两个配置文件。
+    // 展示的这份只需要外壳来取路径与配置快照，不会真的执行。
+    {
+        use carter::tools::Tool as _;
+        let t = carter_app_core::tools::settings::SettingsTool::new((*shell).clone());
+        rows.push(ToolRow {
+            enabled: settings.tool_enabled(t.name()),
+            toggleable: true,
+            note: Some(
+                "读写 ~/.carter-app/settings.json 与 ~/.carter/config.toml。\
+                 只在主对话 / 侧边聊天里挂上 —— 后台跑的会话不给"
+                    .into(),
+            ),
+            name: t.name().to_string(),
+            description: t.description().to_string(),
+            parameters: t.parameters(),
+        });
+    }
+
     // ask_user_question 的 schema 来自 carter（给一个没人读的通道即可）。
     {
         use carter::tools::Tool as _;

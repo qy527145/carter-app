@@ -32,7 +32,15 @@ import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 
-function ToolItem({ t, onToggle }: { t: ToolRow; onToggle: (v: boolean) => void }) {
+function ToolItem({
+  t,
+  enabled,
+  onToggle,
+}: {
+  t: ToolRow;
+  enabled: boolean;
+  onToggle: (v: boolean) => void;
+}) {
   const tr = useT();
   const [open, setOpen] = useState(false);
   return (
@@ -42,7 +50,7 @@ function ToolItem({ t, onToggle }: { t: ToolRow; onToggle: (v: boolean) => void 
         {t.note && <span className="text-[10px] text-dim">{t.note}</span>}
         <span className="ml-auto">
           {t.toggleable ? (
-            <Switch checked={t.enabled} onChange={onToggle} label={t.name} />
+            <Switch checked={enabled} onChange={onToggle} label={t.name} />
           ) : (
             <span className="text-[10px] text-dim">{tr("tools.alwaysOn")}</span>
           )}
@@ -345,7 +353,15 @@ export function ToolsPage() {
           {(tools: ToolRow[]) => (
             <>
               {tools.map((t) => (
-                <ToolItem key={t.name} t={t} onToggle={(v) => void toggle(t.name, v)} />
+                <ToolItem
+                  key={t.name}
+                  t={t}
+                  // 开关状态以**设置**为准，而不是 `list_tools` 返回的那一份：
+                  // 模型可以在对话里用 `carter_settings` 关掉某个工具，那时后端只广播
+                  // `settings_changed`（列表不会重拉），照 `t.enabled` 画就会一直显示旧状态。
+                  enabled={!off.includes(t.name)}
+                  onToggle={(v) => void toggle(t.name, v)}
+                />
               ))}
             </>
           )}

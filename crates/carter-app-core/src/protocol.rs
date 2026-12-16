@@ -174,6 +174,13 @@ pub enum AppEvent {
     /// 各设置页据此重拉数据 —— 改完渠道后「模型」页上的列表必须跟着变，
     /// 否则用户会看到一份自相矛盾的界面。
     ConfigChanged,
+    /// `~/.carter-app/settings.json`（应用自己的界面设置）被改过。
+    ///
+    /// 生产者是 `carter_settings` 工具与它的 reload：模型在对话里改了主题、语言、
+    /// 工具开关之后，界面必须立刻跟上，否则用户看到的是「它说改好了，界面没变」。
+    /// 与 [`Self::ConfigChanged`] 分开：这个文件 carter CLI 不认，渠道 / 模型
+    /// 列表也与它无关，没有理由让它带着几个设置页一起重拉。
+    SettingsChanged,
     /// 与具体会话无关的失败（命令层出错等）。
     Error { message: String },
     /// 定时任务触发了。

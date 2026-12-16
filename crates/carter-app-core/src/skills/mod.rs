@@ -68,6 +68,7 @@ pub enum RootKind {
 }
 
 mod edit;
+mod host;
 mod roots;
 mod scan;
 
@@ -80,5 +81,7 @@ use scan::*;
 
 // 对外 API：调用方仍然只认 `skills::xxx`。
 pub use edit::{SkillDraft, delete, save, set_enabled};
+pub use host::install as install_host_skill;
+pub use host::skill_path as host_skill_path;
 pub use roots::{SkillPreset, SkillRootRow, add_root, presets, remove_root, roots};
 pub use scan::{Scan, SkillRow, find_body, list, project_roots, read, union_metas};

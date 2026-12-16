@@ -268,6 +268,14 @@ pub fn run() {
             }
             // 配置里有 API Key：老版本留下的 0644 权限顺手收紧到 0600。
             carter_app_core::config_edit::secure_existing();
+            // 内置技能 `carter-settings`：教模型把用户口述 / 截图里的设置诉求落到
+            // `~/.carter-app/settings.json` 与 `~/.carter/config.toml`。装进用户级
+            // 技能根，任意项目的会话都看得到；用户改过的那一份不覆盖。
+            match carter_app_core::skills::install_host_skill() {
+                Ok(Some(name)) => tracing::info!(skill = %name, "已写入内置技能"),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, "写入内置技能失败"),
+            }
             // 配置在启动时读一次。之后每次界面写回都会热重载（`apply_config`）。
             let config = carter::config::Config::load()?;
             let shell = AppShell::new(config);

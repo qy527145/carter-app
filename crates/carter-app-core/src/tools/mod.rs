@@ -58,6 +58,7 @@ pub mod peer;
 pub mod record;
 pub mod remember;
 pub mod schedule;
+pub mod settings;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -156,6 +157,12 @@ pub struct ToolBuildArgs {
     /// 统一长期记忆。给了就把 carter 的 `save_memory`（写 `CARTER.md`）换成本应用
     /// 那一份（写 `assistant.json`），让模型自己记的和对话里确认的是同一张表。
     pub memory: Option<Arc<crate::assistant::AssistantStore>>,
+    /// 本应用的外壳。给了就挂 `carter_settings`：读写 `~/.carter-app/settings.json`
+    /// 与 `~/.carter/config.toml`（见 [`settings`]）。
+    ///
+    /// 只给**交互式**对话（主对话、侧边聊天）。后台跑着的工单 / 值守 / 选题不给：
+    /// 用户不在场时，一条外部事件触发的会话不该顺手改掉整台机器的配置。
+    pub host: Option<Arc<crate::shell::AppShell>>,
 }
 
 /// 常驻助理某张工单的执行会话的上下文。
@@ -359,6 +366,7 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
         push: push_session,
         peers,
         memory,
+        host,
     } = args;
 
     let seq = Arc::new(AtomicU64::new(0));
@@ -418,6 +426,14 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
             &mut tools,
         );
         push(Arc::new(AssistantRecallTool::new(store)), &mut tools);
+        // 宿主设置：用户「只跟助理打交道」，改主题、换代理也该能在这里说一句就办。
+        // 汇报推起来的那一轮不会走到这里（`turn_tools` 提前返回、只给一个只读工具），
+        // 所以外部事件的文字改不到它。
+        if let Some(host) = host.clone()
+            && settings.tool_enabled("carter_settings")
+        {
+            push(Arc::new(settings::SettingsTool::new(host)), &mut tools);
+        }
         // 与工单通信：给工单补话（`to="#3"`）、看它做到哪了。不给 `list_sessions` ——
         // 工单一览已经在系统提示的「现状」里，别的会话也不是助理该联系的。
         for kind in [peer::Kind::Send, peer::Kind::Read] {
@@ -561,6 +577,15 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
     }
 
     push(Arc::new(GoalUpdateTool::new(goal_signal)), &mut tools);
+
+    // 宿主自己的设置（`~/.carter-app/settings.json` + `~/.carter/config.toml`）。
+    // 同样挂在**快照之后**：子 agent 各自改全局设置，等于几只手同时改同一台机器
+    // 的配置，而改完谁也说不清最后一份是谁写的。用户在对话里说一句由主对话落地。
+    if let Some(shell) = host
+        && settings.tool_enabled("carter_settings")
+    {
+        push(Arc::new(settings::SettingsTool::new(shell)), &mut tools);
+    }
 
     // 定时任务。挂在**快照之后**：子 agent 各自建定时任务会造出一堆重复的，
     // 与 `goal_update` 同一个理由。
