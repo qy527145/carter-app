@@ -27,7 +27,7 @@
 
 import { CircleCheck, TriangleAlert, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { ProxyPicker } from "../../components/ProxyPicker";
+import { ProxyEffective, ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input, Switch } from "../../components/ui/Input";
 import { Banner, ConfirmDialog, Modal } from "../../components/ui/Panel";
@@ -45,14 +45,13 @@ import {
   type ProxyMode,
   recommendedCatalogModels,
   saveProvider,
-  systemProxy,
 } from "../../lib/api";
 import { useT } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { PROTOCOLS, presetFor, UNKNOWN_PROTOCOL_HINT } from "../../lib/protocols";
-import { effectiveProxyLabel } from "../../lib/proxyUi";
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
+import { useSystemProxy } from "../../lib/useSystemProxy";
 import { useStore } from "../../store";
 import { useCatalog } from "./CatalogPicker";
 import { CatalogDialog, UpstreamFetchDialog } from "./ModelPickers";
@@ -95,7 +94,7 @@ export function ProviderEditor({
   const [maxUses, setMaxUses] = useState("");
   const [models, setModels] = useState<ModelState[]>([blankModel()]);
   /** 系统里检测到的代理，用来把「跟随系统代理」写成实际地址。 */
-  const [detected, setDetected] = useState<string | null>(null);
+  const detected = useSystemProxy();
   const [customTool, setCustomTool] = useState("");
 
   const [unsupported, setUnsupported] = useState<string[]>([]);
@@ -110,16 +109,6 @@ export function ProviderEditor({
 
   const templates = useAsync(listProviderTemplates, []);
   const appProxy = useStore((s) => s.settings);
-
-  useEffect(() => {
-    let alive = true;
-    systemProxy()
-      .then((p) => alive && setDetected(p))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // 编辑时拉原始配置回填。
   useEffect(() => {
@@ -538,23 +527,16 @@ export function ProviderEditor({
             setProxyUrl(url);
           }}
         />
-        <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
-          <span className="text-dim/80">{t("proxy.effective")}</span>
-          <span className="truncate text-ink/80">
-            {effectiveProxyLabel(
-              {
-                mode: proxyMode,
-                url: proxyUrl,
-                inherited: {
-                  mode: appProxy?.proxy_mode ?? "system",
-                  url: appProxy?.proxy_url ?? "",
-                },
-                systemProxy: detected,
-              },
-              t,
-            )}
-          </span>
-        </div>
+        <ProxyEffective
+          mode={proxyMode}
+          url={proxyUrl}
+          inherited={{
+            mode: appProxy?.proxy_mode ?? "system",
+            url: appProxy?.proxy_url ?? "",
+          }}
+          systemProxy={detected}
+          className="mt-1.5"
+        />
       </Field>
 
       <Field

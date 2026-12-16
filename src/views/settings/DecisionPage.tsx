@@ -14,8 +14,8 @@
 // 地址 / 密钥上时，先让他看见请求打到哪、服务回了什么。
 
 import { Gavel, Loader2, Mic, Sparkles } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
-import { ProxyPicker } from "../../components/ProxyPicker";
+import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { ProxyEffective, ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input } from "../../components/ui/Input";
 import { Badge, Banner, Card, Section } from "../../components/ui/Panel";
@@ -30,7 +30,6 @@ import {
   SCENE_MAIN,
   saveAssistantSettings,
   setAppSettings,
-  systemProxy,
   testDecisionModel,
 } from "../../lib/api";
 import {
@@ -43,9 +42,9 @@ import {
 } from "../../lib/decisionEngine";
 import { useT } from "../../lib/i18n";
 import { displayName, useModelCatalog } from "../../lib/modelLabel";
-import { effectiveProxyLabel } from "../../lib/proxyUi";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
+import { useSystemProxy } from "../../lib/useSystemProxy";
 import { useStore } from "../../store";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 import { useSettingsNav } from "./nav";
@@ -97,17 +96,7 @@ function Body({ initial }: { initial: AssistantSettings }) {
   // 判定接口自己的代理；默认跟随「设置 → 网络」。
   const [proxyMode, setProxyMode] = useState<ProxyMode>(app?.decision_proxy_mode ?? "inherit");
   const [proxyUrl, setProxyUrl] = useState(app?.decision_proxy_url ?? "");
-  const [detected, setDetected] = useState<string | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    systemProxy()
-      .then((p) => alive && setDetected(p))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const detected = useSystemProxy();
 
   if (!app) return null;
 
@@ -387,20 +376,13 @@ function Body({ initial }: { initial: AssistantSettings }) {
                 setProxyUrl(url);
               }}
             />
-            <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
-              <span className="text-dim/80">{t("proxy.effective")}</span>
-              <span className="truncate text-ink/80">
-                {effectiveProxyLabel(
-                  {
-                    mode: proxyMode,
-                    url: proxyUrl,
-                    inherited: { mode: app.proxy_mode, url: app.proxy_url },
-                    systemProxy: detected,
-                  },
-                  t,
-                )}
-              </span>
-            </div>
+            <ProxyEffective
+              mode={proxyMode}
+              url={proxyUrl}
+              inherited={{ mode: app.proxy_mode, url: app.proxy_url }}
+              systemProxy={detected}
+              className="mt-1.5"
+            />
           </Field>
 
           <div className="flex flex-wrap items-center gap-2">

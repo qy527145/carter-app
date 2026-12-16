@@ -18,6 +18,7 @@
 
 import type { ProxyMode } from "../lib/api";
 import { useT } from "../lib/i18n";
+import { effectiveProxyLabel } from "../lib/proxyUi";
 import { Input, Segmented } from "./ui/Input";
 
 export function ProxyPicker({
@@ -65,6 +66,9 @@ export function ProxyPicker({
             placeholder={placeholder}
             spellCheck={false}
             autoComplete="off"
+            // 选择器本身是一组 radio，地址框是单独一个输入；给它一个名字，
+            // 读屏时才知道这栏填的是什么。
+            aria-label={t("proxy.urlLabel")}
             onChange={(e) => onChange({ mode, url: e.target.value })}
             onBlur={(e) => onCommit?.({ mode: "custom", url: e.target.value })}
             className="text-xs"
@@ -74,6 +78,36 @@ export function ProxyPicker({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * 「实际生效：…」那一行。
+ *
+ * 四个页面都要它，且这句话必须**处处一致** —— 各写一份，改文案时漏掉一处，
+ * 用户就会在两个页面上看到两种说法，然后开始怀疑到底哪个是真的。
+ */
+export function ProxyEffective({
+  mode,
+  url,
+  inherited,
+  systemProxy,
+  className = "",
+}: {
+  mode: ProxyMode;
+  url: string;
+  inherited: { mode: ProxyMode; url: string };
+  systemProxy: string | null;
+  className?: string;
+}) {
+  const t = useT();
+  return (
+    <div className={`flex items-center gap-1 text-[11px] text-dim ${className}`}>
+      <span className="shrink-0 text-dim/80">{t("proxy.effective")}</span>
+      <span className="truncate text-ink/80">
+        {effectiveProxyLabel({ mode, url, inherited, systemProxy }, t)}
+      </span>
     </div>
   );
 }

@@ -25,8 +25,8 @@
 
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AudioLines, Check, FileText, KeyRound, Loader2, Mic, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { ProxyPicker } from "../../components/ProxyPicker";
+import { useRef, useState } from "react";
+import { ProxyEffective, ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input, Segmented, Switch } from "../../components/ui/Input";
 import { Badge, Banner, Card, Section } from "../../components/ui/Panel";
@@ -36,14 +36,13 @@ import {
   type ProxyMode,
   type SttTestOutcome,
   setAppSettings,
-  systemProxy,
   type TtsTestOutcome,
   testStt,
   testTts,
 } from "../../lib/api";
 import { tNow, useT } from "../../lib/i18n";
-import { effectiveProxyLabel } from "../../lib/proxyUi";
 import { toastError, toastOk } from "../../lib/toast";
+import { useSystemProxy } from "../../lib/useSystemProxy";
 import { sttEndpoint, toolsEndpoint } from "../../lib/voice";
 import { useStore } from "../../store";
 import { PageIntro, PageTitle } from "./AsyncBody";
@@ -98,18 +97,8 @@ export function VoicePage() {
     settings?.stt_proxy_mode ?? "inherit",
   );
   const [sttProxyUrl, setSttProxyUrl] = useState(settings?.stt_proxy_url ?? "");
-  const [detected, setDetected] = useState<string | null>(null);
-
   // 系统里检测到的代理：把「跟随系统代理」写成实际地址。
-  useEffect(() => {
-    let alive = true;
-    systemProxy()
-      .then((p) => alive && setDetected(p))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const detected = useSystemProxy();
 
   // 文档识别：试识别一份文件
   const [ocrBusy, setOcrBusy] = useState(false);
@@ -131,17 +120,8 @@ export function VoicePage() {
     sttProxyMode !== settings.stt_proxy_mode ||
     sttProxyUrl.trim() !== settings.stt_proxy_url;
 
-  /** 「这个接口实际会走什么代理」—— 与本页两个代理框共用一份判断。 */
-  const proxyLabel = (mode: ProxyMode, url: string) =>
-    effectiveProxyLabel(
-      {
-        mode,
-        url,
-        inherited: { mode: settings.proxy_mode, url: settings.proxy_url },
-        systemProxy: detected,
-      },
-      t,
-    );
+  /** 本页两个代理框共同的上一层（应用默认）。 */
+  const inheritedProxy = { mode: settings.proxy_mode, url: settings.proxy_url };
 
   const patch = async (next: Record<string, unknown>, ok: string) => {
     const merged = { ...settings, ...next };
@@ -328,12 +308,13 @@ export function VoicePage() {
                 setToolProxyUrl(url);
               }}
             />
-            <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
-              <span className="text-dim/80">{t("proxy.effective")}</span>
-              <span className="truncate text-ink/80">
-                {proxyLabel(toolProxyMode, toolProxyUrl)}
-              </span>
-            </div>
+            <ProxyEffective
+              mode={toolProxyMode}
+              url={toolProxyUrl}
+              inherited={inheritedProxy}
+              systemProxy={detected}
+              className="mt-1.5"
+            />
           </Field>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -452,9 +433,13 @@ export function VoicePage() {
             </div>
             {/* 这条线用的是工具接口那一份代理：把实际会走的说出来，省得在这里
                 找不到代理设置又去翻别的页。 */}
-            <div className="mt-1.5 text-[11px] text-dim">
-              {t("proxy.effective")} {proxyLabel(toolProxyMode, toolProxyUrl)}
-            </div>
+            <ProxyEffective
+              mode={toolProxyMode}
+              url={toolProxyUrl}
+              inherited={inheritedProxy}
+              systemProxy={detected}
+              className="mt-1.5"
+            />
             {!ready && (
               <Banner
                 kind="warn"
@@ -519,12 +504,13 @@ export function VoicePage() {
                   setSttProxyUrl(url);
                 }}
               />
-              <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
-                <span className="text-dim/80">{t("proxy.effective")}</span>
-                <span className="truncate text-ink/80">
-                  {proxyLabel(sttProxyMode, sttProxyUrl)}
-                </span>
-              </div>
+              <ProxyEffective
+                mode={sttProxyMode}
+                url={sttProxyUrl}
+                inherited={inheritedProxy}
+                systemProxy={detected}
+                className="mt-1.5"
+              />
             </Field>
 
             <div className="flex flex-wrap items-center gap-2">

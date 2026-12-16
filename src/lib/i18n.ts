@@ -2141,6 +2141,7 @@ const DICT: Record<string, readonly [string, string]> = {
   "proxy.system": ["跟随系统代理", "System proxy"],
   "proxy.direct": ["直连", "Direct"],
   "proxy.custom": ["指定代理", "Custom proxy"],
+  "proxy.urlLabel": ["代理地址", "Proxy address"],
   "proxy.urlHint": [
     "支持 http:// 与 socks5://；省略协议按 http:// 处理。",
     "http:// and socks5:// are supported; the scheme defaults to http://.",

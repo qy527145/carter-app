@@ -21,14 +21,13 @@
 // 才是用户配置一个渠道时会看的地方。
 
 import { Globe, Info } from "lucide-react";
-import { useEffect, useState } from "react";
-import { ProxyPicker } from "../../components/ProxyPicker";
+import { ProxyEffective, ProxyPicker } from "../../components/ProxyPicker";
 import { Switch } from "../../components/ui/Input";
 import { Card, Section } from "../../components/ui/Panel";
-import { type AppSettings, type ProxyMode, setAppSettings, systemProxy } from "../../lib/api";
+import { type AppSettings, type ProxyMode, setAppSettings } from "../../lib/api";
 import { useT } from "../../lib/i18n";
-import { effectiveProxyLabel } from "../../lib/proxyUi";
 import { toastError } from "../../lib/toast";
+import { useSystemProxy } from "../../lib/useSystemProxy";
 import { useStore } from "../../store";
 import { PageIntro, PageTitle } from "./AsyncBody";
 
@@ -52,18 +51,18 @@ function ProxyRow({
   onChange: (next: { mode: ProxyMode; url: string }) => void;
   onCommit: (next: { mode: ProxyMode; url: string }) => void;
 }) {
-  const t = useT();
   return (
     <div className="border-t border-edge pt-3 first:border-0 first:pt-0">
       <div className="text-sm text-ink">{title}</div>
       <div className="mt-0.5 mb-2 text-[11px] leading-relaxed text-dim">{hint}</div>
       <ProxyPicker mode={mode} url={url} onChange={onChange} onCommit={onCommit} />
-      <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
-        <span className="text-dim/80">{t("proxy.effective")}</span>
-        <span className="truncate text-ink/80">
-          {effectiveProxyLabel({ mode, url, inherited, systemProxy: detected }, t)}
-        </span>
-      </div>
+      <ProxyEffective
+        mode={mode}
+        url={url}
+        inherited={inherited}
+        systemProxy={detected}
+        className="mt-1.5"
+      />
     </div>
   );
 }
@@ -72,18 +71,8 @@ export function NetworkPage() {
   const t = useT();
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
-  const [detected, setDetected] = useState<string | null>(null);
-
-  // 系统里到底配了什么：只在打开这一页时问一次。改系统设置后重开页面即可。
-  useEffect(() => {
-    let alive = true;
-    systemProxy()
-      .then((p) => alive && setDetected(p))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // 系统里到底配了什么：只问一次，改系统设置后重开页面即可。
+  const detected = useSystemProxy();
 
   if (!settings) return null;
 
@@ -117,20 +106,13 @@ export function NetworkPage() {
               save({ proxy_mode: mode as AppSettings["proxy_mode"], proxy_url: url })
             }
           />
-          <div className="mt-2 flex items-center gap-1 text-[11px] text-dim">
-            <span className="text-dim/80">{t("proxy.effective")}</span>
-            <span className="truncate text-ink/80">
-              {effectiveProxyLabel(
-                {
-                  mode: settings.proxy_mode,
-                  url: settings.proxy_url,
-                  inherited,
-                  systemProxy: detected,
-                },
-                t,
-              )}
-            </span>
-          </div>
+          <ProxyEffective
+            mode={settings.proxy_mode}
+            url={settings.proxy_url}
+            inherited={inherited}
+            systemProxy={detected}
+            className="mt-2"
+          />
           <div className="mt-3 border-t border-edge pt-3 text-[11px] leading-relaxed text-dim">
             {t("network.defaultHint")}
           </div>
