@@ -19,6 +19,16 @@ export type ConversationMode = "detailed" | "compact";
 /** `~/.carter-app/settings.json`。**carter CLI 不读它。** */
 export type QuickAction = { title: string; prompt: string };
 
+/**
+ * 代理模式。
+ *
+ * - `inherit`：跟随应用默认（只有渠道 / 各外部接口能选）
+ * - `system`：跟随系统代理（macOS / Windows 读系统设置，各平台都读环境变量）
+ * - `direct`：直连，连系统代理也不看
+ * - `custom`：用下面填的地址
+ */
+export type ProxyMode = "inherit" | "system" | "direct" | "custom";
+
 export type AppSettings = {
   theme: ThemePref;
   /** 界面语言：`zh`（默认）| `en`。只影响本应用文案，不动会话内容。 */
@@ -69,8 +79,22 @@ export type AppSettings = {
   nickname: string;
   /** 从 GitHub 下载（连接器安装、更新）时允许走加速站。 */
   github_accel: boolean;
-  /** 显式代理，如 `http://127.0.0.1:7897`。空 = 直连。 */
-  http_proxy: string;
+  /**
+   * 应用默认代理。渠道、语音、朗读与文档识别、判定都可以各自覆盖，
+   * 没单独设置时跟随它。默认 `system` —— 系统里配了代理的人装完就能用。
+   */
+  proxy_mode: Exclude<ProxyMode, "inherit">;
+  /** 指定代理的地址（`proxy_mode = "custom"` 时）。省略协议按 `http://` 处理。 */
+  proxy_url: string;
+  /** 语音转写（OpenAI 兼容那条线）自己的代理。默认跟随应用默认。 */
+  stt_proxy_mode: ProxyMode;
+  stt_proxy_url: string;
+  /** 工具接口（朗读 / 文档识别 / DeepSeek 转写）的代理。 */
+  tool_proxy_mode: ProxyMode;
+  tool_proxy_url: string;
+  /** Jev 工单判定的代理。 */
+  decision_proxy_mode: ProxyMode;
+  decision_proxy_url: string;
   /** models.dev 的额外源，一行一个完整 URL，排在内置源之后试。 */
   model_sources: string;
   /** 启动后自动检查新版本。关掉只剩「关于」页的手动入口。 */
@@ -159,6 +183,16 @@ export function appInfo(): Promise<AppInfo> {
 
 export function setAppSettings(settings: AppSettings): Promise<void> {
   return invoke<void>("set_app_settings", { settings });
+}
+
+/**
+ * 系统当前检测到的代理地址（`http://127.0.0.1:7897`）。没设置时是 `null`。
+ *
+ * 「跟随系统代理」实际会连到哪里，在界面上要说清楚 —— 否则用户看到「跟随系统」
+ * 却不知道为什么还是不通，只能去翻系统设置。
+ */
+export function systemProxy(): Promise<string | null> {
+  return invoke<string | null>("system_proxy");
 }
 
 /**

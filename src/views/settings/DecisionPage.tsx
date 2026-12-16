@@ -14,7 +14,8 @@
 // 地址 / 密钥上时，先让他看见请求打到哪、服务回了什么。
 
 import { Gavel, Loader2, Mic, Sparkles } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import { effectiveProxyLabel, ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input } from "../../components/ui/Input";
 import { Badge, Banner, Card, Section } from "../../components/ui/Panel";
@@ -24,10 +25,12 @@ import {
   type DecisionTestOutcome,
   getAssistant,
   type JudgeEngine,
+  type ProxyMode,
   SCENE_FAST,
   SCENE_MAIN,
   saveAssistantSettings,
   setAppSettings,
+  systemProxy,
   testDecisionModel,
 } from "../../lib/api";
 import {
@@ -90,6 +93,20 @@ function Body({ initial }: { initial: AssistantSettings }) {
   const [savingJev, setSavingJev] = useState(false);
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<DecisionTestOutcome | null>(null);
+  // 判定接口自己的代理；默认跟随「设置 → 网络」。
+  const [proxyMode, setProxyMode] = useState<ProxyMode>(app?.decision_proxy_mode ?? "inherit");
+  const [proxyUrl, setProxyUrl] = useState(app?.decision_proxy_url ?? "");
+  const [detected, setDetected] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    systemProxy()
+      .then((p) => alive && setDetected(p))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   if (!app) return null;
 
@@ -97,7 +114,9 @@ function Body({ initial }: { initial: AssistantSettings }) {
   const dirty =
     base.trim() !== app.decision_base_url ||
     (model.trim() || DECISION_MODEL_DEFAULT) !== app.decision_model ||
-    key.trim() !== app.decision_api_key;
+    key.trim() !== app.decision_api_key ||
+    proxyMode !== app.decision_proxy_mode ||
+    proxyUrl.trim() !== app.decision_proxy_url;
 
   /** 引擎切换：立刻落盘。失败就退回原来那张卡，不留一个「看起来切了」的界面。 */
   const switchEngine = async (next: JudgeEngine) => {
@@ -135,6 +154,8 @@ function Body({ initial }: { initial: AssistantSettings }) {
       decision_base_url: base.trim(),
       decision_model: model.trim() || DECISION_MODEL_DEFAULT,
       decision_api_key: key.trim(),
+      decision_proxy_mode: proxyMode,
+      decision_proxy_url: proxyUrl.trim(),
     };
     const before = app;
     setApp(next);
@@ -354,6 +375,31 @@ function Body({ initial }: { initial: AssistantSettings }) {
               }}
               placeholder={t("dec.apiKeyPlaceholder")}
             />
+          </Field>
+
+          <Field label={t("dec.proxy")} hint={t("dec.proxyHint")}>
+            <ProxyPicker
+              mode={proxyMode}
+              url={proxyUrl}
+              onChange={({ mode, url }) => {
+                setProxyMode(mode);
+                setProxyUrl(url);
+              }}
+            />
+            <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
+              <span className="text-dim/80">{t("proxy.effective")}</span>
+              <span className="truncate text-ink/80">
+                {effectiveProxyLabel(
+                  {
+                    mode: proxyMode,
+                    url: proxyUrl,
+                    inherited: { mode: app.proxy_mode, url: app.proxy_url },
+                    systemProxy: detected,
+                  },
+                  t,
+                )}
+              </span>
+            </div>
           </Field>
 
           <div className="flex flex-wrap items-center gap-2">

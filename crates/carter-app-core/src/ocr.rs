@@ -161,7 +161,7 @@ pub async fn recognize_bytes(
         ));
     }
 
-    let client = net::client(&settings.net_prefs(), TIMEOUT)?;
+    let client = net::client_for(&settings.tool_proxy_resolved(), TIMEOUT)?;
     let part = reqwest::multipart::Part::bytes(bytes)
         .file_name(sanitize_file_name(file_name))
         // 服务端按文件内容判断格式，mime 只是形式；给一个中性值即可。
@@ -318,13 +318,13 @@ fn sanitize_file_name(name: &str) -> String {
 }
 
 fn connect_error(e: &reqwest::Error, settings: &AppSettings) -> String {
-    let via = settings.http_proxy.trim();
+    let via = settings.tool_proxy_resolved().url();
     if e.is_timeout() {
         format!("识别超时：{e}")
-    } else if via.is_empty() {
-        format!("连不上识别接口：{e}")
-    } else {
+    } else if let Some(via) = via {
         format!("连不上识别接口：{e}（走了代理 {via}）")
+    } else {
+        format!("连不上识别接口：{e}（直连）")
     }
 }
 

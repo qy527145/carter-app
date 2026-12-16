@@ -85,15 +85,15 @@ pub struct Fetched {
 pub struct NetPrefs {
     /// 允许走 GitHub 加速站。关掉之后只试官方源。
     pub accel: bool,
-    /// 显式代理（`http://127.0.0.1:7897`、`socks5://…`）。空 = 不用代理。
-    pub proxy: String,
+    /// 应用默认代理（已经合成过「跟随系统 / 直连 / 指定」）。
+    pub proxy: crate::proxy::Resolved,
 }
 
 impl Default for NetPrefs {
     fn default() -> Self {
         Self {
             accel: true,
-            proxy: String::new(),
+            proxy: crate::proxy::Resolved::default(),
         }
     }
 }
@@ -101,15 +101,12 @@ impl Default for NetPrefs {
 impl NetPrefs {
     /// 从「原始设置值」构造。`accel` 已经有默认值；这里再认一下环境变量
     /// `CARTER_ACCEL=0/1`（排障时临时关掉加速，不必去改界面）。
-    pub fn from_raw(accel: bool, proxy: &str) -> Self {
+    pub fn from_parts(accel: bool, proxy: crate::proxy::Resolved) -> Self {
         let accel = match std::env::var("CARTER_ACCEL") {
             Ok(v) => !matches!(v.trim(), "0" | "false" | "off" | "no"),
             Err(_) => accel,
         };
-        Self {
-            accel,
-            proxy: proxy.trim().to_string(),
-        }
+        Self { accel, proxy }
     }
 
     /// 一组「基础地址」按偏好展开成候选 URL，按优先级排。
@@ -197,18 +194,21 @@ pub fn source_label(url: &str) -> String {
         .to_string()
 }
 
-/// 建一个请求客户端：按偏好直连或走显式代理，每个源单独超时。
+/// 建一个请求客户端：按偏好直连 / 跟随系统 / 走指定代理，每个源单独超时。
 ///
 /// 语音转写、朗读、文档识别也都走这里 —— 「所有外网请求怎么处理代理」只该有
 /// 一处规则，否则「设置里关了代理、某个功能还在绕」会变成一类很难查的问题。
 pub(crate) fn client(prefs: &NetPrefs, timeout: Duration) -> Result<reqwest::Client, String> {
-    let mut b = reqwest::Client::builder().timeout(timeout);
-    if prefs.proxy.is_empty() {
-        b = b.no_proxy();
-    } else {
-        b = b.proxy(reqwest::Proxy::all(&prefs.proxy).map_err(|e| format!("代理地址不对：{e}"))?);
-    }
-    b.build().map_err(|e| format!("建 HTTP 客户端失败：{e}"))
+    client_for(&prefs.proxy, timeout)
+}
+
+/// 同 [`client`]，但直接给一个合成好的代理设置 —— 语音 / 朗读 / 文档识别
+/// 各有一条自己的代理，不走应用默认那一份。
+pub(crate) fn client_for(
+    proxy: &crate::proxy::Resolved,
+    timeout: Duration,
+) -> Result<reqwest::Client, String> {
+    proxy.client(timeout)
 }
 
 /// 挨个源试，返回第一个成功的。
@@ -463,9 +463,9 @@ fn probe_cache() -> &'static Mutex<Option<(Instant, NetPrefs, ChildEnv)>> {
 ///
 /// 探测失败不算错误：返回空的 [`ChildEnv`]，子进程按原样跑。
 pub async fn probe_child_env(prefs: &NetPrefs) -> ChildEnv {
-    if !prefs.proxy.is_empty() {
+    if let Some(proxy) = prefs.proxy.url() {
         return ChildEnv {
-            proxy: Some(prefs.proxy.clone()),
+            proxy: Some(proxy),
             github: None,
         };
     }
@@ -639,7 +639,7 @@ mod tests {
     fn turning_accel_off_leaves_only_the_official_url() {
         let prefs = NetPrefs {
             accel: false,
-            proxy: String::new(),
+            proxy: crate::proxy::Resolved::Direct,
         };
         let out = prefs.candidates(&["https://raw.githubusercontent.com/o/r/dev/x.json"]);
         assert_eq!(

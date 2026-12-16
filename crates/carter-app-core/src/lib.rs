@@ -30,6 +30,7 @@
 //! * [`peers`] —— 跨会话消息：一条会话里的模型给另一条发信、看它说到哪了。
 //! * [`platform`] —— 操作系统与 shell 探测（bash 工具的跨平台基础）。
 //! * [`net`] —— GitHub 加速站、多源下载、子进程的代理 / 加速环境变量。
+//! * [`proxy`] —— 代理：应用默认 → 渠道 / 各外部接口，合成一次请求实际走的路线。
 //! * [`assistant`] —— 常驻助理：盯观察源、按规则接单、在后台会话里做完（移植自 dsh-superagent）。
 
 pub mod app_settings;
@@ -57,6 +58,7 @@ pub mod platform;
 pub mod preview;
 pub mod prompts;
 pub mod protocol;
+pub mod proxy;
 pub mod scene_models;
 pub mod schedules;
 pub mod screenshot;

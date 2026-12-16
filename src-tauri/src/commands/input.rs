@@ -73,14 +73,17 @@ pub(crate) async fn test_stt(
     tool_api_key: Option<String>,
 ) -> carter_app_core::stt::TestOutcome {
     let dialect = carter_app_core::stt::Dialect::from_setting(dialect.as_deref().unwrap_or(""));
-    carter_app_core::stt::test(carter_app_core::stt::Config::from_parts(
-        dialect,
-        &base_url,
-        &model,
-        &api_key,
-        tool_base_url.as_deref().unwrap_or(""),
-        tool_api_key.as_deref().unwrap_or(""),
-    ))
+    carter_app_core::stt::test(
+        carter_app_core::stt::Config::from_parts(
+            dialect,
+            &base_url,
+            &model,
+            &api_key,
+            tool_base_url.as_deref().unwrap_or(""),
+            tool_api_key.as_deref().unwrap_or(""),
+        ),
+        None,
+    )
     .await
 }
 

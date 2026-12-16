@@ -18,11 +18,15 @@ pub(crate) struct ChannelRow {
     supported_server_tools: Vec<String>,
     models: Vec<String>,
     is_default: bool,
+    /// 这个渠道自己的代理：`inherit` | `system` | `direct` | `custom`。
+    proxy_mode: String,
+    proxy_url: String,
 }
 
 #[tauri::command]
 pub(crate) fn list_channels(shell: State<'_, Arc<AppShell>>) -> Vec<ChannelRow> {
     let config = shell.config.load();
+    let proxies = config_edit::provider_proxies();
     let mut rows: Vec<ChannelRow> = config
         .providers
         .iter()
@@ -50,6 +54,11 @@ pub(crate) fn list_channels(shell: State<'_, Arc<AppShell>>) -> Vec<ChannelRow> 
                 models,
                 // 默认渠道 = 配置里 `agent.model` 指向的那个 provider。
                 is_default: config.agent.model.starts_with(&format!("{name}/")),
+                proxy_mode: proxies
+                    .get(name)
+                    .map(|p| p.mode.as_str().to_string())
+                    .unwrap_or_else(|| carter_app_core::proxy::INHERIT.to_string()),
+                proxy_url: proxies.get(name).map(|p| p.url.clone()).unwrap_or_default(),
             }
         })
         .collect();
@@ -166,6 +175,8 @@ pub(crate) fn save_provider_from_detail(
             })
             .collect(),
         rename_from: None,
+        proxy_mode: detail.proxy_mode.clone(),
+        proxy_url: detail.proxy_url.clone(),
     };
     config_edit::save_provider_reload(shell, &draft)
 }

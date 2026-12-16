@@ -208,6 +208,12 @@ pub struct ProviderDraft {
     /// 界面不认识的字段跟着走），再把指向它的 `渠道/模型` 引用一起改掉。
     #[serde(default)]
     pub rename_from: Option<String>,
+    /// 这个渠道自己的代理：`inherit`（默认）| `system` | `direct` | `custom`。
+    #[serde(default)]
+    pub proxy_mode: String,
+    /// 指定代理的地址。非 `custom` 模式下也照样留着 —— 来回切模式不该丢掉填过的地址。
+    #[serde(default)]
+    pub proxy_url: String,
 }
 
 /// `old/xxx` → `new/xxx`；不是这个渠道的引用原样返回 `None`。
@@ -258,6 +264,21 @@ pub fn save_provider(doc: &mut DocumentMut, d: &ProviderDraft) -> Result<(), Str
     set_opt_str(p, "api_key", &d.api_key);
     set_opt_str(p, "base_url", &d.base_url);
     set_str_array(p, "server_tools", &d.server_tools);
+    // 代理：`inherit` = 不写这两个键（跟随应用默认）。地址即使当前模式用不上
+    // 也留着，用户来回切换时不用重新填。
+    let mode = crate::proxy::Mode::parse(&d.proxy_mode);
+    if mode == crate::proxy::Mode::Inherit {
+        p.remove("proxy_mode");
+        p.remove("proxy_url");
+    } else {
+        p.insert("proxy_mode", value(mode.as_str()));
+        let url = d.proxy_url.trim();
+        if url.is_empty() {
+            p.remove("proxy_url");
+        } else {
+            p.insert("proxy_url", value(url));
+        }
+    }
     match d.server_tool_max_uses {
         Some(n) => {
             p.insert("server_tool_max_uses", value(i64::from(n)));
@@ -740,6 +761,13 @@ struct RawProvider {
     server_tool_max_uses: Option<u32>,
     #[serde(default)]
     models: BTreeMap<String, RawModel>,
+    /// 这个渠道自己的代理。carter 不认识这两个键（它的 `ProviderConfig` 会忽略
+    /// 多余字段），但它们是**渠道配置的一部分**：改名时整段跟着搬、删渠道一起没，
+    /// 不需要应用设置里再维护一份名字 → 代理的名单。
+    #[serde(default)]
+    proxy_mode: Option<String>,
+    #[serde(default)]
+    proxy_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -778,6 +806,9 @@ pub struct ProviderDetail {
     pub server_tools: Vec<String>,
     pub server_tool_max_uses: Option<u32>,
     pub models: Vec<ModelDetail>,
+    /// `inherit`（默认，跟随应用默认）| `system` | `direct` | `custom`。
+    pub proxy_mode: String,
+    pub proxy_url: String,
 }
 
 /// 把读出来的 `default_reasoning` 原值转成可写回的草稿值。
@@ -832,6 +863,11 @@ pub fn provider_detail(name: &str) -> Result<ProviderDetail, String> {
         base_url: p.base_url.clone().unwrap_or_default(),
         server_tools: p.server_tools.clone(),
         server_tool_max_uses: p.server_tool_max_uses,
+        proxy_mode: p
+            .proxy_mode
+            .clone()
+            .unwrap_or_else(|| crate::proxy::INHERIT.to_string()),
+        proxy_url: p.proxy_url.clone().unwrap_or_default(),
         models: p
             .models
             .iter()
@@ -843,6 +879,74 @@ pub fn provider_detail(name: &str) -> Result<ProviderDetail, String> {
             })
             .collect(),
     })
+}
+
+// ---------------------------------------------------------------------------
+// 渠道代理
+// ---------------------------------------------------------------------------
+
+/// 每个渠道自己设的代理，按渠道名索引。没设的渠道不在表里（= 跟随应用默认）。
+///
+/// `resolve_provider` 每次开会话、换模型、压缩时都要问一次，所以按文件的
+/// (修改时间, 长度) 缓存一份；配置一改下一趟就是新的。
+pub fn provider_proxies() -> HashMap<String, crate::proxy::Setting> {
+    let path = config_path();
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return HashMap::new();
+    };
+    let stamp = (
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0),
+        meta.len(),
+    );
+    if let Ok(cache) = proxy_cache().lock()
+        && let Some(cached) = cache.as_ref()
+        && cached.stamp == stamp
+    {
+        return cached.map.clone();
+    }
+
+    let map = read_provider_proxies();
+    if let Ok(mut cache) = proxy_cache().lock() {
+        *cache = Some(ProxyCache {
+            stamp,
+            map: map.clone(),
+        });
+    }
+    map
+}
+
+struct ProxyCache {
+    stamp: (u64, u64),
+    map: HashMap<String, crate::proxy::Setting>,
+}
+
+fn proxy_cache() -> &'static std::sync::Mutex<Option<ProxyCache>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<ProxyCache>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn read_provider_proxies() -> HashMap<String, crate::proxy::Setting> {
+    let Ok(doc) = load_doc() else {
+        return HashMap::new();
+    };
+    let Ok(file) = toml_edit::de::from_str::<RawFile>(&doc.to_string()) else {
+        return HashMap::new();
+    };
+    file.providers
+        .iter()
+        .filter_map(|(name, p)| {
+            let setting = crate::proxy::Setting::from_raw(
+                p.proxy_mode.as_deref().unwrap_or(""),
+                p.proxy_url.as_deref().unwrap_or(""),
+            );
+            (!setting.is_inherit()).then(|| (name.clone(), setting))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1428,6 +1532,11 @@ whatever = true
             base_url: p.base_url.clone().unwrap_or_default(),
             server_tools: p.server_tools.clone(),
             server_tool_max_uses: p.server_tool_max_uses,
+            proxy_mode: p
+                .proxy_mode
+                .clone()
+                .unwrap_or_else(|| crate::proxy::INHERIT.to_string()),
+            proxy_url: p.proxy_url.clone().unwrap_or_default(),
             models: p
                 .models
                 .iter()

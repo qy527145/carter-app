@@ -136,7 +136,7 @@ pub struct Context<'a> {
 pub async fn call(cfg: &Config, ctx: &Context<'_>) -> Result<Raw, String> {
     let settings = AppSettings::load();
     let body = request_body(cfg, ctx);
-    let (status, reply) = post(&settings, cfg, &body).await?;
+    let (status, reply) = post(&settings.decision_proxy_resolved(), cfg, &body).await?;
     if !status.is_success() {
         return Err(format!(
             "{}（{}）",
@@ -167,7 +167,10 @@ pub struct TestOutcome {
 ///
 /// 用示例而不是「当前观察源的第一个事件」：测试按钮应该在任何时候都能点，哪怕
 /// 还没建观察源；判定质量由真实的接单流程回答。
-pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
+pub async fn test(
+    cfg: Result<Config, String>,
+    proxy: Option<crate::proxy::Resolved>,
+) -> TestOutcome {
     let started = Instant::now();
     let mut out = TestOutcome {
         endpoint: String::new(),
@@ -200,7 +203,8 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
         events: &events,
     };
 
-    match post(&AppSettings::load(), &cfg, &request_body(&cfg, &ctx)).await {
+    let proxy = proxy.unwrap_or_else(|| AppSettings::load().decision_proxy_resolved());
+    match post(&proxy, &cfg, &request_body(&cfg, &ctx)).await {
         Ok((status, body)) => {
             out.latency_ms = started.elapsed().as_millis() as u64;
             if !status.is_success() {
@@ -377,35 +381,24 @@ fn questions(ctx: &Context<'_>) -> Vec<Value> {
 /// HTTP 错误状态**不算**这里的失败 —— 怎么解读是调用方的事（判定要转成一句
 /// 给用户看的话，测试要把细节带回去）。
 async fn post(
-    settings: &AppSettings,
+    proxy: &crate::proxy::Resolved,
     cfg: &Config,
     body: &Value,
 ) -> Result<(reqwest::StatusCode, String), String> {
-    let mut builder = reqwest::Client::builder().timeout(TIMEOUT);
-    builder = if settings.http_proxy.trim().is_empty() {
-        builder.no_proxy()
-    } else {
-        builder.proxy(
-            reqwest::Proxy::all(settings.http_proxy.trim())
-                .map_err(|e| format!("代理地址不对：{e}"))?,
-        )
-    };
-    let client = builder
-        .build()
-        .map_err(|e| format!("建 HTTP 客户端失败：{e}"))?;
+    let client = proxy.client(TIMEOUT)?;
 
     let mut req = client.post(cfg.endpoint()).json(body);
     if !cfg.api_key.is_empty() {
         req = req.bearer_auth(&cfg.api_key);
     }
     let resp = req.send().await.map_err(|e| {
-        let via = settings.http_proxy.trim();
+        let via = proxy.url();
         if e.is_timeout() {
             format!("决策模型超时：{e}")
-        } else if via.is_empty() {
-            format!("连不上决策模型：{e}")
-        } else {
+        } else if let Some(via) = via {
             format!("连不上决策模型：{e}（走了代理 {via}）")
+        } else {
+            format!("连不上决策模型：{e}（直连）")
         }
     })?;
     let status = resp.status();

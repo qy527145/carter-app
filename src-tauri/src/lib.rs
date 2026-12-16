@@ -375,6 +375,7 @@ pub fn run() {
             open_session_window,
             custom_css,
             set_app_settings,
+            system_proxy,
             // 自更新
             check_update,
             apply_update,

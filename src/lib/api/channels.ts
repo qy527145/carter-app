@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AppSettings } from "./app";
+import type { AppSettings, ProxyMode } from "./app";
 
 // ---------------------------------------------------------------------------
 // 渠道 / 模型 / 协议
@@ -19,6 +19,9 @@ export type ChannelRow = {
   supported_server_tools: string[];
   models: string[];
   is_default: boolean;
+  /** 渠道自己的代理；`inherit` = 跟随「设置 → 网络」里的应用默认。 */
+  proxy_mode: ProxyMode;
+  proxy_url: string;
 };
 
 export type ModelDetail = {
@@ -42,6 +45,8 @@ export type ProviderDetail = {
   server_tools: string[];
   server_tool_max_uses: number | null;
   models: ModelDetail[];
+  proxy_mode: ProxyMode;
+  proxy_url: string;
 };
 
 export type ModelDraft = {
@@ -66,6 +71,10 @@ export type ProviderDraft = {
   models: ModelDraft[];
   /** 编辑时的原渠道名；与 `name` 不同即改名。 */
   rename_from?: string | null;
+  /** 这个渠道自己的代理：`inherit`（默认）/ `system` / `direct` / `custom`。 */
+  proxy_mode: ProxyMode;
+  /** 指定代理的地址；非 `custom` 模式下也原样留着，来回切模式不用重填。 */
+  proxy_url: string;
 };
 
 /** 全部模型引用 + 从 models.dev 解出来的元数据。 */

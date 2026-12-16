@@ -186,7 +186,24 @@ struct Body<'a> {
 /// 调用方不要了（用户点了停止），此时提前断开、按成功返回已收到的量。
 ///
 /// 超时覆盖整条连接：服务端最长 30 分钟音频，客户端给到 5 分钟，够一段正常回答。
-pub async fn stream<F>(cfg: &Config, text: &str, mut on_chunk: F) -> Result<Streamed, String>
+pub async fn stream<F>(cfg: &Config, text: &str, on_chunk: F) -> Result<Streamed, String>
+where
+    F: FnMut(&[u8]) -> bool,
+{
+    stream_with(cfg, None, text, on_chunk).await
+}
+
+/// 同 [`stream`]，但代理可以显式指定。
+///
+/// 设置页的「测试」要用**输入框里还没保存**的代理：用户改完代理点一下试听，是
+/// 最常见的一条排障路径 —— 悄悄用回旧的（没存上的）代理，失败的样子和「代理
+/// 填错了」一模一样。
+pub async fn stream_with<F>(
+    cfg: &Config,
+    proxy: Option<&crate::proxy::Resolved>,
+    text: &str,
+    mut on_chunk: F,
+) -> Result<Streamed, String>
 where
     F: FnMut(&[u8]) -> bool,
 {
@@ -202,7 +219,10 @@ where
     }
 
     let settings = AppSettings::load();
-    let client = net::client(&settings.net_prefs(), TIMEOUT)?;
+    let proxy = proxy
+        .cloned()
+        .unwrap_or_else(|| settings.tool_proxy_resolved());
+    let client = net::client_for(&proxy, TIMEOUT)?;
     let mut resp = client
         .post(cfg.endpoint())
         .bearer_auth(&cfg.api_key)
@@ -214,7 +234,7 @@ where
         })
         .send()
         .await
-        .map_err(|e| connect_error(&e, &settings))?;
+        .map_err(|e| connect_error(&e, &proxy))?;
 
     let status = resp.status();
     if !status.is_success() {
@@ -239,14 +259,14 @@ where
     Ok(Streamed { bytes, chars, secs })
 }
 
-fn connect_error(e: &reqwest::Error, settings: &AppSettings) -> String {
-    let via = settings.http_proxy.trim();
+fn connect_error(e: &reqwest::Error, proxy: &crate::proxy::Resolved) -> String {
+    let via = proxy.url();
     if e.is_timeout() {
         format!("朗读接口超时：{e}")
-    } else if via.is_empty() {
-        format!("连不上朗读接口：{e}")
-    } else {
+    } else if let Some(via) = via {
         format!("连不上朗读接口：{e}（走了代理 {via}）")
+    } else {
+        format!("连不上朗读接口：{e}（直连）")
     }
 }
 

@@ -95,6 +95,12 @@ pub(crate) fn set_app_settings(settings: AppSettings) -> Result<(), String> {
     settings.save()
 }
 
+/// 系统当前检测到的代理地址。设置页拿它把「跟随系统代理」实际会连到哪里写出来。
+#[tauri::command]
+pub(crate) fn system_proxy() -> Option<String> {
+    carter_app_core::proxy::system_proxy_url()
+}
+
 // ---------------------------------------------------------------------------
 // 多窗口
 // ---------------------------------------------------------------------------

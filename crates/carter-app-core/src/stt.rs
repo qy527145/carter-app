@@ -186,7 +186,8 @@ pub async fn transcribe(audio_b64: &str, mime: &str) -> Result<String, String> {
         ));
     }
     check_deepseek_input(&cfg, &bytes, mime)?;
-    let (status, body) = post(&cfg, &settings, bytes, mime).await?;
+    let proxy = resolved_proxy(&settings, cfg.dialect);
+    let (status, body) = post(&cfg, &proxy, bytes, mime).await?;
     if !status.is_success() {
         return Err(explain(status.as_u16(), &body));
     }
@@ -296,7 +297,10 @@ pub struct TestOutcome {
 /// 不依赖麦克风：测试按钮要验证的是「地址 / 密钥 / 模型名能不能走通」，用户
 /// 正卡在配置上时不该先被权限问题挡一道。识别质量由输入框上那个麦克风自己
 /// 回答 —— 但样本是真人语音，认出 `sample_text` 就已经说明这条路是通的。
-pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
+pub async fn test(
+    cfg: Result<Config, String>,
+    proxy: Option<crate::proxy::Resolved>,
+) -> TestOutcome {
     let started = Instant::now();
     let mut out = TestOutcome {
         endpoint: String::new(),
@@ -320,8 +324,9 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
     out.dialect = cfg.dialect.label().to_string();
 
     let settings = AppSettings::load();
+    let proxy = proxy.unwrap_or_else(|| resolved_proxy(&settings, cfg.dialect));
     let bytes = sample_wav();
-    match post(&cfg, &settings, bytes, "audio/wav").await {
+    match post(&cfg, &proxy, bytes, "audio/wav").await {
         Ok((status, body)) => {
             out.latency_ms = started.elapsed().as_millis() as u64;
             if !status.is_success() {
@@ -341,11 +346,20 @@ pub async fn test(cfg: Result<Config, String>) -> TestOutcome {
     out
 }
 
+/// 转写实际走哪个代理：DeepSeek 那条走的是工具接口，OpenAI 兼容那条有自己的设置。
+fn resolved_proxy(settings: &AppSettings, dialect: Dialect) -> crate::proxy::Resolved {
+    let base = match dialect {
+        Dialect::DeepSeek => settings.tool_proxy_setting(),
+        Dialect::OpenAi => settings.stt_proxy_setting(),
+    };
+    crate::proxy::resolve(&base, &settings.proxy_setting())
+}
+
 /// 发一次请求，返回状态码与正文。HTTP 错误状态**不算**这里的失败 ——
 /// 怎么解读是调用方的事（转写给用户看一句话，测试要把细节带回去）。
 async fn post(
     cfg: &Config,
-    settings: &AppSettings,
+    proxy: &crate::proxy::Resolved,
     bytes: Vec<u8>,
     mime: &str,
 ) -> Result<(reqwest::StatusCode, String), String> {
@@ -364,32 +378,21 @@ async fn post(
     // DeepSeek 的 `/v1/tools/asr` 只认 `file`：多塞字段虽然未必报错，但文档里
     // 写明没有模型名与 response_format，带上就是照抄 OpenAI 的旧形状。
 
-    let mut builder = reqwest::Client::builder().timeout(TIMEOUT);
-    builder = if settings.http_proxy.trim().is_empty() {
-        builder.no_proxy()
-    } else {
-        builder.proxy(
-            reqwest::Proxy::all(settings.http_proxy.trim())
-                .map_err(|e| format!("代理地址不对：{e}"))?,
-        )
-    };
-    let client = builder
-        .build()
-        .map_err(|e| format!("建 HTTP 客户端失败：{e}"))?;
+    let client = proxy.client(TIMEOUT)?;
 
     let mut req = client.post(cfg.endpoint()).multipart(form);
     if !cfg.api_key.is_empty() {
         req = req.bearer_auth(&cfg.api_key);
     }
     let resp = req.send().await.map_err(|e| {
-        let via = settings.http_proxy.trim();
+        let via = proxy.url();
         if e.is_timeout() {
             format!("转写接口超时：{e}")
-        } else if via.is_empty() {
-            format!("连不上转写接口：{e}")
-        } else {
+        } else if let Some(via) = via {
             // 内网服务被代理转发后连不上，是这个功能最常见的坑。
             format!("连不上转写接口：{e}（走了代理 {via}）")
+        } else {
+            format!("连不上转写接口：{e}（直连）")
         }
     })?;
     let status = resp.status();

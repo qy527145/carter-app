@@ -247,16 +247,68 @@ pub fn list(config: &Config) -> Vec<ModelRow> {
 /// `ws`）时合成一份最小元数据，会话照常能开；服务商在目录里却查不到这条 —— 那是
 /// meta 拼错了 —— 原样报回去。
 ///
-/// 这段逻辑（含「查不到到底该不该报错」的判断）整份在
+/// 这段判断（含「查不到到底该不该报错」的）整份在
 /// `carter::registry::resolve_model_local`：CLI 与宿主必须对同一份配置得出同一个
 /// 结论，两边各写一份就会漂成「CLI 能开、app 报错」。
+///
+/// **这一步没有再走 carter 的 `resolve_provider_local`**，因为代理只能在这一层塞进
+/// 客户端配置：carter 的 `ProviderConfig` 没有代理字段，`to_client_config()` 出来的
+/// `proxy` 永远是 `None`，而 llm_adapt 在 `None` 时会 `.no_proxy()` —— 墙外端点、
+/// 只有代理才通的中转站就都连不上了。装配的其余部分（线协议、服务端工具、报文
+/// 日志钩子）与 carter 那份逐项对齐，见 `provider/resolve.rs`。
 pub fn resolve_provider(
     config: &Config,
     cache_json: &str,
     model_ref: &str,
     extra_hooks: Vec<std::sync::Arc<dyn llm_adapt_core::RequestHook>>,
 ) -> carter::Result<carter::provider::resolve::ResolvedProvider> {
-    carter::provider::resolve::resolve_provider_local(config, cache_json, model_ref, extra_hooks)
+    use std::sync::Arc;
+
+    use carter::provider::wire::{ServerToolConfig, WireProvider};
+
+    let model = carter::registry::resolve_model_local(config, cache_json, model_ref)?;
+    let pcfg = config.provider_for(&model.provider);
+    let protocol = pcfg.protocol();
+    let mut client_config = pcfg.to_client_config()?;
+    proxy_for_channel(&model.provider).apply_llm(&mut client_config);
+
+    // 请求报文日志：只在 `[debug] log_requests` 打开时挂（与 carter 一致）。
+    let hook: Option<Arc<dyn llm_adapt_core::RequestHook>> = config.debug.log_requests.then(|| {
+        let dir = config
+            .debug
+            .llm_log_dir
+            .clone()
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(carter::config::paths::llm_log_dir);
+        Arc::new(carter::provider::llm_log::LlmLogHook::new(dir))
+            as Arc<dyn llm_adapt_core::RequestHook>
+    });
+
+    let server_tools = ServerToolConfig {
+        names: pcfg.server_tools.clone(),
+        raw_specs: pcfg.server_tool_specs.clone(),
+        max_uses: pcfg.server_tool_max_uses,
+    };
+    let provider = WireProvider::new(client_config, protocol, server_tools, hook, extra_hooks)?;
+    let unsupported = provider.unsupported_server_tools().to_vec();
+    Ok(carter::provider::resolve::ResolvedProvider {
+        model,
+        provider: Arc::new(provider),
+        unsupported_server_tools: unsupported,
+    })
+}
+
+/// 某个渠道实际要用的代理：渠道自己的设置优先，没设就跟随应用默认。
+///
+/// 渠道那两级存在 `~/.carter/config.toml` 的 `[providers.X]` 里（carter 会忽略
+/// 这两个键），见 `config_edit::provider_proxies`。
+pub fn proxy_for_channel(name: &str) -> crate::proxy::Resolved {
+    let settings = crate::app_settings::AppSettings::load();
+    let local = crate::config_edit::provider_proxies()
+        .get(name)
+        .cloned()
+        .unwrap_or_default();
+    crate::proxy::resolve(&local, &settings.proxy_setting())
 }
 
 /// 快照里记录的那次生成时间（`YYYY-MM-DD`）。

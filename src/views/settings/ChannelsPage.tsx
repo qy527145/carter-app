@@ -2,6 +2,7 @@
 
 import { AlertTriangle, CircleCheck, CircleX, Plus, Star } from "lucide-react";
 import { useState } from "react";
+import { proxyBadge } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Badge, Banner, Card } from "../../components/ui/Panel";
 import { type ChannelRow, listChannels } from "../../lib/api";
@@ -41,11 +42,20 @@ function ChannelCard({ c, onEdit }: { c: ChannelRow; onEdit: () => void }) {
         </span>
       </div>
 
-      <div
-        className="mono truncate text-[11px] text-dim"
-        title={c.base_url || t("channels.protocolDefault")}
-      >
-        {c.base_url || preset?.defaultBaseUrl || t("channels.protocolDefault")}
+      <div className="flex items-center gap-2">
+        <div
+          className="mono min-w-0 flex-1 truncate text-[11px] text-dim"
+          title={c.base_url || t("channels.protocolDefault")}
+        >
+          {c.base_url || preset?.defaultBaseUrl || t("channels.protocolDefault")}
+        </div>
+        {/* 渠道自己的代理：跟随默认时不占地方，单独设过才写出来 ——
+            否则每张卡都挂一句「跟随默认」，真正需要看的那张反而找不到。 */}
+        {proxyBadge(c.proxy_mode, c.proxy_url, t) && (
+          <span className="shrink-0 rounded bg-bubble px-1.5 py-0.5 text-[10px] text-dim">
+            {proxyBadge(c.proxy_mode, c.proxy_url, t)}
+          </span>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-[11px]">

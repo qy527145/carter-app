@@ -324,13 +324,7 @@ async fn fetch_provider(
     prefs: &crate::net::NetPrefs,
     pid: &str,
 ) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-    let mut builder = reqwest::Client::builder().timeout(PER_PROVIDER_TIMEOUT);
-    builder = if prefs.proxy.is_empty() {
-        builder.no_proxy()
-    } else {
-        builder.proxy(reqwest::Proxy::all(&prefs.proxy).map_err(|e| e.to_string())?)
-    };
-    let client = builder.build().map_err(|e| e.to_string())?;
+    let client = crate::net::client(prefs, PER_PROVIDER_TIMEOUT)?;
     let (files, commit) = list_provider_files(prefs, &client, pid).await?;
     if files.is_empty() {
         return Err(format!("源仓库里没有 `{pid}` 的模型目录"));

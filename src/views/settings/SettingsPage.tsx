@@ -19,6 +19,7 @@ import {
   Cpu,
   FileDiff,
   Gavel,
+  Globe,
   Info,
   MessagesSquare,
   Mic,
@@ -49,6 +50,7 @@ import { ExtensionsPage } from "./ExtensionsPage";
 import { McpPage } from "./McpPage";
 import { MemoryPage } from "./MemoryPage";
 import { ModelsPage } from "./ModelsPage";
+import { NetworkPage } from "./NetworkPage";
 import { SettingsNavContext } from "./nav";
 import { ScenesPage } from "./ScenesPage";
 import { SchedulesPage } from "./SchedulesPage";
@@ -102,6 +104,7 @@ export const GROUPS = [
     label: "应用",
     tabs: [
       { id: "extensions", label: "扩展", icon: Puzzle },
+      { id: "network", label: "网络", icon: Globe },
       { id: "appearance", label: "外观", icon: Palette },
       { id: "about", label: "关于", icon: Info },
     ],
@@ -243,6 +246,7 @@ export function SettingsPage() {
             {tab === "memory" && <MemoryPage />}
             {tab === "diary" && <DiaryPage />}
             {tab === "archive" && <ArchivePage />}
+            {tab === "network" && <NetworkPage />}
             {tab === "appearance" && <AppearancePage />}
             {tab === "extensions" && <ExtensionsPage />}
             {tab === "about" && <AboutPage />}

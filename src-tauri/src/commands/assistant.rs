@@ -388,7 +388,13 @@ pub(crate) async fn fetch_upstream_models(
             .map(|raw| carter::config::interpolate(&raw))
             .unwrap_or_default()
     };
-    carter_app_core::upstream_models::fetch_matched(&kind, &base_url, &key)
+    // 拉列表和真正聊天走同一条代理：渠道只有代理才通时，这里也得通，
+    // 否则「建渠道 → 拉模型」第一步就卡住。新建还没存过的渠道跟随应用默认。
+    let proxy = match provider.as_deref() {
+        Some(name) => catalog::proxy_for_channel(name),
+        None => carter_app_core::app_settings::AppSettings::load().proxy_resolved(),
+    };
+    carter_app_core::upstream_models::fetch_matched(&kind, &base_url, &key, &proxy)
         .await
         .map_err(|e| e.to_string())
 }

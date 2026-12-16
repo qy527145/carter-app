@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ModePill } from "../../components/ModePill";
-import { Input, Segmented, Switch } from "../../components/ui/Input";
+import { Segmented, Switch } from "../../components/ui/Input";
 import { Card, Section } from "../../components/ui/Panel";
 import { setAppSettings, type ThemePref } from "../../lib/api";
 import { useT } from "../../lib/i18n";
@@ -148,46 +148,9 @@ export function AppearancePage() {
         </Card>
       </Section>
 
-      <Section title={t("appearance.network")}>
+      <Section title={t("appearance.updates")}>
         <Card>
           <div className="flex items-start gap-3">
-            <div className="flex-1">
-              <div className="text-sm text-ink">{t("appearance.accel")}</div>
-              <div className="mt-0.5 text-[11px] leading-relaxed text-dim">
-                {t("appearance.accelHint")}
-              </div>
-            </div>
-            <Switch
-              label={t("appearance.accel")}
-              checked={settings.github_accel}
-              onChange={(v) => {
-                const next = { ...settings, github_accel: v };
-                setSettings(next);
-                setAppSettings(next).catch(toastError);
-              }}
-            />
-          </div>
-          <label className="mt-3 block border-t border-edge pt-3">
-            <span className="text-sm text-ink">{t("appearance.proxy")}</span>
-            <span className="ml-2 text-[11px] text-dim">{t("appearance.proxyEmpty")}</span>
-            <Input
-              mono
-              defaultValue={settings.http_proxy}
-              placeholder="http://127.0.0.1:7897"
-              className="mt-1.5 text-xs"
-              onBlur={(e) => {
-                const proxy = e.target.value.trim();
-                if (proxy === settings.http_proxy) return;
-                const next = { ...settings, http_proxy: proxy };
-                setSettings(next);
-                setAppSettings(next).catch(toastError);
-              }}
-            />
-            <span className="mt-1 block text-[11px] leading-relaxed text-dim">
-              {t("appearance.proxyHint")}
-            </span>
-          </label>
-          <div className="mt-3 flex items-start gap-3 border-t border-edge pt-3">
             <div className="flex-1">
               <div className="text-sm text-ink">{t("appearance.autoUpdate")}</div>
               <div className="mt-0.5 text-[11px] leading-relaxed text-dim">
@@ -204,27 +167,9 @@ export function AppearancePage() {
               }}
             />
           </div>
-          <label className="mt-3 block border-t border-edge pt-3">
-            <span className="text-sm text-ink">{t("appearance.modelSources")}</span>
-            <span className="ml-2 text-[11px] text-dim">{t("appearance.modelSourcesHint")}</span>
-            <textarea
-              defaultValue={settings.model_sources}
-              rows={2}
-              spellCheck={false}
-              placeholder="https://example.com/models.json"
-              className="mono mt-1.5 w-full resize-y rounded-md border border-edge bg-base px-2 py-1.5 text-[11px] text-ink outline-none focus:border-edge-strong"
-              onBlur={(e) => {
-                const model_sources = e.target.value.trim();
-                if (model_sources === settings.model_sources) return;
-                const next = { ...settings, model_sources };
-                setSettings(next);
-                setAppSettings(next).catch(toastError);
-              }}
-            />
-            <span className="mt-1 block text-[11px] leading-relaxed text-dim">
-              {t("appearance.modelSourcesNote")}
-            </span>
-          </label>
+          <div className="mt-3 border-t border-edge pt-3 text-[11px] leading-relaxed text-dim">
+            {t("appearance.updatesHint")}
+          </div>
         </Card>
       </Section>
 

@@ -95,8 +95,30 @@ pub struct AppSettings {
     /// 从 GitHub 下载时允许走加速站（`gh-proxy.com` 等）。默认开 —— 关掉的话
     /// 连接器安装、团队同步、更新在连不上 GitHub 的网络里都会失败。
     pub github_accel: bool,
-    /// 显式代理，如 `http://127.0.0.1:7897`。空 = 直连，不读系统代理设置
-    /// （理由见 `net` 模块开头：绕出去再回来的加速站反而更慢）。
+    /// 应用默认代理：`system` | `direct` | `custom`。见 `proxy` 模块。
+    ///
+    /// 默认 `system`：终端里或系统设置里已经配了代理的人，装完就能用 —— 这也是
+    /// 浏览器等主流软件的口径。渠道、语音、朗读、文档识别、判定都可以各自覆盖。
+    ///
+    /// 字段级 `#[serde(default)]` 是有意的：老设置文件里没有这个键，读出来是空串，
+    /// 由 [`AppSettings::normalize`] 从旧的 `http_proxy` 迁移。
+    #[serde(default)]
+    pub proxy_mode: String,
+    /// 指定代理的地址（`proxy_mode = "custom"` 时）。省略协议按 `http://` 处理。
+    pub proxy_url: String,
+    /// 语音转写（OpenAI 兼容那条线）的代理：`inherit` | `system` | `direct` | `custom`。
+    pub stt_proxy_mode: String,
+    pub stt_proxy_url: String,
+    /// 工具接口（朗读 / 文档识别 / DeepSeek 转写）的代理。
+    pub tool_proxy_mode: String,
+    pub tool_proxy_url: String,
+    /// Jev 工单判定的代理。
+    pub decision_proxy_mode: String,
+    pub decision_proxy_url: String,
+    /// 旧版本的单一代理输入框（空 = 直连）。
+    ///
+    /// 只用于读旧设置：加载时迁移进 `proxy_mode` / `proxy_url`，保存后不再写这个键。
+    #[serde(default, skip_serializing)]
     pub http_proxy: String,
     /// models.dev 目录的额外源（多行，每行一个完整 URL）。会排在内置源之后试，
     /// 适合自建镜像；留空就是内置的那几个。
@@ -181,6 +203,14 @@ impl Default for AppSettings {
             changes_tools_only: false,
             nickname: String::new(),
             github_accel: true,
+            proxy_mode: crate::proxy::SYSTEM.into(),
+            proxy_url: String::new(),
+            stt_proxy_mode: crate::proxy::INHERIT.into(),
+            stt_proxy_url: String::new(),
+            tool_proxy_mode: crate::proxy::INHERIT.into(),
+            tool_proxy_url: String::new(),
+            decision_proxy_mode: crate::proxy::INHERIT.into(),
+            decision_proxy_url: String::new(),
             http_proxy: String::new(),
             model_sources: String::new(),
             auto_check_update: true,
@@ -220,7 +250,32 @@ impl AppSettings {
         let Ok(raw) = std::fs::read_to_string(path) else {
             return Self::default();
         };
-        serde_json::from_str(&raw).unwrap_or_default()
+        Self::from_json(&raw)
+    }
+
+    /// 解析 + 迁移。`{}` 与老文件都从同一条路进来，保证「缺什么补什么」只有一份规则。
+    fn from_json(raw: &str) -> Self {
+        let mut s: Self = serde_json::from_str(raw).unwrap_or_default();
+        s.normalize();
+        s
+    }
+
+    /// 老设置文件迁移。
+    ///
+    /// 0.4 之前只有一个 `http_proxy` 输入框（空 = 直连）。读出来时若新字段还是空的，
+    /// 就把它当成「指定代理」；没有它就落成「跟随系统代理」—— 那是新版的默认口径。
+    fn normalize(&mut self) {
+        if self.proxy_mode.trim().is_empty() {
+            let old = self.http_proxy.trim().to_string();
+            self.proxy_mode = if old.is_empty() {
+                crate::proxy::SYSTEM.into()
+            } else {
+                crate::proxy::CUSTOM.into()
+            };
+            if !old.is_empty() && self.proxy_url.trim().is_empty() {
+                self.proxy_url = old;
+            }
+        }
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -260,7 +315,43 @@ impl AppSettings {
 
     /// 用户在设置里选的网络偏好。
     pub fn net_prefs(&self) -> crate::net::NetPrefs {
-        crate::net::NetPrefs::from_raw(self.github_accel, &self.http_proxy)
+        crate::net::NetPrefs::from_parts(self.github_accel, self.proxy_resolved())
+    }
+
+    /// 应用默认代理（已把「跟随上一级」归一成「跟随系统代理」）。
+    pub fn proxy_setting(&self) -> crate::proxy::Setting {
+        crate::proxy::Setting::from_raw(&self.proxy_mode, &self.proxy_url).global()
+    }
+
+    /// 应用默认代理合成之后的结果。渠道没单独设置时就用它。
+    pub fn proxy_resolved(&self) -> crate::proxy::Resolved {
+        self.proxy_setting().resolved()
+    }
+
+    /// 语音转写（OpenAI 兼容那条线）自己的代理设置。
+    ///
+    /// 选 DeepSeek 方言时不看它 —— 那是工具接口那一条，见 [`Self::tool_proxy_setting`]。
+    pub fn stt_proxy_setting(&self) -> crate::proxy::Setting {
+        crate::proxy::Setting::from_raw(&self.stt_proxy_mode, &self.stt_proxy_url)
+    }
+
+    /// 工具接口（朗读 / 文档识别 / DeepSeek 转写）自己的代理设置。
+    pub fn tool_proxy_setting(&self) -> crate::proxy::Setting {
+        crate::proxy::Setting::from_raw(&self.tool_proxy_mode, &self.tool_proxy_url)
+    }
+
+    /// 工具接口实际用的代理。
+    pub fn tool_proxy_resolved(&self) -> crate::proxy::Resolved {
+        crate::proxy::resolve(&self.tool_proxy_setting(), &self.proxy_setting())
+    }
+
+    /// Jev 工单判定自己的代理设置 / 实际用的代理。
+    pub fn decision_proxy_setting(&self) -> crate::proxy::Setting {
+        crate::proxy::Setting::from_raw(&self.decision_proxy_mode, &self.decision_proxy_url)
+    }
+
+    pub fn decision_proxy_resolved(&self) -> crate::proxy::Resolved {
+        crate::proxy::resolve(&self.decision_proxy_setting(), &self.proxy_setting())
     }
 
     /// 完全离线的开关（排障 / 内网部署用）：`CARTER_NO_NETWORK=1` 时不主动去外网
@@ -435,7 +526,15 @@ mod tests {
             changes_tools_only: true,
             nickname: "徐侨".into(),
             github_accel: false,
-            http_proxy: "http://127.0.0.1:7897".into(),
+            proxy_mode: "custom".into(),
+            proxy_url: "http://127.0.0.1:7897".into(),
+            stt_proxy_mode: "direct".into(),
+            stt_proxy_url: String::new(),
+            tool_proxy_mode: "inherit".into(),
+            tool_proxy_url: String::new(),
+            decision_proxy_mode: "custom".into(),
+            decision_proxy_url: "socks5://127.0.0.1:1080".into(),
+            http_proxy: String::new(),
             model_sources: "https://mirror.example/models.json\n\n  \nhttps://models.dev/api.json"
                 .into(),
             auto_check_update: false,
@@ -475,7 +574,11 @@ mod tests {
         assert!(back.changes_tools_only, "只统计文件工具这一项要能存回来");
         assert_eq!(back.nickname, "徐侨");
         assert!(!back.github_accel);
-        assert_eq!(back.http_proxy, "http://127.0.0.1:7897");
+        assert_eq!(back.proxy_mode, "custom");
+        assert_eq!(back.proxy_url, "http://127.0.0.1:7897");
+        assert_eq!(back.stt_proxy_mode, "direct");
+        assert_eq!(back.decision_proxy_mode, "custom");
+        assert_eq!(back.decision_proxy_url, "socks5://127.0.0.1:1080");
         assert!(!back.auto_check_update);
         assert_eq!(back.stt_dialect, "deepseek");
         assert_eq!(back.tool_api_base_url, "https://api.deepseek.com");
@@ -501,16 +604,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// 老设置文件里没有网络那几项：要能缺省成「自动更新开、加速开、直连」。
+    /// 老设置文件里没有网络那几项：要能缺省成「自动更新开、加速开、跟随系统代理」。
     #[test]
-    fn network_defaults_are_on_and_direct() {
-        let s: AppSettings = serde_json::from_str("{}").unwrap();
+    fn network_defaults_are_on_and_follow_the_system() {
+        let s = AppSettings::from_json("{}");
         assert!(s.github_accel);
         assert!(s.auto_check_update);
         assert!(s.http_proxy.is_empty());
+        assert_eq!(s.proxy_mode, crate::proxy::SYSTEM);
         let prefs = s.net_prefs();
-        assert!(prefs.accel && prefs.proxy.is_empty());
+        assert!(prefs.accel);
+        assert_eq!(prefs.proxy, crate::proxy::Resolved::System);
         assert_eq!(s.model_source_urls(), crate::net::MODEL_SOURCES.to_vec());
+    }
+
+    /// 只有旧版 `http_proxy` 的设置文件：迁移成「指定代理」，而不是被系统代理顶掉。
+    #[test]
+    fn the_old_single_proxy_field_migrates_to_custom() {
+        let s = AppSettings::from_json(r#"{"http_proxy":"127.0.0.1:7897"}"#);
+        assert_eq!(s.proxy_mode, crate::proxy::CUSTOM);
+        assert_eq!(s.proxy_url, "127.0.0.1:7897");
+        assert_eq!(
+            s.proxy_resolved(),
+            crate::proxy::Resolved::Custom("http://127.0.0.1:7897".into())
+        );
+        // 旧键不再写回：下一次保存后它就消失了。
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("http_proxy"));
     }
 
     #[test]

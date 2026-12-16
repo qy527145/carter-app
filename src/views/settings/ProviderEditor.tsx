@@ -27,6 +27,7 @@
 
 import { CircleCheck, TriangleAlert, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { effectiveProxyLabel, ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input, Switch } from "../../components/ui/Input";
 import { Banner, ConfirmDialog, Modal } from "../../components/ui/Panel";
@@ -41,14 +42,17 @@ import {
   type ProviderDetail,
   type ProviderDraft,
   type ProviderTemplate,
+  type ProxyMode,
   recommendedCatalogModels,
   saveProvider,
+  systemProxy,
 } from "../../lib/api";
 import { useT } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { PROTOCOLS, presetFor, UNKNOWN_PROTOCOL_HINT } from "../../lib/protocols";
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
+import { useStore } from "../../store";
 import { useCatalog } from "./CatalogPicker";
 import { CatalogDialog, UpstreamFetchDialog } from "./ModelPickers";
 import {
@@ -83,9 +87,14 @@ export function ProviderEditor({
   const [apiKey, setApiKey] = useState("");
   // 留空 = 不改；想真的清掉已存的密钥得明说。两种意图不能共用一个空串。
   const [clearKey, setClearKey] = useState(false);
+  // 渠道自己的代理。默认 `inherit` = 跟随「设置 → 网络」里的应用默认。
+  const [proxyMode, setProxyMode] = useState<ProxyMode>("inherit");
+  const [proxyUrl, setProxyUrl] = useState("");
   const [serverTools, setServerTools] = useState<string[]>([]);
   const [maxUses, setMaxUses] = useState("");
   const [models, setModels] = useState<ModelState[]>([blankModel()]);
+  /** 系统里检测到的代理，用来把「跟随系统代理」写成实际地址。 */
+  const [detected, setDetected] = useState<string | null>(null);
   const [customTool, setCustomTool] = useState("");
 
   const [unsupported, setUnsupported] = useState<string[]>([]);
@@ -99,6 +108,17 @@ export function ProviderEditor({
   const [picker, setPicker] = useState<"upstream" | "catalog" | null>(null);
 
   const templates = useAsync(listProviderTemplates, []);
+  const appProxy = useStore((s) => s.settings);
+
+  useEffect(() => {
+    let alive = true;
+    systemProxy()
+      .then((p) => alive && setDetected(p))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // 编辑时拉原始配置回填。
   useEffect(() => {
@@ -117,6 +137,8 @@ export function ProviderEditor({
         setKind(d.kind);
         setBaseUrl(d.base_url);
         setServerTools(d.server_tools);
+        setProxyMode(d.proxy_mode);
+        setProxyUrl(d.proxy_url);
         setMaxUses(d.server_tool_max_uses ? String(d.server_tool_max_uses) : "");
         setModels(d.models.length > 0 ? d.models.map(toState) : [blankModel()]);
         // api_key 刻意不回填：留空即「不改」。
@@ -289,6 +311,8 @@ export function ProviderEditor({
         models: models.filter((m) => m.name.trim() && m.meta.trim()).map(toDraft),
         // 改名时后端把整段挪过去，并改写默认模型、副模型、定时任务里的引用。
         rename_from: editing,
+        proxy_mode: proxyMode,
+        proxy_url: proxyUrl.trim(),
       };
       await saveProvider(draft);
       onClose(true);
@@ -503,6 +527,34 @@ export function ProviderEditor({
           </button>
         </div>
       )}
+
+      <Field label={t("prov.proxy")} hint={t("prov.proxyHint")}>
+        <ProxyPicker
+          mode={proxyMode}
+          url={proxyUrl}
+          onChange={({ mode, url }) => {
+            setProxyMode(mode);
+            setProxyUrl(url);
+          }}
+        />
+        <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
+          <span className="text-dim/80">{t("proxy.effective")}</span>
+          <span className="truncate text-ink/80">
+            {effectiveProxyLabel(
+              {
+                mode: proxyMode,
+                url: proxyUrl,
+                inherited: {
+                  mode: appProxy?.proxy_mode ?? "system",
+                  url: appProxy?.proxy_url ?? "",
+                },
+                systemProxy: detected,
+              },
+              t,
+            )}
+          </span>
+        </div>
+      </Field>
 
       <Field
         label={t("prov.serverTools")}

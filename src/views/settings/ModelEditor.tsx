@@ -85,6 +85,8 @@ export function ModelEditor({
           supported_server_tools: [],
           models: [],
           is_default: false,
+          proxy_mode: "inherit",
+          proxy_url: "",
         },
         ...list,
       ];

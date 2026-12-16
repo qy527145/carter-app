@@ -25,20 +25,23 @@
 
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AudioLines, Check, FileText, KeyRound, Loader2, Mic, Play } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { effectiveProxyLabel, ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input, Segmented, Switch } from "../../components/ui/Input";
 import { Badge, Banner, Card, Section } from "../../components/ui/Panel";
 import {
   type OcrResult,
   ocrDocument,
+  type ProxyMode,
   type SttTestOutcome,
   setAppSettings,
+  systemProxy,
   type TtsTestOutcome,
   testStt,
   testTts,
 } from "../../lib/api";
-import { useT } from "../../lib/i18n";
+import { tNow, useT } from "../../lib/i18n";
 import { toastError, toastOk } from "../../lib/toast";
 import { sttEndpoint, toolsEndpoint } from "../../lib/voice";
 import { useStore } from "../../store";
@@ -84,6 +87,29 @@ export function VoicePage() {
   const [sttOnly, setSttOnly] = useState<SttTestOutcome | null>(null);
   const [testingStt, setTestingStt] = useState(false);
 
+  // 代理：工具接口与 OpenAI 兼容那条线各自一份，默认跟随「设置 → 网络」。
+  // 与地址、密钥一样先填后存，测试用还没保存的那份。
+  const [toolProxyMode, setToolProxyMode] = useState<ProxyMode>(
+    settings?.tool_proxy_mode ?? "inherit",
+  );
+  const [toolProxyUrl, setToolProxyUrl] = useState(settings?.tool_proxy_url ?? "");
+  const [sttProxyMode, setSttProxyMode] = useState<ProxyMode>(
+    settings?.stt_proxy_mode ?? "inherit",
+  );
+  const [sttProxyUrl, setSttProxyUrl] = useState(settings?.stt_proxy_url ?? "");
+  const [detected, setDetected] = useState<string | null>(null);
+
+  // 系统里检测到的代理：把「跟随系统代理」写成实际地址。
+  useEffect(() => {
+    let alive = true;
+    systemProxy()
+      .then((p) => alive && setDetected(p))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // 文档识别：试识别一份文件
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrOut, setOcrOut] = useState<{ name: string; result: OcrResult } | null>(null);
@@ -93,11 +119,28 @@ export function VoicePage() {
   const ready = Boolean(base.trim() && key.trim());
   const dialect: Dialect = settings.stt_dialect === "deepseek" ? "deepseek" : "openai";
   const toolsDirty =
-    base.trim() !== settings.tool_api_base_url || key.trim() !== settings.tool_api_key;
+    base.trim() !== settings.tool_api_base_url ||
+    key.trim() !== settings.tool_api_key ||
+    toolProxyMode !== settings.tool_proxy_mode ||
+    toolProxyUrl.trim() !== settings.tool_proxy_url;
   const sttDirty =
     sttBase.trim() !== settings.stt_base_url ||
     (sttModel.trim() || "whisper-1") !== settings.stt_model ||
-    sttKey.trim() !== settings.stt_api_key;
+    sttKey.trim() !== settings.stt_api_key ||
+    sttProxyMode !== settings.stt_proxy_mode ||
+    sttProxyUrl.trim() !== settings.stt_proxy_url;
+
+  /** 「这个接口实际会走什么代理」—— 与本页两个代理框共用一份判断。 */
+  const proxyLabel = (mode: ProxyMode, url: string) =>
+    effectiveProxyLabel(
+      {
+        mode,
+        url,
+        inherited: { mode: settings.proxy_mode, url: settings.proxy_url },
+        systemProxy: detected,
+      },
+      t,
+    );
 
   const patch = async (next: Record<string, unknown>, ok: string) => {
     const merged = { ...settings, ...next };
@@ -116,7 +159,12 @@ export function VoicePage() {
     setSavingTools(true);
     try {
       await patch(
-        { tool_api_base_url: base.trim(), tool_api_key: key.trim() },
+        {
+          tool_api_base_url: base.trim(),
+          tool_api_key: key.trim(),
+          tool_proxy_mode: toolProxyMode,
+          tool_proxy_url: toolProxyUrl.trim(),
+        },
         ready ? t("voice.toolsSaved") : t("voice.toolsCleared"),
       );
     } finally {
@@ -182,7 +230,7 @@ export function VoicePage() {
       const picked = await openDialog({
         multiple: false,
         directory: false,
-        filters: [{ name: "文档", extensions: DOC_EXTENSIONS }],
+        filters: [{ name: tNow("voice.filterDocs", "文档"), extensions: DOC_EXTENSIONS }],
       });
       if (!picked || Array.isArray(picked)) return;
       setOcrBusy(true);
@@ -257,6 +305,23 @@ export function VoicePage() {
               }}
               placeholder="sk-…"
             />
+          </Field>
+
+          <Field label={t("voice.proxy")} hint={t("voice.proxyHint")}>
+            <ProxyPicker
+              mode={toolProxyMode}
+              url={toolProxyUrl}
+              onChange={({ mode, url }) => {
+                setToolProxyMode(mode);
+                setToolProxyUrl(url);
+              }}
+            />
+            <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
+              <span className="text-dim/80">{t("proxy.effective")}</span>
+              <span className="truncate text-ink/80">
+                {proxyLabel(toolProxyMode, toolProxyUrl)}
+              </span>
+            </div>
           </Field>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -428,6 +493,23 @@ export function VoicePage() {
                 placeholder="sk-…"
               />
             </Field>
+            <Field label={t("voice.proxy")} hint={t("voice.proxyHint")}>
+              <ProxyPicker
+                mode={sttProxyMode}
+                url={sttProxyUrl}
+                onChange={({ mode, url }) => {
+                  setSttProxyMode(mode);
+                  setSttProxyUrl(url);
+                }}
+              />
+              <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
+                <span className="text-dim/80">{t("proxy.effective")}</span>
+                <span className="truncate text-ink/80">
+                  {proxyLabel(sttProxyMode, sttProxyUrl)}
+                </span>
+              </div>
+            </Field>
+
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="primary"
@@ -441,6 +523,8 @@ export function VoicePage() {
                         stt_base_url: sttBase.trim(),
                         stt_model: sttModel.trim() || "whisper-1",
                         stt_api_key: sttKey.trim(),
+                        stt_proxy_mode: sttProxyMode,
+                        stt_proxy_url: sttProxyUrl.trim(),
                       },
                       sttBase.trim() ? t("voice.savedOn") : t("voice.savedOff"),
                     );
@@ -688,5 +772,5 @@ function detailOfStt(out: SttTestOutcome): string {
 
 function detailOfTts(out: TtsTestOutcome): string {
   if (!out.ok) return `${out.latency_ms} ms`;
-  return `${out.latency_ms} ms · ${out.secs.toFixed(1)}s · ${out.chars} 字符`;
+  return `${out.latency_ms} ms · ${out.secs.toFixed(1)}s · ${out.chars} ${tNow("voice.chars", "字符")}`;
 }

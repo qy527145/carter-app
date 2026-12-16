@@ -44,8 +44,11 @@ pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
         .env("GIT_TERMINAL_PROMPT", "0");
     // 远端在 GitHub 上、用户又配了代理时，fetch / push 要走代理，否则后台同步
     // 永远超时（界面上的表现是「同步一直没动」，看不出是网络）。
-    let proxy = crate::app_settings::AppSettings::load().net_prefs().proxy;
-    if !proxy.is_empty() {
+    if let Some(proxy) = crate::app_settings::AppSettings::load()
+        .net_prefs()
+        .proxy
+        .url()
+    {
         cmd.env("https_proxy", &proxy)
             .env("HTTPS_PROXY", &proxy)
             .env("http_proxy", &proxy)
