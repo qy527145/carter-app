@@ -489,7 +489,11 @@ pub fn invoke(
         AxStep::Perform(named) => {
             let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key(named)) };
             match code {
-                0 => Ok(json!({ "dispatched": true, "action": named })),
+                0 => Ok(json!({
+                    "dispatched": true,
+                    "action": named,
+                    "element": brief(element.as_ptr()),
+                })),
                 AX_ERROR_ACTION_UNSUPPORTED => Err(CuaError::new(
                     ErrorCode::Native,
                     format!(
@@ -511,6 +515,25 @@ fn write_bool(element: Element, name: Ptr, flag: bool) -> i32 {
 
 fn read_selected(element: Element) -> Option<bool> {
     attr_bool(element, key("AXSelected"))
+}
+
+/// 元素身份。动作回执里带上它，回答的是「我到底按了什么」。
+///
+/// 序号是遍历出来的下标，模型看到的树又是压缩、截断过的 —— 两边一旦错位，
+/// 动作会稳稳落在隔壁元素上，而回执只写 `dispatched: true`，谁也看不出来。
+/// 实测撞见过一次：按的是「分栏视图」，界面切成了「图标视图」。
+fn brief(element: Element) -> Value {
+    let rect = rect_of(element);
+    let title = attr_string(element, key("AXTitle"))
+        .filter(|s| !s.is_empty())
+        .or_else(|| attr_string(element, key("AXDescription")))
+        .unwrap_or_default();
+    json!({
+        "role": attr_string(element, key("AXRole")).unwrap_or_default(),
+        "subrole": attr_string(element, key("AXSubrole")).unwrap_or_default(),
+        "title": title,
+        "rect": { "x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height },
+    })
 }
 
 /// 重新遍历一遍，按 role + 矩形找回同一个元素，读它**现在**的选中状态。
@@ -557,8 +580,9 @@ fn set_selected(
     let rect = rect_of(at);
     // 每一枪打完都这样验收：重新遍历找回来读一次，不信旧引用。
     let verify = |via: &str| -> Option<Value> {
-        (recheck(pid, &role, rect, max_elements, max_depth) == Some(flag))
-            .then(|| json!({ "dispatched": true, "selected": flag, "via": via }))
+        (recheck(pid, &role, rect, max_elements, max_depth) == Some(flag)).then(
+            || json!({ "dispatched": true, "selected": flag, "via": via, "element": brief(at) }),
+        )
     };
 
     let _ = write_bool(at, key("AXSelected"), flag);
