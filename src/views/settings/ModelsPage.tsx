@@ -3,9 +3,18 @@
 // 与「渠道」页的分工：渠道页管的是「怎么连上游」，模型页管的是「有哪些模型、
 // 它们各自是什么规格、默认用哪个」。同一个模型定义在两处都能看到，但只有这里
 // 会把 models.dev 的元数据解出来 —— 上下文窗口、能力、定价。
+//
+// ## 几十条模型时怎么找、怎么看
+//
+// 一屏放不下十几张卡片，所以这一页靠三样东西：
+//
+// 1. **顶上的「主 / 副」一栏**：不用滚就知道此刻谁是主、谁是副，点一下滚到那一条。
+// 2. **搜索框**：引用、显示名、实际模型名、meta、能力名都能搜，结果按渠道分组。
+// 3. **每张卡片上的两个角色标记**：既是状态也是开关，选中的填色 —— 它们右对齐，
+//    所以滚动时能顺着同一列扫出「哪一张是主」，不必读每一行的字。
 
-import { CircleAlert, Download, Pencil, Plus, Star, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CircleAlert, Download, Pencil, Plus, Search, Star, X, Zap } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Input, Segmented, Switch } from "../../components/ui/Input";
 import { Badge } from "../../components/ui/Panel";
@@ -24,6 +33,7 @@ import {
 } from "../../lib/api";
 import { capabilityLabel, fmtPrice, fmtTokens } from "../../lib/format";
 import { useT } from "../../lib/i18n";
+import { matchModels } from "../../lib/modelSearch";
 import { reasoningDisplay } from "../../lib/protocols";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
@@ -31,44 +41,113 @@ import { useStore } from "../../store";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
 import { ModelEditor } from "./ModelEditor";
 
+/** 角色。主模型不能空（总有新对话要用），副模型可以。 */
+type Role = "main" | "fast";
+
+/**
+ * 「主 / 副」标记，兼开关。
+ *
+ * 每张卡片上都有这两个位置 —— 不是只在设了的那张上冒出来 —— 这样任意一段列表里
+ * 都能对照「我是谁、隔壁是谁」；选中的那个填色，未选中的安静地躺在那里。
+ *
+ * 已经是主模型时不给 `onClick`：主模型没有「取消」，总不能让它空着。
+ */
+function RoleTag({
+  role,
+  on,
+  onClick,
+  title,
+}: {
+  role: Role;
+  on: boolean;
+  onClick?: () => void;
+  title: string;
+}) {
+  const t = useT();
+  const Icon = role === "main" ? Star : Zap;
+  const label = role === "main" ? t("models.roleMain") : t("models.roleFast");
+  const look = on
+    ? role === "main"
+      ? "bg-tone-blue-soft text-tone-blue"
+      : "bg-tone-violet-soft text-tone-violet"
+    : "text-dim hover:bg-ink/5 hover:text-ink";
+  const cls = `inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${look}`;
+  const inner = (
+    <>
+      <Icon size={10} className="icon-optical shrink-0" />
+      {label}
+    </>
+  );
+
+  if (!onClick) {
+    return (
+      <span className={cls} title={title}>
+        {inner}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${cls} carter-press`}
+      title={title}
+      aria-pressed={on}
+      onClick={onClick}
+    >
+      {inner}
+    </button>
+  );
+}
+
 function ModelCard({
   m,
+  flash,
   onSetDefault,
   onSetFast,
   onEdit,
 }: {
   m: ModelRow;
+  /** 刚被「定位」过：短暂描一圈，免得滚过去还找不着。 */
+  flash: boolean;
   onSetDefault: () => void;
   onSetFast: () => void;
   onEdit: () => void;
 }) {
   const t = useT();
+  // 主模型比副模型重要：两个都占时左边那条给主。
+  const edge = m.is_default
+    ? "border-l-[3px] border-l-tone-blue"
+    : m.is_fast
+      ? "border-l-[3px] border-l-tone-violet"
+      : "";
+
   return (
     <div
-      className={`rounded-xl border px-4 py-3 ${
-        m.is_default ? "border-dim bg-base" : "border-edge bg-card"
+      data-model-ref={m.reference}
+      className={`rounded-xl border border-edge bg-card px-4 py-3 transition-shadow ${edge} ${
+        flash ? "ring-2 ring-tone-blue/40" : ""
       }`}
     >
-      <div className="flex items-center gap-2">
-        <span className="mono text-sm text-ink">{m.reference}</span>
-        {m.is_default && (
-          <span className="inline-flex items-center gap-1 text-[10px] text-tone-blue">
-            <Star size={10} />
-            {t("channels.default")}
-          </span>
-        )}
-        {m.is_fast && (
-          <span className="inline-flex items-center gap-1 text-[10px] text-tone-violet">
-            <Zap size={10} />
-            {t("scenes.pointer.fast")}
-          </span>
-        )}
-        <span className="ml-auto flex items-center gap-1">
-          <Badge>{m.protocol}</Badge>
-          <IconButton title={t("models.editTip")} onClick={onEdit}>
-            <Pencil size={12} />
-          </IconButton>
+      <div className="flex items-center gap-1.5">
+        <span className="mono min-w-0 flex-1 truncate text-sm text-ink" title={m.reference}>
+          {m.reference}
         </span>
+        <RoleTag
+          role="main"
+          on={m.is_default}
+          onClick={m.is_default ? undefined : onSetDefault}
+          title={m.is_default ? t("models.roleMainOn") : t("models.setDefaultTip")}
+        />
+        <RoleTag
+          role="fast"
+          on={m.is_fast}
+          onClick={onSetFast}
+          title={m.is_fast ? t("models.clearFastTip") : t("models.setFastTip")}
+        />
+        <Badge>{m.protocol}</Badge>
+        <IconButton title={t("models.editTip")} onClick={onEdit}>
+          <Pencil size={12} />
+        </IconButton>
       </div>
 
       <div className="mono mt-1 truncate text-[11px] text-dim" title={m.meta}>
@@ -107,25 +186,61 @@ function ModelCard({
           )}
         </div>
       )}
-
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {!m.is_default && (
-          <Button size="sm" onClick={onSetDefault} title={t("models.setDefaultTip")}>
-            {t("models.setDefault")}
-          </Button>
-        )}
-        {!m.is_fast && (
-          <Button size="sm" onClick={onSetFast} title={t("models.setFastTip")}>
-            {t("models.setFast")}
-          </Button>
-        )}
-        {m.is_fast && (
-          <Button size="sm" onClick={() => onSetFast()} title={t("models.clearFastTip")}>
-            {t("models.clearFast")}
-          </Button>
-        )}
-      </div>
     </div>
+  );
+}
+
+/**
+ * 顶部那一栏：此刻谁是主、谁是副。
+ *
+ * 列表再长也不该让人滚着找答案，所以把它单独拎到搜索框上面。点一下滚到对应
+ * 那一条 —— 「看到是谁」和「去改它」之间不该隔着一次滚动。
+ */
+function RoleSlot({
+  role,
+  model,
+  onReveal,
+}: {
+  role: Role;
+  model: ModelRow | null;
+  onReveal: (ref: string) => void;
+}) {
+  const t = useT();
+  const Icon = role === "main" ? Star : Zap;
+  const tone = role === "main" ? "text-tone-blue" : "text-tone-violet";
+  const title = role === "main" ? t("models.roleMain") : t("models.roleFast");
+  const inside = (
+    <>
+      <Icon size={13} className={`icon-optical mt-0.5 shrink-0 ${tone}`} />
+      <span className="min-w-0">
+        <span className="block text-[10px] text-dim">{title}</span>
+        <span
+          className={`mono block truncate text-xs ${model ? "text-ink" : "text-dim"}`}
+          title={model?.reference}
+        >
+          {model ? model.reference : t("models.roleFastUnset")}
+        </span>
+        {model?.label && <span className="block truncate text-[10px] text-dim">{model.label}</span>}
+      </span>
+    </>
+  );
+
+  if (!model) {
+    return (
+      <div className="flex min-w-0 items-start gap-2 rounded-xl border border-dashed border-edge px-3 py-2.5">
+        {inside}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onReveal(model.reference)}
+      title={t("models.revealTip")}
+      className="carter-press flex min-w-0 items-start gap-2 rounded-xl border border-edge bg-card px-3 py-2.5 text-left hover:bg-ink/[0.03]"
+    >
+      {inside}
+    </button>
   );
 }
 
@@ -271,6 +386,173 @@ function MaxOutputTokensRow() {
   );
 }
 
+/**
+ * 模型列表本体：主 / 副一栏 + 搜索 + 按渠道分组的卡片。
+ *
+ * 状态（查询词、定位高亮）留在这里，`models` 由外面通过 `useAsync` 拿 —— 重拉时
+ * 旧数据还在，所以搜索词不会因为点了「设为主模型」就丢。
+ */
+function ModelList({
+  models,
+  onChanged,
+  onEdit,
+}: {
+  models: ModelRow[];
+  onChanged: () => void;
+  onEdit: (m: ModelRow) => void;
+}) {
+  const t = useT();
+  const [query, setQuery] = useState("");
+  const [flash, setFlash] = useState<string | null>(null);
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  const q = query.trim();
+  const shown = useMemo(() => matchModels(models, query), [models, query]);
+
+  // 后端已按渠道名排好序，这里只在相邻处断开，不重新排 —— 顺序变来变去比分组更烦人。
+  const groups = useMemo(() => {
+    const out: { provider: string; rows: ModelRow[] }[] = [];
+    for (const m of shown) {
+      const last = out[out.length - 1];
+      if (last && last.provider === m.provider) last.rows.push(m);
+      else out.push({ provider: m.provider, rows: [m] });
+    }
+    return out;
+  }, [shown]);
+
+  const main = models.find((m) => m.is_default) ?? null;
+  const fast = models.find((m) => m.is_fast) ?? null;
+
+  function reveal(reference: string) {
+    // 按引用找卡片：属性值里可能有 `/`、`.`，用选择器前先转义引号。
+    const el = document.querySelector<HTMLElement>(
+      `[data-model-ref="${reference.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"]`,
+    );
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+    setFlash(reference);
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setFlash(null), 1400);
+  }
+
+  function setDefault(m: ModelRow) {
+    setDefaultModel(m.reference)
+      .then(() => {
+        toastOk(t("models.defaultSet", { ref: m.reference }));
+        // 配置只管新对话；已开着的会话要收到 set_model 才会换，
+        // 否则「切了模型」对正在聊的这条不生效。
+        const sid = useStore.getState().sessionId;
+        if (sid) {
+          sendCommand(sid, { type: "set_model", model: m.reference }).catch(toastError);
+        }
+        onChanged();
+      })
+      .catch(toastError);
+  }
+
+  function toggleFast(m: ModelRow) {
+    // 已经是副模型 → 再点一次是清除（按钮 title 已经说明）。
+    const next = m.is_fast ? null : m.reference;
+    setFastModel(next)
+      .then(() => {
+        toastOk(next ? t("models.fastSet", { ref: next }) : t("models.fastCleared"));
+        onChanged();
+      })
+      .catch(toastError);
+  }
+
+  return (
+    <>
+      <div className="mb-4 grid gap-2 sm:grid-cols-2">
+        <RoleSlot role="main" model={main} onReveal={reveal} />
+        <RoleSlot role="fast" model={fast} onReveal={reveal} />
+      </div>
+
+      <div className="relative mb-3">
+        <Search
+          size={13}
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-dim"
+        />
+        <Input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && query) {
+              e.preventDefault();
+              setQuery("");
+            }
+          }}
+          placeholder={t("models.searchPlaceholder")}
+          aria-label={t("models.searchPlaceholder")}
+          className="py-1.5 pl-8 pr-20 text-xs"
+        />
+        {q ? (
+          <span className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
+            <span className="mono text-[10px] text-dim">
+              {t("models.searchCount", { n: shown.length, total: models.length })}
+            </span>
+            <IconButton title={t("models.clearSearch")} onClick={() => setQuery("")}>
+              <X size={12} />
+            </IconButton>
+          </span>
+        ) : (
+          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-dim">
+            {t("models.searchScope")}
+          </span>
+        )}
+      </div>
+
+      {shown.length === 0 ? (
+        // 搜不到时给出口，而不是一片空白。
+        <div className="rounded-xl border border-dashed border-edge px-4 py-10 text-center text-xs text-dim">
+          {t("models.noMatch", { q: query.trim() })}
+          <button
+            type="button"
+            onClick={() => setQuery("")}
+            className="ml-1 text-tone-blue hover:underline"
+          >
+            {t("models.clearSearch")}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {groups.map((g) => (
+            <div key={g.provider}>
+              {/* 只有一个渠道时这一行是废话，直接省掉。 */}
+              {groups.length > 1 && (
+                <div className="mb-1.5 flex items-center gap-2">
+                  <span className="mono text-[11px] font-medium text-ink">{g.provider}</span>
+                  <span className="text-[10px] text-dim">
+                    {t("models.providerCount", { n: g.rows.length })}
+                  </span>
+                  <span className="h-px flex-1 bg-edge" />
+                </div>
+              )}
+              <div className="space-y-2">
+                {g.rows.map((m) => (
+                  <ModelCard
+                    key={m.reference}
+                    m={m}
+                    flash={flash === m.reference}
+                    onEdit={() => onEdit(m)}
+                    onSetDefault={() => setDefault(m)}
+                    onSetFast={() => toggleFast(m)}
+                  />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function ModelsPage() {
   const t = useT();
   const state = useAsync(listModels, []);
@@ -324,49 +606,11 @@ export function ModelsPage() {
 
       <CompactionRow />
 
-      <div className="space-y-2">
-        <AsyncBody state={state} empty={t("models.empty")}>
-          {(models: ModelRow[]) => (
-            <>
-              {models.map((m) => (
-                <ModelCard
-                  key={m.reference}
-                  m={m}
-                  onEdit={() => setEditing(m)}
-                  onSetDefault={() => {
-                    setDefaultModel(m.reference)
-                      .then(() => {
-                        toastOk(t("models.defaultSet", { ref: m.reference }));
-                        // 配置只管新对话；已开着的会话要收到 set_model 才会换，
-                        // 否则「切了模型」对正在聊的这条不生效。
-                        const sid = useStore.getState().sessionId;
-                        if (sid) {
-                          sendCommand(sid, { type: "set_model", model: m.reference }).catch(
-                            toastError,
-                          );
-                        }
-                        state.reload();
-                      })
-                      .catch(toastError);
-                  }}
-                  onSetFast={() => {
-                    // 已经是副模型 → 再点一次是清除（按钮文案已经说明）。
-                    const next = m.is_fast ? null : m.reference;
-                    setFastModel(next)
-                      .then(() => {
-                        toastOk(
-                          next ? t("models.fastSet", { ref: next }) : t("models.fastCleared"),
-                        );
-                        state.reload();
-                      })
-                      .catch(toastError);
-                  }}
-                />
-              ))}
-            </>
-          )}
-        </AsyncBody>
-      </div>
+      <AsyncBody state={state} empty={t("models.empty")}>
+        {(models: ModelRow[]) => (
+          <ModelList models={models} onChanged={state.reload} onEdit={setEditing} />
+        )}
+      </AsyncBody>
 
       {editing !== undefined && (
         <ModelEditor
