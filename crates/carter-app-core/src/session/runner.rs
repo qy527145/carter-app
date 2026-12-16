@@ -80,6 +80,53 @@ impl Runner {
         }
     }
 
+    /// 装上一份已经解析好的模型：上下文、句柄、会话文件、界面一次对齐。
+    ///
+    /// 空闲时换模型（`handle_command`）与生成中选中、轮到轮末再生效（见
+    /// [`Runner::apply_pending_model`]）共用这一份 —— 两条路各写一遍，迟早有一条
+    /// 忘了落盘，或者忘了告诉界面。
+    pub(super) fn install_model(&mut self, resolved: carter::provider::resolve::ResolvedProvider) {
+        self.ctx.model = resolved.model;
+        self.ctx.provider = resolved.provider;
+        self.ctx.unsupported_server_tools = resolved.unsupported_server_tools;
+        // 句柄上那份是「这条会话现在用什么」的公共真相：换模型的命令认它（同值就
+        // 不重复切），侧边聊天按它继承，接回会话时界面也读它。
+        self.ctx
+            .handle
+            .model
+            .store(Arc::new(self.ctx.model.clone()));
+        // 会话文件里的模型跟着换（见 `transcript::model_ref`），侧栏那一行才不会
+        // 一直写着建会话时的那个。
+        self.persist_model();
+        // 前端据 `model_changed` 改标签，并顺手重拉会话列表。
+        self.emit(SessionEvent::ModelChanged {
+            model: self.ctx.model.api_name.clone(),
+            model_ref: self.ctx.model.key.clone(),
+        });
+        // 窗口大小跟着模型变，百分比要重算。
+        self.emit_context();
+    }
+
+    /// 轮次边界：把生成中选定的模型换过去。
+    ///
+    /// 只在**两次请求之间**做（`run_one_turn` 开头）。放在一轮中间会让同一段回答
+    /// 前后出自两个模型，而计费、上下文窗口、压缩阈值这一轮都是按旧模型算的 ——
+    /// 跨协议时历史里的思考块签名还会被新渠道拒掉。
+    pub(super) fn apply_pending_model(&mut self) {
+        let Some(target) = take_pending_model(&self.ctx) else {
+            return;
+        };
+        // 又选回了正在用的那个：什么都不用做（`note_pending_model` 已经把标签改回来了）。
+        if target == self.ctx.model.key {
+            return;
+        }
+        self.ctx.refresh();
+        match switch_model(&self.ctx, &target) {
+            Ok(resolved) => self.install_model(resolved),
+            Err(e) => self.error(&format!("切换模型失败：{e}")),
+        }
+    }
+
     /// 这条会话的 runner 退出了：把「用户开过它」的登记摘掉。
     ///
     /// 登记只活到这一份 runner 为止：再打开（`user_resumed` / `attach_session`）会重新记。
@@ -174,6 +221,10 @@ impl Runner {
         let inbox = self.ctx.handle.inbox.clone();
 
         loop {
+            // 生成中选定的模型：这一轮已经收尾，趁着回到空闲把它换过去 —— 用户按完
+            // 菜单不必再发一条消息才生效。自动继续那种「一轮接一轮」的链不回到这里，
+            // 由 `run_one_turn` 开头那一处接上。
+            self.apply_pending_model();
             let cmd = match self.queued.pop_front() {
                 Some(c) => c,
                 None => {
@@ -282,31 +333,10 @@ impl Runner {
                 self.ctx.refresh();
                 match switch_model(&self.ctx, &model) {
                     Ok(resolved) => {
-                        self.ctx.model = resolved.model;
-                        self.ctx.provider = resolved.provider;
-                        self.ctx.unsupported_server_tools = resolved.unsupported_server_tools;
-                        self.persist_model();
-                        // 界面手里的会话列表是之前拉的：这一行不刷新的话，侧栏
-                        // 还写着建会话时那个模型，直到下一次重拉列表。
-                        self.emit(SessionEvent::Title {
-                            title: String::new(),
-                        });
-                        self.ctx
-                            .handle
-                            .model
-                            .store(Arc::new(self.ctx.model.clone()));
-                        // 换模型要同时告诉前端两件事：真正发给上游的名字（`Notice` 里
-                        // 那句话用它），以及 `渠道/显示名`（界面上的模型标签用它）。
-                        self.emit(SessionEvent::ModelChanged {
-                            model: self.ctx.model.api_name.clone(),
-                            model_ref: self.ctx.model.key.clone(),
-                        });
-                        // 换模型是「操作已生效」的回执，不需要在对话顶部挂一条等人来关：
-                        // 输入框下面那行模型标签已经跟着变了，这里再用一条自己走的
-                        // toast 确认一下即可。
+                        self.install_model(resolved);
+                        // 空闲时这一刻就生效了，直接说一句；生成中选的那条等轮末
+                        // 换过去（见 `note_pending_model`），那时已经说过「结束后生效」。
                         self.toast(&format!("模型已切换为 {}", self.ctx.model.api_name));
-                        // 窗口大小跟着模型变，百分比要重算。
-                        self.emit_context();
                     }
                     Err(e) => self.error(&format!("切换模型失败：{e}")),
                 }

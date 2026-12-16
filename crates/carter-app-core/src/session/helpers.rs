@@ -153,6 +153,69 @@ pub(super) fn drop_queued(queue: &mut VecDeque<Command>, id: u64) {
     queue.retain(|c| !matches!(c, Command::SendPrompt { id: Some(q), .. } if *q == id));
 }
 
+/// 生成中选了新模型：记下来，等这一轮结束、下一次请求之前换过去。
+///
+/// **不在一次回答中途换**：这段回答本来就是旧模型开的头，中途换过去，同一段回答
+/// 前后出自两个模型；跨协议时更糟 —— 历史里的思考块签名只对原来那套协议有效，
+/// 换一个渠道再发会被上游直接拒掉。而计费、上下文窗口、压缩阈值这一轮也都是按
+/// 旧模型算的，中途换会让它们全部错位。
+///
+/// 但**界面要立刻有反馈**：标签当场变成选中的那个，再配一条自己走的 toast 说明
+/// 「本轮回答结束后生效」。点了半天没反应，才是真正说不通的体验。
+pub(super) fn note_pending_model(ctx: &SessionCtx, model: String) {
+    let mut slot = ctx.pending_model.lock().unwrap_or_else(|e| e.into_inner());
+    // 又选回了正在用的那个：撤掉挂起的切换，标签跟着回到它。
+    if model == ctx.model.key {
+        slot.take();
+        emit(
+            &ctx.shell,
+            &ctx.handle.id,
+            SessionEvent::ModelChanged {
+                model: ctx.model.api_name.clone(),
+                model_ref: ctx.model.key.clone(),
+            },
+        );
+        return;
+    }
+    *slot = Some(model.clone());
+    drop(slot);
+    // 这里解析不了完整信息（`switch_model` 要读配置与模型目录），所以「真正发给
+    // 上游的名字」先用块名顶上；换过去的那一刻会再发一条带 `api_name` 的。
+    emit(
+        &ctx.shell,
+        &ctx.handle.id,
+        SessionEvent::ModelChanged {
+            model: ref_name(&model),
+            model_ref: model.clone(),
+        },
+    );
+    emit(
+        &ctx.shell,
+        &ctx.handle.id,
+        SessionEvent::Notice {
+            message: format!("已选 {model}，这一轮回答结束后切换"),
+            level: Some("transient".to_string()),
+        },
+    );
+}
+
+/// 引用里的块名：`渠道/块名` → `块名`。没有 `/` 时整串就是块名。
+pub(super) fn ref_name(reference: &str) -> String {
+    reference
+        .rsplit_once('/')
+        .map(|(_, name)| name)
+        .unwrap_or(reference)
+        .to_string()
+}
+
+/// 取走挂起的模型切换请求（有的话）。
+pub(super) fn take_pending_model(ctx: &SessionCtx) -> Option<String> {
+    ctx.pending_model
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+}
+
 /// 一轮**正在跑**时到达的命令：立刻生效的当场处理，其余进 `queued` 等这一轮跑完。
 ///
 /// 读命令通道的地方有三个（等模型首字、读流、跑工具），它们都在 `run_one_turn`
@@ -267,6 +330,9 @@ pub(super) fn handle_live_command(
                 },
             );
         }
+        // 生成中换模型：不打断这一轮，也不排到轮末等整条任务跑完 —— 记下来，
+        // 这一轮结束、下一条消息之前换过去（见 `note_pending_model`）。
+        Command::SetModel { model } => note_pending_model(ctx, model),
         other => queued.push_back(other),
     }
     false

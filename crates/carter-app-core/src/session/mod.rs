@@ -459,6 +459,7 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
         shells: handle.background.clone(),
         running: crate::tools::control::RunningTools::new(),
         tool_edits,
+        pending_model: std::sync::Mutex::new(None),
     };
     // 会话文件里还没标题（`meta` 下面要整个移进 Runner，先问一句）。
     // 调用方给了标题（助理派工单时那个 `title`）：新会话一开始就叫这个名字，
@@ -604,6 +605,7 @@ pub(crate) fn start_side(w: SideWiring, id: String, parent_id: String) -> Arc<Se
         shells: handle.background.clone(),
         running: crate::tools::control::RunningTools::new(),
         tool_edits,
+        pending_model: std::sync::Mutex::new(None),
     };
     let runner = Runner {
         meta: side_meta(&handle),
@@ -748,6 +750,13 @@ struct SessionCtx {
     /// 监听只知道「变了」，说不出是谁改的；这一份能给「写入 / 修改」标签，也能把
     /// **子 agent** 的写入算进这条会话的变更清单。轮首清空、轮末取走。
     tool_edits: Arc<crate::changes::ToolEdits>,
+    /// 生成中被选中的新模型：`SetModel` 在 `run_turn` 跑着时不再排到轮末，而是
+    /// 记在这里，等**下一次模型请求前**由 `ContextTap` 取走（见 `sinks.rs`）。
+    ///
+    /// 放在上下文里而不是 `Runner` 上：`run_turn` 正可变借用着 `self.thread`，
+    /// 而在 select 里读到命令的那个分支只有 `&SessionCtx`（见 `handle_live_command`）。
+    /// 值是模型引用（`渠道/显示名`），解析到 provider 的活儿由取走的那一方去做。
+    pending_model: std::sync::Mutex<Option<String>>,
 }
 
 impl SessionCtx {

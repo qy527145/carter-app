@@ -329,6 +329,7 @@ mod live_commands {
             shell_cwd: carter::tools::ShellCwd::new(dir),
             running: crate::tools::control::RunningTools::new(),
             tool_edits,
+            pending_model: std::sync::Mutex::new(None),
         }
     }
 
@@ -436,6 +437,65 @@ mod live_commands {
             .into_iter()
             .map(|p| (p.id, p.raw))
             .collect()
+    }
+
+    /// 生成中换模型：不打断这一轮、也不排到轮末，而是记成「这一轮结束后切换」。
+    ///
+    /// 之前它走兜底分支进 `queued` 队尾 —— 一条跑几分钟的工具链会把切换压到最后，
+    /// 用户点完菜单看着标签没变，以为切换坏了。
+    #[test]
+    pub(super) fn a_model_switch_mid_turn_waits_for_the_turn_boundary() {
+        let ctx = live_ctx();
+        ctx.handle.steer.set_open(true);
+        let mut queued = VecDeque::new();
+        let (mut goal, mut changes) = (None, None);
+        let stop = handle_live_command(
+            Command::SetModel {
+                model: "other/model".into(),
+            },
+            &ctx,
+            &mut queued,
+            &mut goal,
+            &mut changes,
+            0,
+        );
+        assert!(!stop, "换模型不该打断这一轮");
+        assert!(queued.is_empty(), "也不该排到轮末等整条任务跑完");
+        assert_eq!(
+            take_pending_model(&ctx).as_deref(),
+            Some("other/model"),
+            "记在轮次边界取走的位置上"
+        );
+    }
+
+    /// 又选回正在用的那个：挂起的切换撤掉，不会在轮末白切一次。
+    #[test]
+    pub(super) fn picking_the_current_model_again_drops_the_pending_switch() {
+        let ctx = live_ctx();
+        ctx.handle.steer.set_open(true);
+        let mut queued = VecDeque::new();
+        let (mut goal, mut changes) = (None, None);
+        handle_live_command(
+            Command::SetModel {
+                model: "other/model".into(),
+            },
+            &ctx,
+            &mut queued,
+            &mut goal,
+            &mut changes,
+            0,
+        );
+        handle_live_command(
+            Command::SetModel {
+                model: ctx.model.key.clone(),
+            },
+            &ctx,
+            &mut queued,
+            &mut goal,
+            &mut changes,
+            0,
+        );
+        assert_eq!(take_pending_model(&ctx), None);
     }
 
     /// `run_turn` 跑着时，用户发的消息作为插话等下一次请求带走 —— 不排到轮末，也不打断。
@@ -771,6 +831,7 @@ mod live_turn {
             shell_cwd: carter::tools::ShellCwd::new(dir.clone()),
             running: crate::tools::control::RunningTools::new(),
             tool_edits: Arc::new(crate::changes::ToolEdits::new(&dir)),
+            pending_model: std::sync::Mutex::new(None),
         };
         let mut thread = Thread::new_empty();
         thread.append_user("跑一条很久的命令");

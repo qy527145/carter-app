@@ -540,6 +540,9 @@ impl Runner {
         &mut self,
         git: Option<carter::session::GitInfo>,
     ) -> TurnResult {
+        // 生成中选定的模型在**这里**生效：两次请求之间，同一段回答不会被劈成两半。
+        // 放在系统提示与工具表之前 —— 那些都是按当前模型算的（能力、窗口、tokenizer）。
+        self.apply_pending_model();
         let system = self.turn_system(git.as_ref());
         // 只有状态为 active 时模型才该调 goal_update。
         self.goal_signal.set_armed(
