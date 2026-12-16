@@ -1365,6 +1365,10 @@ const DICT: Record<string, readonly [string, string]> = {
   "tools.offCount": ["已关闭 {n} 个：{names}", "{n} off: {names}"],
   "tools.empty": ["没有可用的内置工具。", "No built-in tools available."],
   "cua.title": ["电脑操作", "Computer use"],
+  "cua.permissions": ["系统权限", "System permissions"],
+  "cua.permissionGranted": ["已授予", "Granted"],
+  "cua.permissionMissing": ["未授予", "Not granted"],
+  "cua.requestPermission": ["去授权", "Grant"],
   "cua.intro": [
     "授权按程序走，不按窗口：同一个程序开几个窗口也不影响，关掉窗口照样算数。没授权的一律拒绝。",
     "Permission follows the application, not the window: several windows of one program make no difference, and closing a window keeps it. Anything not granted is denied.",

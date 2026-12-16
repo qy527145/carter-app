@@ -22,10 +22,33 @@ pub struct Status {
     pub methods: Vec<String>,
     pub app_level_accessibility: bool,
     pub system_input: bool,
+    /// 系统级权限（macOS 的辅助功能 / 屏幕录制）。Windows 上是空表。
+    /// 与授权表是两回事：授权表管「能不能操作这个程序」，这里管「系统让不让
+    /// 这个进程操作别的程序」。两者都满足才真的能动手。
+    pub permissions: Vec<Permission>,
     /// 授权表的位置。没有记录的应用需要在这里面才会被放行。
     pub grants_path: String,
     /// 不能用时的一句原因（NullDriver 把「缺什么」写在这里）。
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Permission {
+    pub kind: String,
+    pub name: String,
+    pub granted: bool,
+    pub hint: String,
+}
+
+impl From<carter_cua::PermissionState> for Permission {
+    fn from(state: carter_cua::PermissionState) -> Self {
+        Self {
+            kind: state.kind,
+            name: state.name,
+            granted: state.granted,
+            hint: state.hint,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -49,7 +72,8 @@ pub fn grants_path() -> std::path::PathBuf {
 }
 
 pub fn status() -> Status {
-    let caps = driver::platform_driver().capabilities();
+    let driver = driver::platform_driver();
+    let caps = driver.capabilities();
     let supported = !caps.methods.is_empty();
     Status {
         supported,
@@ -60,8 +84,29 @@ pub fn status() -> Status {
         methods: caps.methods,
         app_level_accessibility: caps.app_level_accessibility,
         system_input: caps.system_input,
+        permissions: driver
+            .permissions()
+            .into_iter()
+            .map(Permission::from)
+            .collect(),
         grants_path: grants_path().to_string_lossy().to_string(),
     }
+}
+
+/// 主动申请一项系统权限，并返回申请后的完整状态。
+///
+/// macOS 的屏幕录制要重启进程才生效，所以这里返回的 `granted` 仍可能是 false ——
+/// 界面据此提示「已打开系统设置，勾选后重启应用」，而不是当成失败。
+pub fn request_permission(kind: &str) -> Result<Vec<Permission>, String> {
+    let driver = driver::platform_driver();
+    driver
+        .request_permission(kind)
+        .map_err(|e| e.to_model_string())?;
+    Ok(driver
+        .permissions()
+        .into_iter()
+        .map(Permission::from)
+        .collect())
 }
 
 /// 界面用的那份门面。截图准入给 `text_only` —— 列窗口不需要图，

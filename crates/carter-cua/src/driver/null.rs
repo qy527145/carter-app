@@ -24,9 +24,7 @@ impl NullDriver {
     pub fn for_current_platform() -> Self {
         let platform = Platform::current();
         let reason = match platform {
-            Platform::Macos => {
-                "macOS 驱动尚未实现：需要 AXUIElement（无障碍树）+ CGEvent（输入）+ ScreenCaptureKit（截图），并申请「辅助功能」与「屏幕录制」两项权限"
-            }
+            Platform::Macos => "macOS 驱动只在 macOS 上编译（当前构件的目标平台不是 macOS）",
             Platform::Linux => {
                 "Linux 驱动尚未实现：X11 下可走 AT-SPI2（D-Bus），Wayland 没有通用方案"
             }

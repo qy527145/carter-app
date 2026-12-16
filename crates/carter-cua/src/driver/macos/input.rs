@@ -1,0 +1,385 @@
+//! 输入：CGEvent。
+//!
+//! ## 只做「按下 + 立刻释放」
+//!
+//! 和 Windows 驱动同一条规矩：一次调用里按下的键一定在同一次调用里松开。
+//! `release_inputs` 因此是空操作 —— 但动作保留，工具层的 schema 不必为平台改。
+//!
+//! ## 修饰键为什么只设 flags，不单独发修饰键事件
+//!
+//! 真实的键盘会先发一次 Command 的 keydown，再在后续按键事件上带
+//! `MaskCommand` 标记。合成时只看标记就够了（`CGEventSetFlags`），单独补发
+//! 修饰键反而会在部分应用里产生两次「按下 Command」的边沿。
+//!
+//! ## 权限
+//!
+//! 向别的应用投递合成事件需要「辅助功能」权限。没有权限时事件会被系统静默丢掉 ——
+//! 静默失败是最难排查的一种，所以每个动作前都先查一次，明确报 `PERMISSION_DENIED`。
+
+use objc2_core_foundation::CGPoint;
+use objc2_core_graphics::{
+    CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton,
+    CGScrollEventUnit,
+};
+
+use super::ax;
+use crate::types::{CuaError, CuaResult, ErrorCode, Point};
+
+fn post(event: &CGEvent) {
+    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event));
+}
+
+fn mouse_event(
+    kind: CGEventType,
+    point: Point,
+    button: CGMouseButton,
+) -> CuaResult<objc2_core_foundation::CFRetained<CGEvent>> {
+    let location = CGPoint {
+        x: f64::from(point.x),
+        y: f64::from(point.y),
+    };
+    CGEvent::new_mouse_event(None, kind, location, button).ok_or_else(|| {
+        CuaError::new(
+            ErrorCode::Native,
+            "CGEventCreateMouseEvent 返回空 —— 输入事件被系统拒绝",
+        )
+    })
+}
+
+fn ensure_input_allowed() -> CuaResult<()> {
+    if ax::trusted() {
+        Ok(())
+    } else {
+        Err(CuaError::new(
+            ErrorCode::PermissionDenied,
+            "需要「辅助功能」权限才能模拟鼠标键盘：系统设置 → 隐私与安全性 → 辅助功能",
+        ))
+    }
+}
+
+/// 指针移到指定位置。先发一次移动事件，再发按下 —— 部分应用只认「移动过」的点击。
+pub fn move_mouse(point: Point) -> CuaResult<()> {
+    let event = mouse_event(CGEventType::MouseMoved, point, CGMouseButton::Left)?;
+    post(&event);
+    Ok(())
+}
+
+fn button_types(button: &str) -> CuaResult<(CGEventType, CGEventType, CGMouseButton)> {
+    Ok(match button {
+        "left" => (
+            CGEventType::LeftMouseDown,
+            CGEventType::LeftMouseUp,
+            CGMouseButton::Left,
+        ),
+        "right" => (
+            CGEventType::RightMouseDown,
+            CGEventType::RightMouseUp,
+            CGMouseButton::Right,
+        ),
+        "middle" => (
+            CGEventType::OtherMouseDown,
+            CGEventType::OtherMouseUp,
+            CGMouseButton::Center,
+        ),
+        other => {
+            return Err(CuaError::invalid_args(format!("不认识的鼠标键: {other}")));
+        }
+    })
+}
+
+/// 在指定位置点击。`count` > 1 时连续点，靠 `MouseEventClickState` 让系统
+/// 认出是双击 / 三击，而不是三次独立单击。
+pub fn click(point: Point, button: &str, count: u32) -> CuaResult<()> {
+    ensure_input_allowed()?;
+    let (down, up, cg_button) = button_types(button)?;
+    move_mouse(point)?;
+    for i in 1..=count.max(1) {
+        let down_event = mouse_event(down, point, cg_button)?;
+        CGEvent::set_integer_value_field(
+            Some(&down_event),
+            CGEventField::MouseEventClickState,
+            i64::from(i),
+        );
+        post(&down_event);
+
+        let up_event = mouse_event(up, point, cg_button)?;
+        CGEvent::set_integer_value_field(
+            Some(&up_event),
+            CGEventField::MouseEventClickState,
+            i64::from(i),
+        );
+        post(&up_event);
+    }
+    Ok(())
+}
+
+/// 按住左键从一点拖到另一点。分几步走：一次性跳过去，很多控件认不出是拖拽。
+pub fn drag(from: Point, to: Point) -> CuaResult<()> {
+    ensure_input_allowed()?;
+    move_mouse(from)?;
+    let down = mouse_event(CGEventType::LeftMouseDown, from, CGMouseButton::Left)?;
+    post(&down);
+    for i in 1..=8 {
+        let interpolated = Point {
+            x: from.x + (to.x - from.x) * i / 8,
+            y: from.y + (to.y - from.y) * i / 8,
+        };
+        let moved = mouse_event(
+            CGEventType::LeftMouseDragged,
+            interpolated,
+            CGMouseButton::Left,
+        )?;
+        post(&moved);
+    }
+    let up = mouse_event(CGEventType::LeftMouseUp, to, CGMouseButton::Left)?;
+    post(&up);
+    Ok(())
+}
+
+/// 在指定位置滚动。`delta` 正数向下（与 Windows 驱动的口径一致）。
+pub fn scroll(point: Point, delta: i32) -> CuaResult<()> {
+    ensure_input_allowed()?;
+    move_mouse(point)?;
+    // CGEvent 的 wheel1 正数是向上滚，这里取反。
+    let event = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Line, 1, -delta, 0, 0)
+        .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateScrollWheelEvent 失败"))?;
+    post(&event);
+    Ok(())
+}
+
+/// 输入一段字面文字。整段放进一个事件：UTF-16 码元一起给，emoji 不会被拆坏，
+/// 中文也绕过输入法直接落成字符（模型要的正是「字面文字」）。
+pub fn type_text(text: &str) -> CuaResult<()> {
+    ensure_input_allowed()?;
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    if utf16.is_empty() {
+        return Ok(());
+    }
+    if utf16.len() > u32::MAX as usize {
+        return Err(CuaError::invalid_args("文本过长"));
+    }
+
+    let down = CGEvent::new_keyboard_event(None, 0, true)
+        .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateKeyboardEvent 失败"))?;
+    unsafe {
+        CGEvent::keyboard_set_unicode_string(Some(&down), utf16.len() as u64, utf16.as_ptr())
+    };
+    post(&down);
+
+    let up = CGEvent::new_keyboard_event(None, 0, false)
+        .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateKeyboardEvent 失败"))?;
+    post(&up);
+    Ok(())
+}
+
+/// 按一次键，可带修饰键。
+pub fn press_key(key: &str, modifiers: &[&str]) -> CuaResult<()> {
+    ensure_input_allowed()?;
+    let code = keycode(key)?;
+    let mut flags = CGEventFlags::empty();
+    for modifier in modifiers {
+        flags |= match *modifier {
+            "ctrl" => CGEventFlags::MaskControl,
+            "alt" => CGEventFlags::MaskAlternate,
+            "shift" => CGEventFlags::MaskShift,
+            "meta" => CGEventFlags::MaskCommand,
+            other => {
+                return Err(CuaError::invalid_args(format!("不认识的修饰键: {other}")));
+            }
+        };
+    }
+
+    let down = CGEvent::new_keyboard_event(None, code, true)
+        .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateKeyboardEvent 失败"))?;
+    CGEvent::set_flags(Some(&down), flags);
+    post(&down);
+
+    let up = CGEvent::new_keyboard_event(None, code, false)
+        .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateKeyboardEvent 失败"))?;
+    CGEvent::set_flags(Some(&up), flags);
+    post(&up);
+    Ok(())
+}
+
+/// 键名 → 虚拟键码。键码是**物理位置**，这里按 US 布局的对应关系给出，
+/// 与模型看到的字符一致；非 US 布局上字符映射会随布局变，但功能键不受影响。
+fn keycode(key: &str) -> CuaResult<u16> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(CuaError::invalid_args("缺少键名"));
+    }
+
+    // 单字符：字母、数字、常见标点。
+    if key.chars().count() == 1
+        && let Some(code) = char_keycode(key.chars().next().unwrap())
+    {
+        return Ok(code);
+    }
+
+    let lower = key.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix('f')
+        && let Ok(n) = rest.parse::<u16>()
+        && (1..=20).contains(&n)
+    {
+        return Ok(match n {
+            1 => 0x7A,
+            2 => 0x78,
+            3 => 0x63,
+            4 => 0x76,
+            5 => 0x60,
+            6 => 0x61,
+            7 => 0x62,
+            8 => 0x64,
+            9 => 0x65,
+            10 => 0x6D,
+            11 => 0x67,
+            12 => 0x6F,
+            13 => 0x69,
+            14 => 0x6B,
+            15 => 0x71,
+            16 => 0x6A,
+            17 => 0x40,
+            18 => 0x4F,
+            19 => 0x50,
+            20 => 0x5A,
+            _ => unreachable!(),
+        });
+    }
+
+    Ok(match lower.as_str() {
+        "enter" | "return" => 0x24,
+        "tab" => 0x30,
+        "esc" | "escape" => 0x35,
+        "space" | "spacebar" => 0x31,
+        "backspace" | "delete" => 0x33,
+        "forwarddelete" => 0x75,
+        "home" => 0x73,
+        "end" => 0x77,
+        "pageup" | "page_up" => 0x74,
+        "pagedown" | "page_down" => 0x79,
+        "up" | "arrowup" => 0x7E,
+        "down" | "arrowdown" => 0x7D,
+        "left" | "arrowleft" => 0x7B,
+        "right" | "arrowright" => 0x7C,
+        "minus" => 0x1B,
+        "equal" => 0x18,
+        "leftbracket" => 0x21,
+        "rightbracket" => 0x1E,
+        "backslash" => 0x2A,
+        "semicolon" => 0x29,
+        "quote" => 0x27,
+        "comma" => 0x2B,
+        "period" => 0x2F,
+        "slash" => 0x2C,
+        "grave" | "backtick" => 0x32,
+        "capslock" => 0x39,
+        other => {
+            return Err(CuaError::invalid_args(format!("不认识的键: {other}")));
+        }
+    })
+}
+
+fn char_keycode(c: char) -> Option<u16> {
+    Some(match c.to_ascii_lowercase() {
+        'a' => 0x00,
+        's' => 0x01,
+        'd' => 0x02,
+        'f' => 0x03,
+        'h' => 0x04,
+        'g' => 0x05,
+        'z' => 0x06,
+        'x' => 0x07,
+        'c' => 0x08,
+        'v' => 0x09,
+        'b' => 0x0B,
+        'q' => 0x0C,
+        'w' => 0x0D,
+        'e' => 0x0E,
+        'r' => 0x0F,
+        'y' => 0x10,
+        't' => 0x11,
+        '1' => 0x12,
+        '2' => 0x13,
+        '3' => 0x14,
+        '4' => 0x15,
+        '6' => 0x16,
+        '5' => 0x17,
+        '9' => 0x19,
+        '7' => 0x1A,
+        '8' => 0x1C,
+        '0' => 0x1D,
+        'o' => 0x1F,
+        'u' => 0x20,
+        'i' => 0x22,
+        'p' => 0x23,
+        'l' => 0x25,
+        'j' => 0x26,
+        'k' => 0x28,
+        'n' => 0x2D,
+        'm' => 0x2E,
+        '=' => 0x18,
+        '-' => 0x1B,
+        ']' => 0x1E,
+        '[' => 0x21,
+        '\\' => 0x2A,
+        ';' => 0x29,
+        '\'' => 0x27,
+        ',' => 0x2B,
+        '/' => 0x2C,
+        '.' => 0x2F,
+        '`' => 0x32,
+        ' ' => 0x31,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_and_digits_map_to_us_layout_keycodes() {
+        assert_eq!(keycode("a").unwrap(), 0x00);
+        assert_eq!(keycode("S").unwrap(), 0x01);
+        assert_eq!(keycode("z").unwrap(), 0x06);
+        assert_eq!(keycode("0").unwrap(), 0x1D);
+        assert_eq!(keycode("1").unwrap(), 0x12);
+    }
+
+    #[test]
+    fn named_keys_cover_the_schema_examples() {
+        assert_eq!(keycode("Enter").unwrap(), 0x24);
+        assert_eq!(keycode("return").unwrap(), 0x24);
+        assert_eq!(keycode("Tab").unwrap(), 0x30);
+        assert_eq!(keycode("Escape").unwrap(), 0x35);
+        assert_eq!(keycode("Up").unwrap(), 0x7E);
+        assert_eq!(keycode("F5").unwrap(), 0x60);
+        assert_eq!(keycode("f20").unwrap(), 0x5A);
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected_instead_of_guessed() {
+        assert_eq!(keycode("").unwrap_err().code, ErrorCode::InvalidArgs);
+        assert_eq!(
+            keycode("hyperkey").unwrap_err().code,
+            ErrorCode::InvalidArgs
+        );
+        assert_eq!(keycode("F21").unwrap_err().code, ErrorCode::InvalidArgs);
+        assert_eq!(
+            keycode("é").unwrap_err().code,
+            ErrorCode::InvalidArgs,
+            "非 ASCII 单字符没有可靠的物理键位"
+        );
+    }
+
+    #[test]
+    fn mouse_buttons_are_limited_to_the_schema_enum() {
+        assert!(button_types("left").is_ok());
+        assert!(button_types("right").is_ok());
+        assert!(button_types("middle").is_ok());
+        assert_eq!(
+            button_types("back").unwrap_err().code,
+            ErrorCode::InvalidArgs
+        );
+    }
+}

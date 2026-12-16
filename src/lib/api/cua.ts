@@ -15,9 +15,23 @@ export type CuaStatus = {
   methods: string[];
   app_level_accessibility: boolean;
   system_input: boolean;
+  /**
+   * 系统级权限（macOS 的辅助功能 / 屏幕录制）。Windows 上是空表。
+   * 授权表管「能不能操作这个程序」，这里管「系统让不让这个进程操作别的程序」。
+   */
+  permissions: CuaPermission[];
   grants_path: string;
   /** 不能用时的一句原因，直接摆到界面上。 */
   reason: string | null;
+};
+
+export type CuaPermission = {
+  /** 机器名：`accessibility` / `screen_recording`。 */
+  kind: string;
+  name: string;
+  granted: boolean;
+  /** 没授予时去哪打开、为什么需要它。 */
+  hint: string;
 };
 
 export type CuaApp = {
@@ -44,6 +58,15 @@ export function listCuaApps(): Promise<CuaApp[]> {
 
 export function listCuaGrants(): Promise<CuaGrantRow[]> {
   return invoke<CuaGrantRow[]>("list_cua_grants");
+}
+
+/**
+ * 申请一项系统权限。macOS 上会弹系统对话框并把用户送到对应的设置页；
+ * 返回值是申请后的完整权限表 —— 屏幕录制通常要重启应用才生效，所以
+ * `granted` 仍可能是 false。
+ */
+export function requestCuaPermission(kind: string): Promise<CuaPermission[]> {
+  return invoke<CuaPermission[]>("request_cua_permission", { kind });
 }
 
 export function setCuaGrant(app: string, allow: boolean): Promise<void> {

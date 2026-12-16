@@ -1,0 +1,514 @@
+//! 无障碍树（AXUIElement）：读树、`invoke`、`set_value`，以及「辅助功能」权限。
+//!
+//! ## 为什么属性名要自己声明
+//!
+//! ## 为什么属性名要自己构造
+//!
+//! `kAXChildrenAttribute` 这类在头文件里是 `#define ... CFSTR("AXChildren")` 宏，
+//! 不是 HIServices 导出的数据符号 —— 按 `extern static` 声明会在链接期失败。
+//! 这里按同样的字符串在运行期构造并缓存（见 [`key`]）。
+//!
+//! ## 为什么每次操作都重新遍历
+//!
+//! 和 Windows 的 UIA 驱动同一个理由：元素序号是 BFS 下标，界面在两次调用之间
+//! 已经变了；缓存住 `AXUIElementRef` 只会更早拿到失效元素。契约层的「代际」
+//! 保证树没换过，这里再按**同一组**遍历参数重走一遍，序号才对得上。
+//!
+//! ## 没有权限时
+//!
+//! 未授予「辅助功能」时 AX 调用会返回 `kAXErrorAPIDisabled` / `CannotComplete`。
+//! 不把它翻译成一个清晰的错误，模型会以为「这个应用没有控件」而一直换路重试。
+//! 所以这里统一翻成 `PERMISSION_DENIED`，并写明去哪打开。
+
+use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString};
+use serde_json::{Value, json};
+
+use super::cf::{self, Owned, Ptr};
+use crate::types::{CuaError, CuaResult, ErrorCode, PermissionState, Rect};
+
+/// 一次遍历的最多元素数与最大深度。与 Windows 驱动保持同一组默认值：
+/// 参数影响元素序号，两个平台的口径不一样的话，模型的经验就换不过去。
+pub const DEFAULT_MAX_ELEMENTS: usize = 300;
+pub const DEFAULT_MAX_DEPTH: u32 = 8;
+
+const HINT: &str = "系统设置 → 隐私与安全性 → 辅助功能，勾选运行 carter 的程序（开发时通常是终端或 target/debug 下的可执行文件）";
+
+pub type Element = Ptr;
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXUIElementCreateApplication(pid: i32) -> Element;
+    fn AXUIElementCopyAttributeValue(element: Element, attribute: Ptr, value: *mut Ptr) -> i32;
+    fn AXUIElementSetAttributeValue(element: Element, attribute: Ptr, value: Ptr) -> i32;
+    fn AXUIElementPerformAction(element: Element, action: Ptr) -> i32;
+    fn AXUIElementSetMessagingTimeout(element: Element, timeout: f32) -> i32;
+    fn AXIsProcessTrusted() -> u8;
+    fn AXIsProcessTrustedWithOptions(options: Ptr) -> u8;
+    fn AXValueGetValue(value: Ptr, the_type: u32, value_ptr: *mut c_void) -> u8;
+}
+
+/// 属性名 / 动作名的 CFString。
+///
+/// 头文件里它们是 `#define kAXChildrenAttribute CFSTR("AXChildren")` 这样的宏，
+/// **不是**导出的数据符号 —— 按 `extern static` 声明会在链接期找不到。这里按同一批
+/// 字符串在运行期构造，并缓存指针：常量数量固定，进程存活期间一直用，故意不释放。
+fn key(name: &'static str) -> Ptr {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    static KEYS: OnceLock<Mutex<HashMap<&'static str, usize>>> = OnceLock::new();
+    let cache = KEYS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut cache = match cache.lock() {
+        Ok(cache) => cache,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if let Some(ptr) = cache.get(name) {
+        return *ptr as Ptr;
+    }
+    let string = CFString::from_static_str(name);
+    let ptr = std::ptr::from_ref(&*string).cast::<c_void>();
+    std::mem::forget(string);
+    cache.insert(name, ptr as usize);
+    ptr
+}
+
+// AXValue 的类型枚举（AXValueConstants.h）。
+const AX_VALUE_CG_POINT: u32 = 1;
+const AX_VALUE_CG_SIZE: u32 = 2;
+
+// AXError：只有要单独处理的几个，其余一律落到通用消息里。
+const AX_ERROR_CANNOT_COMPLETE: i32 = -25204;
+const AX_ERROR_INVALID_UI_ELEMENT: i32 = -25202;
+const AX_ERROR_ATTRIBUTE_UNSUPPORTED: i32 = -25205;
+const AX_ERROR_ACTION_UNSUPPORTED: i32 = -25206;
+const AX_ERROR_NO_VALUE: i32 = -25212;
+const AX_ERROR_API_DISABLED: i32 = -25211;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct CGSize {
+    width: f64,
+    height: f64,
+}
+
+// ---------------------------------------------------------------------------
+// 权限
+// ---------------------------------------------------------------------------
+
+pub fn trusted() -> bool {
+    unsafe { AXIsProcessTrusted() != 0 }
+}
+
+pub fn permission() -> PermissionState {
+    PermissionState {
+        kind: "accessibility".into(),
+        name: "辅助功能".into(),
+        granted: trusted(),
+        hint: HINT.into(),
+    }
+}
+
+/// 主动弹一次系统对话框。**只在进程内第一次需要时弹** —— 每次调用都弹会把
+/// 用户逼疯，而 TCC 的对话框一旦被拒绝，再调也只是沉默。
+pub fn request_trust() -> bool {
+    let options = prompt_options();
+    let granted = unsafe { AXIsProcessTrustedWithOptions(std::ptr::from_ref(&*options).cast()) };
+    granted != 0
+}
+
+fn prompt_options() -> CFRetained<CFDictionary<CFString, CFBoolean>> {
+    // 键的名字就是它的内容，不必再链接一次 kAXTrustedCheckOptionPrompt 符号。
+    let key = CFString::from_static_str("AXTrustedCheckOptionPrompt");
+    let value = CFBoolean::new(true);
+    let keys = [&*key];
+    let values = [value];
+    // from_slices 返回 +1；调用方持有到 AX 调用结束，Drop 时释放一次。
+    CFDictionary::<CFString, CFBoolean>::from_slices(&keys, &values)
+}
+
+fn prompt_once() {
+    static PROMPTED: AtomicBool = AtomicBool::new(false);
+    if !PROMPTED.swap(true, Ordering::SeqCst) {
+        let _ = request_trust();
+    }
+}
+
+fn ensure_trusted() -> CuaResult<()> {
+    if trusted() {
+        return Ok(());
+    }
+    prompt_once();
+    Err(CuaError::new(
+        ErrorCode::PermissionDenied,
+        format!("需要「辅助功能」权限：{HINT}"),
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// 基本读取
+// ---------------------------------------------------------------------------
+
+fn attr(element: Element, name: Ptr) -> Option<Owned> {
+    if element.is_null() {
+        return None;
+    }
+    let mut out: Ptr = std::ptr::null();
+    let code = unsafe { AXUIElementCopyAttributeValue(element, name, &mut out) };
+    if code == 0 { Owned::new(out) } else { None }
+}
+
+fn attr_string(element: Element, name: Ptr) -> Option<String> {
+    attr(element, name).and_then(|v| cf::string(v.as_ptr()))
+}
+
+fn attr_bool(element: Element, name: Ptr) -> Option<bool> {
+    attr(element, name).and_then(|v| cf::boolean(v.as_ptr()))
+}
+
+fn attr_array(element: Element, name: Ptr) -> Vec<Owned> {
+    let Some(value) = attr(element, name) else {
+        return Vec::new();
+    };
+    cf::array_items(value.as_ptr())
+        .into_iter()
+        // 先把每个元素 retain 住，再让 value 释放 —— 顺序反了就是悬垂指针。
+        .filter_map(|child| unsafe { Owned::retain(child) })
+        .collect()
+}
+
+fn attr_point(element: Element) -> Option<CGPoint> {
+    let value = attr(element, key("AXPosition"))?;
+    let mut point = CGPoint::default();
+    let ok = unsafe {
+        AXValueGetValue(
+            value.as_ptr(),
+            AX_VALUE_CG_POINT,
+            (&raw mut point).cast::<c_void>(),
+        )
+    };
+    (ok != 0).then_some(point)
+}
+
+fn attr_size(element: Element) -> Option<CGSize> {
+    let value = attr(element, key("AXSize"))?;
+    let mut size = CGSize::default();
+    let ok = unsafe {
+        AXValueGetValue(
+            value.as_ptr(),
+            AX_VALUE_CG_SIZE,
+            (&raw mut size).cast::<c_void>(),
+        )
+    };
+    (ok != 0).then_some(size)
+}
+
+fn rect_of(element: Element) -> Rect {
+    match (attr_point(element), attr_size(element)) {
+        (Some(p), Some(s)) => Rect::new(
+            p.x.round() as i32,
+            p.y.round() as i32,
+            s.width.round() as i32,
+            s.height.round() as i32,
+        ),
+        _ => Rect::empty(),
+    }
+}
+
+/// 值得读 `AXValue` 的角色。别的控件读一次只是白白多一次跨进程调用。
+fn value_bearing(role: &str) -> bool {
+    matches!(
+        role,
+        "AXTextField"
+            | "AXTextArea"
+            | "AXComboBox"
+            | "AXCheckBox"
+            | "AXRadioButton"
+            | "AXSlider"
+            | "AXStaticText"
+            | "AXPopUpButton"
+            | "AXSearchField"
+            | "AXIncrementor"
+            | "AXProgressIndicator"
+    )
+}
+
+/// `AXTextField` → `text_field`。两个平台的 `role` 用同一种口径，
+/// 模型在 Windows 上学会的判断换台机器还能用。
+fn role_name(role: &str) -> String {
+    let raw = role.strip_prefix("AX").unwrap_or(role);
+    let mut out = String::with_capacity(raw.len() + 4);
+    for (i, c) in raw.chars().enumerate() {
+        if c.is_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    if out.is_empty() {
+        "unknown".into()
+    } else {
+        out
+    }
+}
+
+fn describe(element: Element, index: usize) -> Value {
+    let role_raw = attr_string(element, key("AXRole")).unwrap_or_default();
+    let role = role_name(&role_raw);
+    let subrole = attr_string(element, key("AXSubrole")).unwrap_or_default();
+    let title = attr_string(element, key("AXTitle")).unwrap_or_default();
+    let description = attr_string(element, key("AXDescription")).unwrap_or_default();
+    let identifier = attr_string(element, key("AXIdentifier")).unwrap_or_default();
+    let enabled = attr_bool(element, key("AXEnabled")).unwrap_or(true);
+    let focused = attr_bool(element, key("AXFocused")).unwrap_or(false);
+    let value = if value_bearing(&role_raw) {
+        attr(element, key("AXValue")).and_then(|v| cf::value_string(v.as_ptr()))
+    } else {
+        None
+    };
+    let rect = rect_of(element);
+    let name = if !title.is_empty() {
+        title
+    } else if !description.is_empty() {
+        description
+    } else {
+        String::new()
+    };
+
+    json!({
+        "index": index,
+        "role": role,
+        "subrole": role_name(&subrole),
+        "name": name,
+        "identifier": identifier,
+        "enabled": enabled,
+        "focused": focused,
+        "value": value,
+        "rect": {
+            "x": rect.x,
+            "y": rect.y,
+            "width": rect.width,
+            "height": rect.height,
+        },
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 遍历
+// ---------------------------------------------------------------------------
+
+fn app_element(pid: i32) -> CuaResult<Owned> {
+    let element = unsafe { AXUIElementCreateApplication(pid) };
+    let Some(app) = Owned::new(element) else {
+        return Err(CuaError::new(
+            ErrorCode::WindowChanged,
+            format!("应用 {pid} 不存在或已经退出"),
+        ));
+    };
+    // 默认的跨进程等待可以长达几十秒 —— 一个卡死的应用不能把整轮对话拖住。
+    // 超时会让该应用的属性读取统一失败，返回的也是能看懂的错误。
+    unsafe { AXUIElementSetMessagingTimeout(app.as_ptr(), 1.5) };
+    Ok(app)
+}
+
+fn walk(root: Owned, max_elements: usize, max_depth: u32) -> Vec<Owned> {
+    let mut out: Vec<Owned> = Vec::with_capacity(max_elements.min(128));
+    let mut frontier: VecDeque<(Owned, u32)> = VecDeque::new();
+    frontier.push_back((root, 0));
+
+    while let Some((element, depth)) = frontier.pop_front() {
+        if out.len() >= max_elements {
+            break;
+        }
+        // AX 的消息超时是**逐元素**的：根节点设了不会往下继承。每个元素都设一次，
+        // 否则一个卡死的内层控件仍然能把整轮调用挂住几十秒。
+        unsafe { AXUIElementSetMessagingTimeout(element.as_ptr(), 1.5) };
+
+        let children = if depth < max_depth {
+            if depth == 0 {
+                // 从窗口开始，而不是从应用的 `AXChildren` 开始：后者第一个通常是
+                // 菜单栏，几百个菜单项会把元素预算吃光，真正的内容反而进不来。
+                // 功能键（⌘ 快捷键）仍然可以走 `press_key`。
+                let windows = attr_array(element.as_ptr(), key("AXWindows"));
+                if windows.is_empty() {
+                    attr_array(element.as_ptr(), key("AXChildren"))
+                } else {
+                    windows
+                }
+            } else {
+                attr_array(element.as_ptr(), key("AXChildren"))
+            }
+        } else {
+            Vec::new()
+        };
+        out.push(element);
+        for child in children {
+            if out.len() + frontier.len() >= max_elements {
+                break;
+            }
+            frontier.push_back((child, depth + 1));
+        }
+    }
+    out
+}
+
+fn element_at(pid: i32, index: usize, max_elements: usize, max_depth: u32) -> CuaResult<Owned> {
+    let app = app_element(pid)?;
+    walk(app, max_elements, max_depth)
+        .into_iter()
+        .nth(index)
+        .ok_or_else(|| {
+            CuaError::new(
+                ErrorCode::ElementStale,
+                format!("序号 {index} 超出本次遍历范围 —— 重新 get_tree"),
+            )
+        })
+}
+
+/// 读一整个应用的无障碍树。
+pub fn tree(pid: i32, max_elements: usize, max_depth: u32) -> CuaResult<Value> {
+    ensure_trusted()?;
+    let app = app_element(pid)?;
+    let elements = walk(app, max_elements, max_depth);
+    let mut out = Vec::with_capacity(elements.len());
+    for (i, element) in elements.iter().enumerate() {
+        out.push(describe(element.as_ptr(), i));
+    }
+    Ok(json!({
+        "elements": out,
+        "truncated": elements.len() >= max_elements,
+    }))
+}
+
+/// 触发元素默认动作（`AXPress`）。**不移动指针。**
+pub fn invoke(pid: i32, index: usize, max_elements: usize, max_depth: u32) -> CuaResult<Value> {
+    ensure_trusted()?;
+    let element = element_at(pid, index, max_elements, max_depth)?;
+    let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key("AXPress")) };
+    match code {
+        0 => Ok(json!({ "dispatched": true })),
+        AX_ERROR_ACTION_UNSUPPORTED => Err(CuaError::new(
+            ErrorCode::Native,
+            format!("元素 {index} 不支持按下（可能不是按钮）—— 改用 click"),
+        )),
+        other => Err(ax_error(other, "AXPress")),
+    }
+}
+
+/// 直接写 `AXValue`。比模拟键盘可靠：不依赖焦点，也不会把输入法搅进来。
+pub fn set_value(
+    pid: i32,
+    index: usize,
+    value: &str,
+    max_elements: usize,
+    max_depth: u32,
+) -> CuaResult<Value> {
+    ensure_trusted()?;
+    let element = element_at(pid, index, max_elements, max_depth)?;
+    let cf_value = CFString::from_str(value);
+    let code = unsafe {
+        AXUIElementSetAttributeValue(
+            element.as_ptr(),
+            key("AXValue"),
+            std::ptr::from_ref(&*cf_value).cast::<c_void>(),
+        )
+    };
+    match code {
+        0 => Ok(json!({ "dispatched": true })),
+        AX_ERROR_ATTRIBUTE_UNSUPPORTED => Err(CuaError::new(
+            ErrorCode::Native,
+            format!("元素 {index} 不支持写 Value（可能不是输入框）—— 改用 type_text"),
+        )),
+        other => Err(ax_error(other, "AXSetValue")),
+    }
+}
+
+/// 把所有最小化的窗口还原。`show` 动作在 macOS 上就是这个。
+pub fn unminimize(pid: i32) -> CuaResult<()> {
+    ensure_trusted()?;
+    let app = app_element(pid)?;
+    let false_value = CFBoolean::new(false);
+    let value = std::ptr::from_ref(false_value).cast::<c_void>();
+    for window in attr_array(app.as_ptr(), key("AXWindows")) {
+        unsafe { AXUIElementSetAttributeValue(window.as_ptr(), key("AXMinimized"), value) };
+    }
+    Ok(())
+}
+
+/// AX 的错误码 → 契约层的错误。**错误即数据**：模型看到 `PERMISSION_DENIED`
+/// 才会停下来问人，看到 `NATIVE_ERROR` 会一直换参数重试。
+fn ax_error(code: i32, what: &str) -> CuaError {
+    match code {
+        AX_ERROR_API_DISABLED | AX_ERROR_CANNOT_COMPLETE => {
+            // CannotComplete 在没有「辅助功能」权限时最常出现，其次是应用真的卡住。
+            if !trusted() {
+                prompt_once();
+                CuaError::new(
+                    ErrorCode::PermissionDenied,
+                    format!("需要「辅助功能」权限：{HINT}"),
+                )
+            } else {
+                CuaError::new(
+                    ErrorCode::Native,
+                    format!("{what}: 应用没有响应无障碍请求（可能被系统保护或正在卡顿）"),
+                )
+            }
+        }
+        AX_ERROR_INVALID_UI_ELEMENT => CuaError::new(
+            ErrorCode::WindowChanged,
+            format!("{what}: 元素已经失效 —— 重新 get_tree"),
+        ),
+        AX_ERROR_ATTRIBUTE_UNSUPPORTED => {
+            CuaError::new(ErrorCode::Native, format!("{what}: 元素不支持这个属性"))
+        }
+        AX_ERROR_NO_VALUE => CuaError::new(ErrorCode::Native, format!("{what}: 元素没有这个值")),
+        _ => CuaError::new(ErrorCode::Native, format!("{what} 失败（AX 错误 {code}）")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_names_follow_the_windows_vocabulary() {
+        assert_eq!(role_name("AXButton"), "button");
+        assert_eq!(role_name("AXTextField"), "text_field");
+        assert_eq!(role_name("AXMenuItem"), "menu_item");
+        assert_eq!(role_name("AXScrollArea"), "scroll_area");
+        assert_eq!(role_name("AXWindow"), "window");
+        // 没有 AX 前缀的也照样处理
+        assert_eq!(role_name("Group"), "group");
+        assert_eq!(role_name(""), "unknown");
+    }
+
+    #[test]
+    fn only_known_roles_are_read_for_values() {
+        assert!(value_bearing("AXTextField"));
+        assert!(value_bearing("AXCheckBox"));
+        assert!(!value_bearing("AXButton"));
+        assert!(!value_bearing("AXWindow"));
+    }
+
+    #[test]
+    fn permission_is_reported_without_prompting() {
+        // 只查状态：这里不该弹窗。granted 的真假取决于跑测试的机器。
+        let state = permission();
+        assert_eq!(state.kind, "accessibility");
+        assert_eq!(state.name, "辅助功能");
+        assert!(!state.hint.is_empty());
+    }
+}

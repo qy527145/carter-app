@@ -1,0 +1,676 @@
+//! macOS 驱动。
+//!
+//! 对应 DSH 的 `cua-macos`（Swift + Accessibility / CoreGraphics / ScreenCaptureKit）。
+//! 三条与 Windows 驱动一致、但在这里更容易踩到的规矩：
+//!
+//! * **应用 id 是 pid**。稳定身份是 bundle id（`app_identity`），授权按它记账。
+//! * **坐标是窗口内的点**。截图与点击共用窗口左上角这个原点；Retina 的像素倍率
+//!   只影响截图尺寸，会放在截图的 `scale` 字段里返回。
+//! * **输入会外泄到焦点窗口**。`type_text` / `press_key` 走系统事件流，投给当前
+//!   前台应用。目标不在前台时直接拒绝，而不是让字打到别人的窗口里。
+//!
+//! 权限分两项：读树与模拟输入要「辅助功能」，截图要「屏幕录制」。两者都不在
+//! 能力声明里 —— 能力是静态的，权限随时会变，见 [`crate::types::PermissionState`]。
+
+mod ax;
+mod capture;
+mod cf;
+mod input;
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use async_trait::async_trait;
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
+    NSWorkspace,
+};
+use objc2_core_foundation::{CFDictionary, CFString, CGRect};
+use objc2_core_graphics::{
+    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowNumber, kCGWindowOwnerName,
+    kCGWindowOwnerPID,
+};
+use objc2_foundation::{NSString, NSURL};
+use serde_json::{Value, json};
+
+use crate::driver::CuaDriver;
+use crate::geometry;
+use crate::types::{
+    ActionSpec, Capabilities, CuaError, CuaResult, ErrorCode, PermissionState, Platform, Point,
+    Rect, action_schema,
+};
+
+/// 这一版支持的动作。与 Windows 驱动保持同一张表 —— 上层按名字分发，
+/// 平台差异藏在实现里，而不是让模型记两套动作名。
+const METHODS: &[&str] = &[
+    "list_apps",
+    "get_state",
+    "get_windows",
+    "screenshot",
+    "activate",
+    "show",
+    "click",
+    "move_mouse",
+    "drag",
+    "scroll",
+    "type_text",
+    "press_key",
+    "get_tree",
+    "invoke",
+    "set_value",
+    "release_inputs",
+];
+
+pub struct MacosDriver {
+    caps: Capabilities,
+    /// 每个应用上次 `get_tree` 用的遍历参数。序号是遍历下标，参数一变整体错位，
+    /// `invoke` 必须按同一组参数重走 —— 理由与 Windows 驱动完全相同。
+    traversal: Mutex<HashMap<String, (usize, u32)>>,
+}
+
+impl MacosDriver {
+    pub fn new() -> Self {
+        Self {
+            caps: Capabilities {
+                platform: Platform::Macos,
+                methods: METHODS.iter().map(|s| (*s).to_string()).collect(),
+                app_level_accessibility: true,
+                // 指针与键盘走 CGEvent，会真的接管用户的鼠标键盘；
+                // `invoke` / `set_value` 虽然是后台的，但不足以把整张表标成 true。
+                background_input: false,
+                system_input: true,
+                screenshots: true,
+                coordinate_space: None,
+                // 模型看到的按键写法要和 Mac 用户看到的一致。
+                keystroke_notation: "⌘⇧S（meta=⌘, alt=⌥, ctrl=⌃, shift=⇧）".to_string(),
+            },
+            traversal: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn traversal_for(&self, app: &str) -> (usize, u32) {
+        self.traversal
+            .lock()
+            .ok()
+            .and_then(|t| t.get(app).copied())
+            .unwrap_or((ax::DEFAULT_MAX_ELEMENTS, ax::DEFAULT_MAX_DEPTH))
+    }
+}
+
+impl Default for MacosDriver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl CuaDriver for MacosDriver {
+    fn capabilities(&self) -> Capabilities {
+        self.caps.clone()
+    }
+
+    async fn app_identity(&self, app: &str) -> Option<String> {
+        let pid = pid_from(app).ok()?;
+        app_identity_for_pid(pid)
+    }
+
+    fn permissions(&self) -> Vec<PermissionState> {
+        vec![ax::permission(), capture::permission()]
+    }
+
+    fn request_permission(&self, kind: &str) -> CuaResult<PermissionState> {
+        match kind {
+            "accessibility" => {
+                let _ = ax::request_trust();
+                open_settings("Privacy_Accessibility");
+                Ok(ax::permission())
+            }
+            "screen_recording" => {
+                let _ = capture::request_screen_recording();
+                open_settings("Privacy_ScreenCapture");
+                Ok(capture::permission())
+            }
+            other => Err(CuaError::invalid_args(format!(
+                "不认识的权限 `{other}`（只有 accessibility / screen_recording）"
+            ))),
+        }
+    }
+
+    async fn dispatch(&self, action: &str, args: Value) -> CuaResult<Value> {
+        match action {
+            "list_apps" => Ok(json!({ "apps": list_apps() })),
+            "get_state" => Ok(json!({ "apps": list_apps(), "browsers": [] })),
+            "get_windows" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                let windows: Vec<Value> = windows_for_pid(pid)
+                    .iter()
+                    .map(|w| {
+                        json!({
+                            "id": w.id.to_string(),
+                            "title": if w.title.is_empty() { w.owner.clone() } else { w.title.clone() },
+                            "rect": {
+                                "x": w.rect.x,
+                                "y": w.rect.y,
+                                "width": w.rect.width,
+                                "height": w.rect.height,
+                            },
+                            "layer": w.layer,
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "windows": windows }))
+            }
+            "screenshot" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                let windows = windows_for_pid(pid);
+                let window = match args.get("window").and_then(Value::as_str) {
+                    Some(raw) => {
+                        let id: u32 = raw.parse().map_err(|_| {
+                            CuaError::invalid_args(format!("窗口 id 不是数字: {raw}"))
+                        })?;
+                        windows
+                            .iter()
+                            .find(|w| w.id == id)
+                            .cloned()
+                            .ok_or_else(|| {
+                                CuaError::new(
+                                    ErrorCode::WindowChanged,
+                                    format!("窗口 {id} 已经关闭 —— 先 get_windows"),
+                                )
+                            })?
+                    }
+                    None => main_window(&windows)?,
+                };
+                let shot = capture::capture_window(window.id, window.rect)?;
+                Ok(json!({
+                    "image": shot.image,
+                    "width": shot.width,
+                    "height": shot.height,
+                    "format": "png",
+                    // 图像像素 / 窗口点。Retina 上一般是 2；被长边上限压过之后会更小。
+                    "scale": shot.scale,
+                    "target": {
+                        "x": window.rect.x,
+                        "y": window.rect.y,
+                        "width": window.rect.width,
+                        "height": window.rect.height,
+                    },
+                }))
+            }
+            "get_tree" => {
+                let app = app_arg(&args)?.to_string();
+                let pid = pid_from(&app)?;
+                let max_elements = args
+                    .get("max_elements")
+                    .and_then(Value::as_u64)
+                    .map(|v| v.clamp(1, 2000) as usize)
+                    .unwrap_or(ax::DEFAULT_MAX_ELEMENTS);
+                let max_depth = args
+                    .get("max_depth")
+                    .and_then(Value::as_u64)
+                    .map(|v| v.clamp(1, 32) as u32)
+                    .unwrap_or(ax::DEFAULT_MAX_DEPTH);
+                if let Ok(mut t) = self.traversal.lock() {
+                    t.insert(app.clone(), (max_elements, max_depth));
+                }
+                ax::tree(pid, max_elements, max_depth)
+            }
+            "invoke" => {
+                let app = app_arg(&args)?.to_string();
+                let pid = pid_from(&app)?;
+                let index = element_index(&args)?;
+                let (max_elements, max_depth) = self.traversal_for(&app);
+                ax::invoke(pid, index, max_elements, max_depth)
+            }
+            "set_value" => {
+                let app = app_arg(&args)?.to_string();
+                let pid = pid_from(&app)?;
+                let index = element_index(&args)?;
+                let value = args
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| CuaError::invalid_args("缺少 value"))?;
+                let (max_elements, max_depth) = self.traversal_for(&app);
+                ax::set_value(pid, index, value, max_elements, max_depth)
+            }
+            "activate" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                activate(pid)?;
+                Ok(json!({ "dispatched": true }))
+            }
+            "show" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                activate(pid)?;
+                ax::unminimize(pid)?;
+                Ok(json!({ "dispatched": true, "window": pid.to_string() }))
+            }
+            "click" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                let point = point_arg(pid, &args)?;
+                let count = args
+                    .get("count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1)
+                    .clamp(1, 3) as u32;
+                let button = args.get("button").and_then(Value::as_str).unwrap_or("left");
+                input::click(point, button, count)?;
+                Ok(json!({ "dispatched": true, "x": point.x, "y": point.y }))
+            }
+            "move_mouse" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                let point = point_arg(pid, &args)?;
+                input::move_mouse(point)?;
+                Ok(json!({ "dispatched": true, "x": point.x, "y": point.y }))
+            }
+            "drag" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                let rect = main_window(&windows_for_pid(pid))?.rect;
+                let from = absolute(
+                    rect,
+                    rect.clamp(Point {
+                        x: int_arg(&args, "from_x")?,
+                        y: int_arg(&args, "from_y")?,
+                    }),
+                );
+                let to = absolute(
+                    rect,
+                    rect.clamp(Point {
+                        x: int_arg(&args, "to_x")?,
+                        y: int_arg(&args, "to_y")?,
+                    }),
+                );
+                input::drag(from, to)?;
+                Ok(json!({ "dispatched": true }))
+            }
+            "scroll" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                let point = point_arg(pid, &args)?;
+                input::scroll(point, int_arg(&args, "delta")?)?;
+                Ok(json!({ "dispatched": true }))
+            }
+            "type_text" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                let text = args
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| CuaError::invalid_args("缺少 text"))?;
+                ensure_frontmost(pid)?;
+                input::type_text(text)?;
+                Ok(json!({ "dispatched": true, "chars": text.chars().count() }))
+            }
+            "press_key" => {
+                let pid = pid_from(app_arg(&args)?)?;
+                let key = args
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| CuaError::invalid_args("缺少 key"))?;
+                let mods: Vec<&str> = args
+                    .get("modifiers")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                ensure_frontmost(pid)?;
+                input::press_key(key, &mods)?;
+                Ok(json!({ "dispatched": true }))
+            }
+            // 每个动作都是「按下 + 立刻释放」，跨调用没有保持住的键。
+            "release_inputs" => Ok(json!({ "released": [] })),
+            other => Err(CuaError::new(
+                ErrorCode::Unsupported,
+                format!("macOS 驱动没有实现 {other}"),
+            )),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 应用与窗口
+// ---------------------------------------------------------------------------
+
+/// 应用 id 是 pid 的十进制字符串。用数字而不是 bundle id 当 id，是因为同一个
+/// 应用可以被启动多份（尤其是浏览器与 Electron 工具），只有 pid 分得开。
+fn pid_from(app: &str) -> CuaResult<i32> {
+    app.parse::<i32>()
+        .map_err(|_| CuaError::invalid_args(format!("应用 id 不是 pid: {app}")))
+}
+
+fn list_apps() -> Vec<Value> {
+    let windows = all_windows();
+    let mut counts: HashMap<i32, usize> = HashMap::new();
+    for window in &windows {
+        *counts.entry(window.pid).or_default() += 1;
+    }
+
+    let workspace = NSWorkspace::sharedWorkspace();
+    let apps = workspace.runningApplications();
+    let mut out = Vec::new();
+    for i in 0..apps.count() {
+        let app = apps.objectAtIndex(i);
+        // 后台代理（Accessory）与不显示 UI 的进程也会出现在 runningApplications 里，
+        // 它们没有可操作的窗口。
+        if app.activationPolicy() != NSApplicationActivationPolicy::Regular || app.isTerminated() {
+            continue;
+        }
+        let pid = app.processIdentifier();
+        let name = app
+            .localizedName()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let identity = app_identity_of(&app).unwrap_or_default();
+        if name.is_empty() && identity.is_empty() {
+            continue;
+        }
+        out.push(json!({
+            "id": pid.to_string(),
+            // 稳定身份：授权按 bundle id 记账，不按 pid
+            "identity": identity,
+            "name": name,
+            "pid": pid,
+            "active": app.isActive(),
+            "windows": counts.get(&pid).copied().unwrap_or(0),
+        }));
+    }
+    out.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or("")
+            .to_lowercase()
+            .cmp(&b["name"].as_str().unwrap_or("").to_lowercase())
+    });
+    out
+}
+
+fn app_identity_for_pid(pid: i32) -> Option<String> {
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    app_identity_of(&app)
+}
+
+fn app_identity_of(app: &NSRunningApplication) -> Option<String> {
+    app.bundleIdentifier()
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            app.executableURL()
+                .and_then(|url| url.path().map(|p| p.to_string()))
+        })
+}
+
+#[derive(Clone, Debug)]
+struct WindowInfo {
+    id: u32,
+    pid: i32,
+    title: String,
+    owner: String,
+    rect: Rect,
+    layer: i32,
+}
+
+/// 当前屏幕上的普通窗口。
+///
+/// 没有「屏幕录制」权限时窗口**标题**读不到（系统遮掉），但 pid / 位置 / 尺寸
+/// 仍然有 —— 列窗口与点击坐标因此照样能用，只有 `screenshot` 会明确报权限错误。
+fn all_windows() -> Vec<WindowInfo> {
+    let options =
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+    let Some(list) = CGWindowListCopyWindowInfo(options, 0) else {
+        return Vec::new();
+    };
+
+    let key = |key: &'static CFString| -> cf::Ptr { std::ptr::from_ref(key).cast() };
+    let mut out = Vec::new();
+    // 元素指针只在 `list` 活着时有效；这里整段遍历都持有它。
+    let list_ptr: cf::Ptr = std::ptr::from_ref(&*list).cast();
+
+    for dict in cf::array_items(list_ptr) {
+        let pid =
+            cf::number(cf::dict_get(dict, unsafe { key(kCGWindowOwnerPID) })).unwrap_or(0) as i32;
+        let id =
+            cf::number(cf::dict_get(dict, unsafe { key(kCGWindowNumber) })).unwrap_or(0) as u32;
+        let layer =
+            cf::number(cf::dict_get(dict, unsafe { key(kCGWindowLayer) })).unwrap_or(0) as i32;
+        if pid == 0 || id == 0 {
+            continue;
+        }
+
+        let bounds = cf::dict_get(dict, unsafe { key(kCGWindowBounds) });
+        if bounds.is_null() {
+            continue;
+        }
+        let mut frame = CGRect::default();
+        let ok = unsafe {
+            CGRectMakeWithDictionaryRepresentation(
+                Some(&*(bounds as *const CFDictionary)),
+                &mut frame,
+            )
+        };
+        if !ok {
+            continue;
+        }
+        let rect = Rect::new(
+            frame.origin.x.round() as i32,
+            frame.origin.y.round() as i32,
+            frame.size.width.round() as i32,
+            frame.size.height.round() as i32,
+        );
+        if rect.is_empty() {
+            continue;
+        }
+
+        out.push(WindowInfo {
+            id,
+            pid,
+            title: cf::string(cf::dict_get(dict, unsafe { key(kCGWindowName) }))
+                .unwrap_or_default(),
+            owner: cf::string(cf::dict_get(dict, unsafe { key(kCGWindowOwnerName) }))
+                .unwrap_or_default(),
+            rect,
+            layer,
+        });
+    }
+    out
+}
+
+fn windows_for_pid(pid: i32) -> Vec<WindowInfo> {
+    let mut windows: Vec<WindowInfo> = all_windows().into_iter().filter(|w| w.pid == pid).collect();
+    // 普通窗口（layer 0）排前面，同一层里大的排前面：`main_window` 直接取第一个
+    // 就够了，模型看到的 `get_windows` 顺序也稳定。
+    windows.sort_by_key(|w| {
+        (
+            w.layer != 0,
+            -(i64::from(w.rect.width) * i64::from(w.rect.height)),
+        )
+    });
+    windows
+}
+
+/// 主窗口：优先 layer 0 里最大的那个。菜单、浮层、工具提示都不该成为点击原点。
+fn main_window(windows: &[WindowInfo]) -> CuaResult<WindowInfo> {
+    windows
+        .iter()
+        .filter(|w| w.layer == 0 && !w.rect.is_empty())
+        .max_by_key(|w| i64::from(w.rect.width) * i64::from(w.rect.height))
+        .or_else(|| {
+            windows
+                .iter()
+                .filter(|w| !w.rect.is_empty())
+                .max_by_key(|w| i64::from(w.rect.width) * i64::from(w.rect.height))
+        })
+        .cloned()
+        .ok_or_else(|| CuaError::new(ErrorCode::WindowChanged, "应用没有可见窗口"))
+}
+
+fn activate(pid: i32) -> CuaResult<()> {
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .ok_or_else(|| CuaError::new(ErrorCode::WindowChanged, format!("应用 {pid} 已经退出")))?;
+    if app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows) {
+        Ok(())
+    } else {
+        Err(CuaError::new(ErrorCode::Native, "系统拒绝了激活请求"))
+    }
+}
+
+/// 输入走的是系统事件流，只会落到**前台**应用。目标不在前台时宁可拒绝，
+/// 也不要让一段字打进用户正在写的文档里。
+///
+/// `activate` 是异步生效的：系统把焦点切过去需要几十到几百毫秒。这里给一个
+/// 有上限的等待，避免「刚 activate 完就 type_text」被误判成不在前台。
+fn ensure_frontmost(pid: i32) -> CuaResult<()> {
+    let frontmost = || {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| app.processIdentifier())
+    };
+    for _ in 0..15 {
+        if frontmost() == Some(pid) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    Err(CuaError::new(
+        ErrorCode::WindowChanged,
+        format!("目标应用（pid {pid}）不在前台，键盘输入会落到别的窗口 —— 先 activate"),
+    ))
+}
+
+fn open_settings(anchor: &str) {
+    let url = format!("x-apple.systempreferences:com.apple.preference.security?{anchor}");
+    let string = NSString::from_str(&url);
+    if let Some(url) = NSURL::URLWithString(&string) {
+        NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 参数
+// ---------------------------------------------------------------------------
+
+fn app_arg(args: &Value) -> CuaResult<&str> {
+    args.get("app")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CuaError::invalid_args("缺少 app"))
+}
+
+/// 契约层已经把 `element` 从 `<代际>:<序号>` 改写成了序号。
+fn element_index(args: &Value) -> CuaResult<usize> {
+    args.get("element")
+        .and_then(Value::as_u64)
+        .map(|v| v as usize)
+        .ok_or_else(|| CuaError::invalid_args("缺少元素序号"))
+}
+
+fn int_arg(args: &Value, name: &str) -> CuaResult<i32> {
+    args.get(name)
+        .and_then(Value::as_i64)
+        .map(|v| v as i32)
+        .ok_or_else(|| CuaError::invalid_args(format!("缺少整数参数 {name}")))
+}
+
+/// 窗口相对坐标 → 屏幕绝对坐标，并夹在窗口里。
+fn point_arg(pid: i32, args: &Value) -> CuaResult<Point> {
+    let x = int_arg(args, "x")?;
+    let y = int_arg(args, "y")?;
+    let rect = main_window(&windows_for_pid(pid))?.rect;
+    let point = if args
+        .get("relative")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        geometry::relative_to_window(x, y, rect.width, rect.height)
+    } else {
+        Point { x, y }
+    };
+    Ok(absolute(rect, rect.clamp(point)))
+}
+
+fn absolute(rect: Rect, point: Point) -> Point {
+    Point {
+        x: rect.x + point.x,
+        y: rect.y + point.y,
+    }
+}
+
+/// 给工具层用的动作表。与 `Capabilities::methods` 保持一致。
+pub fn actions() -> Vec<ActionSpec> {
+    METHODS
+        .iter()
+        .filter_map(|name| crate::driver::find_action(name))
+        .filter(|spec| action_schema(spec.name).is_some())
+        .copied()
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(id: u32, pid: i32, x: i32, y: i32, w: i32, h: i32, layer: i32) -> WindowInfo {
+        WindowInfo {
+            id,
+            pid,
+            title: String::new(),
+            owner: "Test".into(),
+            rect: Rect::new(x, y, w, h),
+            layer,
+        }
+    }
+
+    #[test]
+    fn app_id_must_be_a_pid() {
+        assert_eq!(pid_from("12345").unwrap(), 12345);
+        assert_eq!(
+            pid_from("com.apple.Safari").unwrap_err().code,
+            ErrorCode::InvalidArgs
+        );
+        assert_eq!(pid_from("").unwrap_err().code, ErrorCode::InvalidArgs);
+    }
+
+    #[test]
+    fn main_window_prefers_normal_layers_and_area() {
+        let windows = vec![
+            window(1, 7, 0, 0, 1200, 40, 25),   // 菜单栏浮层
+            window(2, 7, 10, 10, 400, 300, 0),  // 小窗口
+            window(3, 7, 20, 20, 1000, 700, 0), // 主窗口
+        ];
+        assert_eq!(main_window(&windows).unwrap().id, 3);
+    }
+
+    #[test]
+    fn main_window_falls_back_when_only_panels_exist() {
+        let windows = vec![window(9, 7, 0, 0, 300, 200, 3)];
+        assert_eq!(main_window(&windows).unwrap().id, 9);
+        assert_eq!(main_window(&[]).unwrap_err().code, ErrorCode::WindowChanged);
+    }
+
+    #[test]
+    fn windows_are_ordered_by_layer_then_area() {
+        let mut windows = [
+            window(1, 7, 0, 0, 10, 10, 0),
+            window(2, 7, 0, 0, 100, 100, 0),
+            window(3, 7, 0, 0, 999, 999, 5),
+        ];
+        windows.sort_by_key(|w| {
+            (
+                w.layer != 0,
+                -(i64::from(w.rect.width) * i64::from(w.rect.height)),
+            )
+        });
+        assert_eq!(
+            windows.iter().map(|w| w.id).collect::<Vec<_>>(),
+            vec![2, 1, 3]
+        );
+    }
+
+    #[test]
+    fn action_table_matches_the_capabilities() {
+        let driver = MacosDriver::new();
+        let caps = driver.capabilities();
+        for spec in actions() {
+            assert!(
+                caps.supports(spec.name),
+                "动作 {} 在表里但没写进能力声明",
+                spec.name
+            );
+        }
+    }
+}

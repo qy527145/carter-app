@@ -31,7 +31,7 @@ model-controlled selector`：provider 自带动作目录，注册表只记名字
 | 平台 | 状态 | 说明 |
 | --- | --- | --- |
 | Windows 11 x64 | 可用 | 窗口枚举、UIA 读树 / invoke / set_value、截图、点击/拖动/滚动、打字、按键、前台切换 |
-| macOS 14+ | 未实现 | 需要 AXUIElement + CGEvent + ScreenCaptureKit + 两项系统权限 |
+| macOS 14+ | 可用 | AXUIElement 读树 / invoke / set_value、CGEvent 点击/拖动/滚动/打字/按键、ScreenCaptureKit 截图；需要「辅助功能」与「屏幕录制」两项权限 |
 | Linux | 未实现 | X11 可走 AT-SPI2；Wayland 无通用方案 |
 | Android | 不可用 | 只能应用内 AccessibilityService，且需用户手动开启 |
 | iOS | 不可用 | 没有公开的跨应用自动化能力 |
@@ -39,15 +39,33 @@ model-controlled selector`：provider 自带动作目录，注册表只记名字
 未实现的平台由 [`NullDriver`] 顶上：照样编得过、测得过，`Capabilities` 里带着
 一句能照着做的原因，模型看到的不是 `unimplemented`。
 
+### 平台权限
+
+macOS 把「操作别的程序」拆成了两项 TCC 权限，和本 crate 的应用级授权是两件事：
+
+| 权限 | 用到它的动作 | 没开时的表现 |
+| --- | --- | --- |
+| 辅助功能 `accessibility` | `get_tree` / `invoke` / `set_value`，以及所有指针键盘动作 | `PERMISSION_DENIED`，首次用时弹一次系统对话框；设置页有「去授权」 |
+| 屏幕录制 `screen_recording` | `screenshot` | `PERMISSION_DENIED`；授权后通常要重启应用 |
+
+两项都通过 `CuaDriver::permissions()` / `request_permission(kind)` 暴露，设置页
+据此显示状态并提供一键跳转。Window / app 列表不需要这两项权限（窗口标题除外）。
+
 ## 已知限制
 
-* **树的深度取决于应用暴露多少。** UIA 是应用自己实现的：命令提示符能读到
+* **树的深度取决于应用暴露多少。** UIA / AX 都是应用自己实现的：命令提示符能读到
   `title_bar` / `tab` / `menu_bar` / 窗口按钮，而 VS Code（Electron）只暴露到
   外层几个 pane，编辑器区域读不出来。这类应用只能退到「截图 + 坐标」。
-* **`invoke` 需要元素支持 Invoke 模式。** 自定义控件常常只支持坐标点击，
-  这时返回的是 `NATIVE_ERROR` 而不是静默失败。
-* **所有指针与键盘操作都是 L1（系统输入）。** 这一版没有后台输入：`SetCursorPos`
-  会真的挪光标。`background_input` 能力声明为 `false`，界面该据此提示用户。
+* **`invoke` 需要元素支持 Invoke 模式 / `AXPress`。** 自定义控件常常只支持坐标
+  点击，这时返回的是 `NATIVE_ERROR` 而不是静默失败。
+* **所有指针与键盘操作都是 L1（系统输入）。** 两边的驱动都会真的接管鼠标键盘：
+  Windows 走 `SendInput`，macOS 走 `CGEvent`。`background_input` 能力声明为
+  `false`，界面该据此提示用户。
+* **macOS 的键盘输入只投给前台应用。** `type_text` / `press_key` 走系统事件流；
+  目标不在前台时驱动直接返回 `WINDOW_CHANGED`，避免文字漏进用户正在写的窗口。
+* **macOS 的截图坐标要除以 `scale`。** 坐标单位是点，Retina 屏上一张图可能是
+  2 倍像素；`screenshot` 的返回值里带 `scale`（图像像素 / 窗口点）。被
+  `MAX_SCREENSHOT_EDGE` 压过之后 `scale` 会相应变小。
 
 ## 遍历参数为什么由驱动自己记
 

@@ -21,6 +21,13 @@ pub(crate) fn list_cua_grants() -> Vec<carter_app_core::cua::GrantRow> {
 }
 
 #[tauri::command]
+pub(crate) fn request_cua_permission(
+    kind: String,
+) -> Result<Vec<carter_app_core::cua::Permission>, String> {
+    carter_app_core::cua::request_permission(&kind)
+}
+
+#[tauri::command]
 pub(crate) fn set_cua_grant(app: String, allow: bool) -> Result<(), String> {
     carter_app_core::cua::set_grant(&app, allow)
 }

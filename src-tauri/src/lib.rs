@@ -487,6 +487,7 @@ pub fn run() {
             cua_status,
             list_cua_apps,
             list_cua_grants,
+            request_cua_permission,
             set_cua_grant,
             revoke_cua_grant,
             // 技能

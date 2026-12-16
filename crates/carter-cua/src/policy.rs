@@ -95,6 +95,16 @@ impl Cua {
         self.driver.capabilities()
     }
 
+    /// 平台级权限的状态（macOS 的辅助功能 / 屏幕录制）。只读，不弹窗。
+    pub fn permissions(&self) -> Vec<crate::types::PermissionState> {
+        self.driver.permissions()
+    }
+
+    /// 主动申请一项平台权限。设置页的「去授权」走这里。
+    pub fn request_permission(&self, kind: &str) -> CuaResult<crate::types::PermissionState> {
+        self.driver.request_permission(kind)
+    }
+
     /// 当前驱动真正支持的动作。工具层只该把这批暴露给模型。
     pub fn actions(&self) -> Vec<ActionSpec> {
         let caps = self.driver.capabilities();

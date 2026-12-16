@@ -9,12 +9,74 @@ license = "MIT"
 async-trait = "0.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
-# 截图统一编码成 PNG：与 carter 的图片管线（sha256 内容寻址）对得上，
+# 截图统一编码成 base64：与 carter 的图片管线（sha256 内容寻址）对得上，
 # 模型侧拿到的是 `[img:<hash>.png]` 引用，不是裸字节。
-image = { version = "0.25", default-features = false, features = ["png"] }
 base64 = "0.22"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# ApplicationServices 里的 AXUIElement / AXValue 没有随 objc2 绑定导出属性名常量
+# （`kAXChildrenAttribute` 这类是 C 侧导出的 CFStringRef 数据符号），所以无障碍树
+# 部分直接用 `extern "C"` 声明，只把 CF 的基本类型交给 objc2-core-foundation。
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = [
+    "NSArray",
+    "NSError",
+    "NSObject",
+    "NSString",
+    "NSURL",
+] }
+# 应用清单与激活：NSWorkspace / NSRunningApplication。走 AppKit 而不是
+# `CGWindowList` 是因为 bundle id 只有这里拿得到 —— 授权按它记账。
+objc2-app-kit = { version = "0.3", features = ["NSRunningApplication", "NSWorkspace"] }
+objc2-core-foundation = { version = "0.3", features = [
+    "CFArray",
+    "CFData",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
+    "CFURL",
+    "alloc",
+] }
+# CGEvent（输入）、CGWindowList（窗口）、CGImage（截图结果）。
+objc2-core-graphics = { version = "0.3", features = [
+    "CGBase",
+    "CGContext",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGGeometry",
+    "CGImage",
+    "CGRemoteOperation",
+    "CGWindow",
+    "CGWindowLevel",
+] }
+# 截图的正确做法（macOS 14+）：`SCScreenshotManager` 一次取一张 CGImage，
+# 不用自己起 `SCStream` 收 CMSampleBuffer。默认特性会牵进 AVFoundation /
+# CoreMedia，这里只开真正用到的几个。
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = [
+    "SCError",
+    "SCScreenshotManager",
+    "SCShareableContent",
+    "SCStream",
+    "alloc",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "std",
+] }
+objc2-image-io = { version = "0.3", default-features = false, features = [
+    "CGImageDestination",
+    "ImageIOBase",
+    "alloc",
+    "objc2-core-graphics",
+    "std",
+] }
+# ScreenCaptureKit 的完成回调是 Objective-C block。
+block2 = "0.6"
+
 [target.'cfg(windows)'.dependencies]
+# GDI 截出来的是裸 BGRA 位图，要自己编成 PNG。
+image = { version = "0.25", default-features = false, features = ["png"] }
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_System_Com",

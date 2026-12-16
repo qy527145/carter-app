@@ -235,6 +235,26 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
 }
 
 // ---------------------------------------------------------------------------
+// 权限
+// ---------------------------------------------------------------------------
+
+/// 平台级权限的状态。macOS 的 TCC（辅助功能 / 屏幕录制）是这一类；
+/// Windows 上目前为空 —— UAC 与它不是一个形状，硬套只会让两边都别扭。
+///
+/// 和 [`Capabilities`] 的区别：能力是「驱动实现了什么」，权限是「用户让不让用」。
+/// 前者编译期就固定，后者随时会变，而且**没有权限时能力其实还在**，只是调用会失败。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionState {
+    /// 机器名，界面与动作都用它：`accessibility` / `screen_recording`。
+    pub kind: String,
+    /// 给人看的名字：`辅助功能` / `屏幕录制`。
+    pub name: String,
+    pub granted: bool,
+    /// 没授予时去哪打开、为什么需要它。授予了也保留着一句话作为说明。
+    pub hint: String,
+}
+
+// ---------------------------------------------------------------------------
 // 能力
 // ---------------------------------------------------------------------------
 
@@ -336,6 +356,9 @@ impl Capabilities {
 pub enum ErrorCode {
     /// 用户没批准这个应用。
     AppAccessDenied,
+    /// 系统级权限没开（macOS 的辅助功能 / 屏幕录制）。和应用级授权是两回事：
+    /// 应用明明已授权，但系统根本不允许本进程碰别的程序。
+    PermissionDenied,
     /// 平台不支持询问（没有 consent 界面），需要走 allow 模式。
     AppApprovalUnavailable,
     /// 原生调用超时。
@@ -364,6 +387,7 @@ impl ErrorCode {
     pub fn as_str(self) -> &'static str {
         match self {
             ErrorCode::AppAccessDenied => "APP_ACCESS_DENIED",
+            ErrorCode::PermissionDenied => "PERMISSION_DENIED",
             ErrorCode::AppApprovalUnavailable => "APP_APPROVAL_UNAVAILABLE",
             ErrorCode::NativeTimeout => "NATIVE_TIMEOUT",
             ErrorCode::ModelDoesNotSupportImages => "MODEL_DOES_NOT_SUPPORT_IMAGES",

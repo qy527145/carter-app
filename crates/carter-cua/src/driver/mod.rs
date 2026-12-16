@@ -9,6 +9,9 @@ pub mod null;
 #[cfg(windows)]
 pub mod windows;
 
+#[cfg(target_os = "macos")]
+pub mod macos;
+
 pub use null::NullDriver;
 
 use std::sync::{Arc, Mutex};
@@ -16,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::types::{ActionSpec, Capabilities, CuaError, CuaResult, Disruption};
+use crate::types::{ActionSpec, Capabilities, CuaError, CuaResult, Disruption, PermissionState};
 
 /// 全部已知动作。驱动通过 [`Capabilities::methods`] 声明自己支持其中哪些。
 ///
@@ -150,6 +153,24 @@ pub trait CuaDriver: Send + Sync + 'static {
     async fn app_identity(&self, _app: &str) -> Option<String> {
         None
     }
+
+    /// 平台级权限的当前状态。没有这类权限概念的平台（Windows、移动端）返回空表。
+    ///
+    /// 只**读**状态，不弹窗 —— 设置页每次刷新都会调它，弹窗必须留给
+    /// [`request_permission`](Self::request_permission)。
+    fn permissions(&self) -> Vec<PermissionState> {
+        Vec::new()
+    }
+
+    /// 主动申请一项权限。可能弹系统对话框，也可能把用户送进系统设置。
+    ///
+    /// 返回申请**之后**的状态：有些系统（macOS 的屏幕录制）要求重启进程才生效，
+    /// 所以返回 `granted: false` 是正常结果，不是失败。
+    fn request_permission(&self, kind: &str) -> CuaResult<PermissionState> {
+        Err(CuaError::unsupported(format!(
+            "当前平台的驱动没有可申请的权限 `{kind}`"
+        )))
+    }
 }
 
 /// 单槽位注册表。
@@ -212,7 +233,11 @@ pub fn platform_driver() -> Arc<dyn CuaDriver> {
     {
         Arc::new(super::driver::windows::WindowsDriver::new())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(super::driver::macos::MacosDriver::new())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         Arc::new(crate::driver::null::NullDriver::for_current_platform())
     }

@@ -20,6 +20,7 @@ import {
   listCuaGrants,
   listTools,
   type OnTimeout,
+  requestCuaPermission,
   revokeCuaGrant,
   setAppSettings,
   setBashTimeout,
@@ -186,6 +187,17 @@ function CuaSection() {
     }
   }
 
+  async function requestPermission(kind: string) {
+    try {
+      await requestCuaPermission(kind);
+      // 屏幕录制要重启应用才生效，所以这里不判断结果，重新读一次状态即可 ——
+      // 界面会如实显示「未授予」，用户知道下一步是去勾选并重启。
+      state.reload();
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
   if (!state.data) return null;
   const { status, rows } = state.data;
 
@@ -202,6 +214,33 @@ function CuaSection() {
         <Banner kind="warn">{status.reason ?? t("cua.unsupported")}</Banner>
       ) : (
         <>
+          {status.permissions.length > 0 && (
+            <div className="mb-3 space-y-2">
+              <div className="text-[11px] text-dim">{t("cua.permissions")}</div>
+              {status.permissions.map((p) => (
+                <Card key={p.kind} className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm text-ink">{p.name}</span>
+                    <span className={`text-[11px] ${p.granted ? "text-ok" : "text-danger"}`}>
+                      {p.granted ? t("cua.permissionGranted") : t("cua.permissionMissing")}
+                    </span>
+                    {!p.granted && (
+                      <button
+                        onClick={() => void requestPermission(p.kind)}
+                        className="ml-auto text-[11px] text-dim underline transition-colors hover:text-ink"
+                      >
+                        {t("cua.requestPermission")}
+                      </button>
+                    )}
+                  </div>
+                  {!p.granted && (
+                    <div className="text-[11px] leading-relaxed text-dim">{p.hint}</div>
+                  )}
+                </Card>
+              ))}
+            </div>
+          )}
+
           <div className="mb-3 text-xs leading-relaxed text-dim">{t("cua.intro")}</div>
 
           <Card className="mb-2 flex items-center gap-2">
