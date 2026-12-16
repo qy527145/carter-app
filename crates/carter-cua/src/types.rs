@@ -239,7 +239,7 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
             "properties": {
                 "app": app,
                 "element": { "type": "string", "description": "来自 get_tree 的元素 id" },
-                "action": {
+                "ax_action": {
                     "type": "string",
                     "enum": ["press", "confirm", "cancel", "show_menu", "increment", "decrement", "pick", "select", "deselect"],
                     "description": "要触发的无障碍动作，默认 press。select/deselect 写 AXSelected —— 列表行、大纲行、表格单元格大多只认这个，不实现 press"

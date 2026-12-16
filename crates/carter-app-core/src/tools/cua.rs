@@ -154,7 +154,8 @@ impl Tool for CuaTool {
          2. 能用 invoke / set_value / focus / scroll_into_view 就别用 click / type_text。\n\
             前者不挪鼠标、不抢焦点，而且一定生效；后者会真的接管用户的键盘鼠标。\n\
             invoke 默认按 AXPress，别的动作（confirm / show_menu / increment 等）\n\
-            用 action 参数指定。要「选中列表里的某一行」，用 action: \"select\" ——\n\
+            用 ax_action 参数指定 —— 注意不是 action，那个字段是用来选要执行哪个\n\
+            工具动作的。要「选中列表里的某一行」，用 ax_action: \"select\"：\n\
             选中不是动作而是属性，大纲行、表格单元格大多不实现 AXPress。\n\
             focus 只决定输入落到哪个控件，**不会**把应用提到前台——它的返回里有\n\
             frontmost 字段，为 false 说明这时打字还落不下去。真要往具体控件里写字，\n\
@@ -381,5 +382,28 @@ mod tests {
         assert!(out.len() <= MAX_RESULT_CHARS + 64);
         // 截断点没把多字节字符切成两半。
         assert!(out.is_char_boundary(out.len()));
+    }
+
+    /// 扁平表里每个动作的字段被压平到同一层，同名会互相覆盖。`invoke` 原本也叫
+    /// `action`，而那正是分发字段 —— 压平后 `action` 只剩枚举，AX 动作名永远
+    /// 传不进去（实测 `invoke(action: "select")` 只会被分发层拒掉）。
+    #[test]
+    fn the_flat_schema_keeps_the_dispatch_field_and_the_ax_action_apart() {
+        let schema = tool().parameters();
+        let props = schema["properties"].as_object().expect("properties");
+        let dispatch = props["action"]["enum"]
+            .as_array()
+            .expect("action 是分发枚举");
+        assert!(dispatch.iter().any(|v| v == "invoke"), "{dispatch:?}");
+        assert!(
+            !dispatch.iter().any(|v| v == "press"),
+            "AX 动作名不该混进分发枚举: {dispatch:?}"
+        );
+
+        let ax = props["ax_action"]["enum"]
+            .as_array()
+            .expect("ax_action 枚举");
+        assert!(ax.iter().any(|v| v == "select"), "{ax:?}");
+        assert!(ax.iter().any(|v| v == "press"), "{ax:?}");
     }
 }

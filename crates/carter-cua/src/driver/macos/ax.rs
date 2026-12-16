@@ -688,9 +688,10 @@ mod tests {
     #[test]
     fn schema_enum_matches_the_action_whitelist() {
         let schema = crate::types::action_schema("invoke").expect("invoke");
-        let names: Vec<&str> = schema["properties"]["action"]["enum"]
+        // 参数叫 `ax_action`：`action` 在扁平工具表里已经被分发层占用了。
+        let names: Vec<&str> = schema["properties"]["ax_action"]["enum"]
             .as_array()
-            .expect("invoke 要有 action 参数")
+            .expect("invoke 要有 ax_action 参数")
             .iter()
             .filter_map(|v| v.as_str())
             .collect();

@@ -231,9 +231,14 @@ impl CuaDriver for MacosDriver {
                 let app = app_arg(&args)?.to_string();
                 let pid = pid_from(&app)?;
                 let index = element_index(&args)?;
+                // 叫 `ax_action` 而不是 `action`：扁平工具表里 `action` 已经是
+                // 「要做哪个动作」的分发字段，两层同名会让 AX 动作名永远传不进来
+                // （实测 `invoke(action: "select")` 只会走到分发层被拒）。
+                // 旧调用方仍在传 `action`，保留兜底。
                 let action = args
-                    .get("action")
+                    .get("ax_action")
                     .and_then(Value::as_str)
+                    .or_else(|| args.get("action").and_then(Value::as_str))
                     .unwrap_or("press");
                 let (max_elements, max_depth) = self.traversal_for(&app);
                 ax::invoke(pid, index, action, max_elements, max_depth)
@@ -274,8 +279,10 @@ impl CuaDriver for MacosDriver {
             }
             "activate" => {
                 let pid = pid_from(app_arg(&args)?)?;
-                activate(pid)?;
-                Ok(json!({ "dispatched": true }))
+                // 只回 `dispatched: true` 等于把「发出去」当成「已生效」。
+                // 实测确实出现过：`activate` 返回成功，前台却还是别的应用。
+                bring_to_front(pid)?;
+                Ok(json!({ "dispatched": true, "frontmost": true }))
             }
             "show" => {
                 let pid = pid_from(app_arg(&args)?)?;
@@ -482,9 +489,17 @@ fn pid_from(app: &str) -> CuaResult<i32> {
             .map(|s| s.to_string())
             .unwrap_or_default();
         let identity = app_identity_of(&one).unwrap_or_default();
+        // 可执行文件名也要认：Finder 的 `localizedName` 是「访达」，模型却会
+        // 老老实实写 `Finder`。可执行文件名恰好就是那个英文名。
+        let stem = one
+            .executableURL()
+            .and_then(|url| url.path().map(|p| p.to_string()))
+            .and_then(|path| path.rsplit('/').next().map(str::to_string))
+            .unwrap_or_default();
         let hit_name = !name.is_empty() && name.to_lowercase() == wanted;
         let hit_identity = !identity.is_empty() && identity.to_lowercase() == wanted;
-        if hit_name || hit_identity {
+        let hit_stem = !stem.is_empty() && stem.to_lowercase() == wanted;
+        if hit_name || hit_identity || hit_stem {
             matched.push((one.processIdentifier(), name));
         }
     }
@@ -717,7 +732,9 @@ fn ensure_frontmost(pid: i32) -> CuaResult<()> {
     }
     Err(CuaError::new(
         ErrorCode::WindowChanged,
-        format!("目标应用（pid {pid}）不在前台，输入会落到别的窗口 —— 先 activate"),
+        format!(
+            "目标应用（pid {pid}）没能成为前台应用 —— 事件会落到别的窗口。先 activate，或确认它还有可显示的窗口"
+        ),
     ))
 }
 
