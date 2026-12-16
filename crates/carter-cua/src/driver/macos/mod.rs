@@ -273,7 +273,7 @@ impl CuaDriver for MacosDriver {
             "click" => {
                 let pid = pid_from(app_arg(&args)?)?;
                 let (point, window) = aim(pid, &args)?;
-                let target = target_arg(&args, pid, Target::System)?;
+                let target = target_arg(&args, pid, Target::DEFAULT)?;
                 let count = args
                     .get("count")
                     .and_then(Value::as_u64)
@@ -294,7 +294,7 @@ impl CuaDriver for MacosDriver {
             "move_mouse" => {
                 let pid = pid_from(app_arg(&args)?)?;
                 let (point, window) = aim(pid, &args)?;
-                let target = target_arg(&args, pid, Target::System)?;
+                let target = target_arg(&args, pid, Target::DEFAULT)?;
                 input::move_mouse(point, target, Some(window))?;
                 Ok(json!({
                     "dispatched": true,
@@ -321,7 +321,7 @@ impl CuaDriver for MacosDriver {
                         y: int_arg(&args, "to_y")?,
                     }),
                 );
-                let target = target_arg(&args, pid, Target::System)?;
+                let target = target_arg(&args, pid, Target::DEFAULT)?;
                 if matches!(target, Target::System) {
                     bring_to_front(pid)?;
                 }
@@ -331,7 +331,7 @@ impl CuaDriver for MacosDriver {
             "scroll" => {
                 let pid = pid_from(app_arg(&args)?)?;
                 let (point, window) = aim(pid, &args)?;
-                let target = target_arg(&args, pid, Target::System)?;
+                let target = target_arg(&args, pid, Target::DEFAULT)?;
                 if matches!(target, Target::System) {
                     bring_to_front(pid)?;
                 }
@@ -346,7 +346,7 @@ impl CuaDriver for MacosDriver {
                     .ok_or_else(|| CuaError::invalid_args("缺少 text"))?;
                 // 键盘默认走系统流：往后台窗口发键在标准 AppKit 应用里不会生效，
                 // 与其静默失败，不如要求先 activate。要真在后台写字，用 set_value。
-                let target = target_arg(&args, pid, Target::System)?;
+                let target = target_arg(&args, pid, Target::DEFAULT)?;
                 if matches!(target, Target::System) {
                     ensure_frontmost(pid)?;
                 }
@@ -368,7 +368,7 @@ impl CuaDriver for MacosDriver {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
-                let target = target_arg(&args, pid, Target::System)?;
+                let target = target_arg(&args, pid, Target::DEFAULT)?;
                 if matches!(target, Target::System) {
                     ensure_frontmost(pid)?;
                 }
@@ -771,24 +771,21 @@ mod tests {
     }
 
     #[test]
-    fn pointer_actions_default_to_background_delivery() {
-        // 没写 mode 时用调用方给的默认值：指针给后台，键盘给系统流。
+    fn input_defaults_to_effective_delivery() {
+        // 效果优先：没传 mode 时走系统投递，光标会动、前台会切，但点击一定落下。
+        assert_eq!(Target::DEFAULT, Target::System);
         assert_eq!(
-            target_arg(&json!({}), 42, Target::Pid(42)).unwrap(),
-            Target::Pid(42)
-        );
-        assert_eq!(
-            target_arg(&json!({}), 42, Target::System).unwrap(),
+            target_arg(&json!({}), 42, Target::DEFAULT).unwrap(),
             Target::System
         );
         // 显式写的 mode 压过默认值，两个方向都要能翻。
         assert_eq!(
-            target_arg(&json!({ "mode": "system" }), 42, Target::Pid(42)).unwrap(),
-            Target::System
+            target_arg(&json!({ "mode": "background" }), 42, Target::DEFAULT).unwrap(),
+            Target::Pid(42)
         );
         assert_eq!(
-            target_arg(&json!({ "mode": "background" }), 42, Target::System).unwrap(),
-            Target::Pid(42)
+            target_arg(&json!({ "mode": "system" }), 42, Target::Pid(42)).unwrap(),
+            Target::System
         );
     }
 

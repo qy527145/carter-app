@@ -151,8 +151,14 @@ impl Tool for CuaTool {
          两条硬规则：\n\
          1. 元素 id（形如 12:3）只对**最近一次** get_tree 有效。整树重读会让上一代\n\
             id 全部作废；show_diff 则不会。界面有变化就重新读，不要拿旧 id 试。\n\
-         2. 能用 invoke / set_value 就别用 click / type_text。前者不挪鼠标、不抢\n\
-            焦点；后者会真的接管用户的键盘鼠标。\n\
+         2. 能用 invoke / set_value / focus / scroll_into_view 就别用 click / type_text。\n\
+            前者不挪鼠标、不抢焦点，而且一定生效；后者会真的接管用户的键盘鼠标。\n\
+            invoke 默认按 AXPress，别的动作（confirm / show_menu / increment 等）\n\
+            用 action 参数指定。\n\
+         3. 只有控件树里根本没有目标（画布、游戏、Electron 自绘区域）时，才用坐标\n\
+            click / drag / scroll。这些动作默认接管真实鼠标，并把目标应用提到前台；\n\
+            想不惊动用户就传 mode: \"background\"，但目标应用可能直接忽略，\n\
+            而且没有任何回执 —— 事后要靠 get_tree(show_diff) 确认真的生效了。\n\
          \n\
          某个应用第一次操作前会被拒绝（APP_ACCESS_DENIED），那是默认拒绝，不是故障。"
     }

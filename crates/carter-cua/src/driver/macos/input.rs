@@ -39,6 +39,17 @@ pub enum Target {
     Pid(i32),
 }
 
+impl Target {
+    /// 指针与键盘动作的默认投递目标：**效果优先**。
+    ///
+    /// 后台投递（`Pid`）没有回执 —— 投递成功不等于动作生效，窗口不是 key window
+    /// 时多数 AppKit 应用会把点击直接丢掉。既然两种方式里只能选一个当默认，
+    /// 就选那个「一定落下去」的：宁可见到光标动，也不要点了没反应。
+    ///
+    /// 想要无感时显式传 `mode: "background"`。
+    pub const DEFAULT: Target = Target::System;
+}
+
 thread_local! {
     /// 私有事件源。
     ///
