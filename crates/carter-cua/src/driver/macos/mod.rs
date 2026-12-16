@@ -459,9 +459,48 @@ impl CuaDriver for MacosDriver {
 
 /// 应用 id 是 pid 的十进制字符串。用数字而不是 bundle id 当 id，是因为同一个
 /// 应用可以被启动多份（尤其是浏览器与 Electron 工具），只有 pid 分得开。
+///
+/// 名字和 bundle id 也认，大小写不敏感。模型手里最常见的标识就是 `list_apps`
+/// 打出来的名字，只认 pid 等于逼它每轮回去抄一遍数字 —— 实测真的会因为写了
+/// 名字而卡住一轮。匹配到多个时报错而不是挑一个：同名多开时点错实例，
+/// 比报一条错难查得多。
 fn pid_from(app: &str) -> CuaResult<i32> {
-    app.parse::<i32>()
-        .map_err(|_| CuaError::invalid_args(format!("应用 id 不是 pid: {app}")))
+    if let Ok(pid) = app.parse::<i32>() {
+        return Ok(pid);
+    }
+    let wanted = app.to_lowercase();
+    let workspace = NSWorkspace::sharedWorkspace();
+    let apps = workspace.runningApplications();
+    let mut matched: Vec<(i32, String)> = Vec::new();
+    for i in 0..apps.count() {
+        let one = apps.objectAtIndex(i);
+        if one.activationPolicy() != NSApplicationActivationPolicy::Regular || one.isTerminated() {
+            continue;
+        }
+        let name = one
+            .localizedName()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let identity = app_identity_of(&one).unwrap_or_default();
+        let hit_name = !name.is_empty() && name.to_lowercase() == wanted;
+        let hit_identity = !identity.is_empty() && identity.to_lowercase() == wanted;
+        if hit_name || hit_identity {
+            matched.push((one.processIdentifier(), name));
+        }
+    }
+    match matched.as_slice() {
+        [(pid, _)] => Ok(*pid),
+        [] => Err(CuaError::invalid_args(format!(
+            "没有在运行的应用叫 `{app}` —— 先用 list_apps 看它的 id 和名字"
+        ))),
+        many => Err(CuaError::invalid_args(format!(
+            "`{app}` 匹配到多个在运行的应用（{}）—— 用 pid 指定要操作哪一个",
+            many.iter()
+                .map(|(pid, name)| format!("{name}={pid}"))
+                .collect::<Vec<_>>()
+                .join("、")
+        ))),
+    }
 }
 
 fn list_apps() -> Vec<Value> {
