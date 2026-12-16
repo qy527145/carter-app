@@ -457,11 +457,11 @@ body {
   animation: carter-modal-in 200ms var(--ease-out);
 }
 
-/* toast：从右上角滑进来，不用缩放 —— 它是「一条通知」，不是一块面板。 */
+/* toast：贴右下角，从下方轻轻托上来，不用缩放 —— 它是「一条通知」，不是一块面板。 */
 @keyframes carter-toast-in {
   from {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(6px);
   }
 }
 .carter-toast {
@@ -473,7 +473,7 @@ body {
 /* 离场比进场快：系统在收拾，不该让人等。 */
 .carter-toast[data-leaving="true"] {
   opacity: 0;
-  transform: translateX(12px);
+  transform: translateY(6px);
 }
 
 /* 欠阻尼（会微微过冲再落定）：只给「事情办成了」这种小反馈用 —— 开关滑块、

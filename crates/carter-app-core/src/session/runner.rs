@@ -301,7 +301,10 @@ impl Runner {
                             model: self.ctx.model.api_name.clone(),
                             model_ref: self.ctx.model.key.clone(),
                         });
-                        self.notice(&format!("模型已切换为 {}", self.ctx.model.api_name));
+                        // 换模型是「操作已生效」的回执，不需要在对话顶部挂一条等人来关：
+                        // 输入框下面那行模型标签已经跟着变了，这里再用一条自己走的
+                        // toast 确认一下即可。
+                        self.toast(&format!("模型已切换为 {}", self.ctx.model.api_name));
                         // 窗口大小跟着模型变，百分比要重算。
                         self.emit_context();
                     }
@@ -536,7 +539,7 @@ impl Runner {
         }
         if self.thread.messages.is_empty() {
             if force {
-                self.notice("这一期还没有对话，不用切");
+                self.toast("这一期还没有对话，不用切");
             }
             return;
         }
@@ -637,7 +640,7 @@ impl Runner {
             changes_since: 0,
             times: Vec::new(),
         });
-        self.notice(&format!(
+        self.toast(&format!(
             "第 {number} 期已整理：{}{}",
             summary.lines().next().unwrap_or(""),
             match changed {
@@ -695,13 +698,13 @@ impl Runner {
         let text = match expansion {
             Ok((expanded, note)) => {
                 if let Some(note) = note {
-                    self.notice(&note);
+                    self.toast(&note);
                 }
                 expanded
             }
             Err(e) => {
                 // 展开失败不吞掉这条消息：把原文发出去，但要说清发生了什么。
-                self.notice(&format!("{e}（已按原文发送）"));
+                self.toast(&format!("{e}（已按原文发送）"));
                 raw
             }
         };

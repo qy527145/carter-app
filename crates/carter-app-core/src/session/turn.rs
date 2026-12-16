@@ -120,6 +120,7 @@ impl Runner {
                     &session_id,
                     SessionEvent::Notice {
                         message: "自动命名没成功，先用首句话当了标题，可以右键重命名".into(),
+                        level: Some("transient".to_string()),
                     },
                 );
             }
@@ -798,7 +799,7 @@ impl Runner {
                     g.note = note;
                     g.updated_at = crate::protocol::now_ms();
                     self.set_goal(Some(g));
-                    self.notice(&notice);
+                    self.toast(&notice);
                     return;
                 }
                 goal::Decision::Continue => {

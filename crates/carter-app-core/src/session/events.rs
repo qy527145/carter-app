@@ -45,6 +45,15 @@ impl Runner {
     pub(super) fn notice(&self, message: &str) {
         self.emit(SessionEvent::Notice {
             message: message.to_string(),
+            level: None,
+        });
+    }
+
+    /// 轻提示：几秒后自己走的回执（换模型、目标暂停/继续）。用 toast，不占对话顶部。
+    pub(super) fn toast(&self, message: &str) {
+        self.emit(SessionEvent::Notice {
+            message: message.to_string(),
+            level: Some("transient".to_string()),
         });
     }
 

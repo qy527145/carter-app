@@ -113,3 +113,13 @@ export function toastError(e: unknown): void {
 export function toastOk(message: string): void {
   useToastStore.getState().push(message, "info");
 }
+
+/** 中性提示：后台来的一条「已生效」回执（换模型、目标动作）。 */
+export function toastInfo(message: string): void {
+  useToastStore.getState().push(message, "info");
+}
+
+/** 警告级提示：不用人动手，但得看一眼（`@文件` 没展开等）。 */
+export function toastWarn(message: string): void {
+  useToastStore.getState().push(message, "warn");
+}

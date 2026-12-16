@@ -149,3 +149,21 @@ describe("底栏的累计用量", () => {
     expect(useStore.getState().cost).toBe(0);
   });
 });
+
+describe("提示分级", () => {
+  // 轻提示几秒就走、不进顶部横幅；要挂在顶部的照旧进 `notice`。
+  test("transient 的 notice 不进顶部横幅", () => {
+    const conv = { ...useStore.getState(), notice: null };
+    const transient = reduceConv(conv, {
+      type: "notice",
+      message: "模型已切换为 deepseek-flash",
+      level: "transient",
+    });
+    expect(transient.notice).toBeUndefined();
+    const persistent = reduceConv(conv, {
+      type: "notice",
+      message: "当前渠道不支持这些服务端工具",
+    });
+    expect(persistent.notice).toBe("当前渠道不支持这些服务端工具");
+  });
+});

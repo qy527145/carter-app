@@ -42,6 +42,7 @@ pub(super) fn apply_goal_action(
             session_id,
             SessionEvent::Notice {
                 message: goal_noop_note(&action, goal.as_ref()).to_string(),
+                level: Some("transient".to_string()),
             },
         );
         return;
@@ -58,7 +59,15 @@ pub(super) fn apply_goal_action(
         (Some(_), GoalCommand::Complete) => "目标已标记为完成。".to_string(),
         _ => "目标已清除。".to_string(),
     };
-    emit(shell, session_id, SessionEvent::Notice { message });
+    // 目标条本身已经画出了新状态（带「已暂停 / 推进中」），这条只是手一松的回执。
+    emit(
+        shell,
+        session_id,
+        SessionEvent::Notice {
+            message,
+            level: Some("transient".to_string()),
+        },
+    );
 }
 /// 动作在当前状态下没意义时，说清是为什么 —— 静默无事发生最难查。
 pub(super) fn goal_noop_note(action: &GoalCommand, current: Option<&Goal>) -> &'static str {
@@ -78,7 +87,14 @@ fn steer_prompt(ctx: &SessionCtx, raw: String, id: u64) {
     let text = match expand_input(&ctx.cwd, &raw) {
         Ok((expanded, note)) => {
             if let Some(message) = note {
-                emit(&ctx.shell, &ctx.handle.id, SessionEvent::Notice { message });
+                emit(
+                    &ctx.shell,
+                    &ctx.handle.id,
+                    SessionEvent::Notice {
+                        message,
+                        level: Some("transient".to_string()),
+                    },
+                );
             }
             expanded
         }
@@ -88,6 +104,7 @@ fn steer_prompt(ctx: &SessionCtx, raw: String, id: u64) {
                 &ctx.handle.id,
                 SessionEvent::Notice {
                     message: format!("{e}（已按原文发送）"),
+                    level: Some("transient".to_string()),
                 },
             );
             raw.clone()

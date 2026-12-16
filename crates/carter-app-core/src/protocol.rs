@@ -482,7 +482,15 @@ pub enum SessionEvent {
         model: String,
     },
     /// 提示（压缩日志、上游流内错误、`@文件` 展开情况等）。
-    Notice { message: String },
+    ///
+    /// `level`：`"transient"` = 几秒后自己走的轻提示（toast）—— 换模型、
+    /// 目标暂停/继续这类「操作已生效」的回执；缺省 = 要挂在对话顶部直到人
+    /// 点掉的那种（渠道不支持服务端工具、上游报错这类）。
+    Notice {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
+    },
     /// 助理对话刚结束了一期（见 `assistant/memory.rs`）：历史已清空，面板的记忆与
     /// 纪要要重拉。
     AssistantEpisode { number: u32 },

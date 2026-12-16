@@ -34,7 +34,9 @@ export function ToastContainer() {
       aria-live="polite"
       onMouseEnter={pause}
       onMouseLeave={resume}
-      className="pointer-events-none fixed right-4 top-4 z-[60] flex w-80 flex-col gap-2"
+      // 贴右下角、抬到状态栏之上。放在这里而不是右上角：右上角是顶栏的标题与操作
+      // 按钮，toast 飘在那儿会盖住它们，而用户的视线本来就在右下方的输入框一带。
+      className="pointer-events-none fixed bottom-10 right-4 z-[60] flex w-80 flex-col items-end gap-2"
     >
       {toasts.map((t) => (
         <div

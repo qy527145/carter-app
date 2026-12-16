@@ -65,7 +65,11 @@ impl UiSink for TxSink {
                 if msg.starts_with("[compact] L0") || msg.starts_with("[compact] L1") {
                     return;
                 }
-                SessionEvent::Notice { message: msg }
+                let level = notice_level(&msg);
+                SessionEvent::Notice {
+                    message: msg,
+                    level,
+                }
             }
             UiEvent::Retrying {
                 attempt,
@@ -85,9 +89,13 @@ impl UiSink for TxSink {
                     error,
                 }
             }
-            UiEvent::Divider(label) => SessionEvent::Notice { message: label },
+            UiEvent::Divider(label) => SessionEvent::Notice {
+                message: label,
+                level: None,
+            },
             UiEvent::ModelChanged(model) => SessionEvent::Notice {
                 message: format!("模型：{model}"),
+                level: Some("transient".to_string()),
             },
             // 下面这些由我们自己发（标题、历史回放），或已被顶掉的实现接管。
             UiEvent::Title(_)
@@ -209,6 +217,7 @@ impl carter::provider::LlmProvider for ContextTap {
                     message: format!(
                         "已经连续 {SILENT_ROUNDS_TO_NUDGE} 轮只调工具没有说明进展，提醒它顺便汇报"
                     ),
+                    level: Some("transient".to_string()),
                 },
             );
             tracing::info!(session = %self.session_id, "注入「汇报进展」提醒");
@@ -281,6 +290,16 @@ pub(super) fn context_view(
         // 上一次拿到的那份」（见 `compact.rs::Runner::context_view`）。
         breakdown: None,
     }
+}
+
+/// carter 透传上来的那些 notice 里，哪些是「几秒就过」的过程回执。
+///
+/// `[stream] …`（上游流内的软错误，重试逻辑会接着处理）、`[compact] skipped…`
+/// 都是过程消息，用 toast 就够了；其余（含我们自己的压缩说明、经它转发的
+/// 上游报错）仍走顶部挂条。
+fn notice_level(msg: &str) -> Option<String> {
+    (msg.starts_with("[stream]") || msg.starts_with("[compact] skipped"))
+        .then(|| "transient".to_string())
 }
 
 /// carter 压缩日志里「摘要成功」那一句（`[compact] L3 rolling summary applied: …`）

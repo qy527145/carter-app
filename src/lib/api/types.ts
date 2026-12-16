@@ -177,7 +177,11 @@ export type SessionEvent =
       tier: string;
       auto: boolean;
     }
-  | { type: "notice"; message: string }
+  /**
+   * 会话级提示。`level === "transient"`：几秒后自己走的轻提示（换模型、目标回执），
+   * 走 toast；缺省是「要挂在对话顶部直到人关掉」的那种（渠道不支持服务端工具等）。
+   */
+  | { type: "notice"; message: string; level?: "transient" | "persistent" }
   | { type: "assistant_episode"; number: number }
   /**
    * 这一轮里有值得长期记住的东西，请用户确认。轮末异步到达（可能晚于 `idle`）。

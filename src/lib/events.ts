@@ -29,7 +29,9 @@ import {
   SHOT_EVENT,
   UPDATE_AVAILABLE,
 } from "./api";
+import { tr } from "./i18nContext";
 import { openSecretaryChat, refreshAssistant, refreshSessions } from "./sessionOps";
+import { toastInfo, toastWarn } from "./toast";
 import { watchUpdateProgress } from "./updater";
 
 type Chunk = { kind: "text" | "thinking"; text: string };
@@ -104,7 +106,27 @@ export function useAppEvents() {
       if (state.sessionId !== null && sessionId === state.sessionId) {
         // 非增量事件先让前面攒的增量落地，顺序才不会被打乱。
         flush(sessionId);
+        // 轻提示（`transient`）走 toast，不经过 reducer —— 顶部的挂条只留给
+        // 「要人看见并点掉」的那种。要在 `applyEvent` 之前拦下，否则它会被写进
+        // 横幅的 `notice` 里。
+        if (e.type === "notice" && e.level === "transient") {
+          // 警告级（「已按原文发送」一类）用 warn，其余是纯回执用 info。
+          (e.message.includes("已按原文发送") ? toastWarn : toastInfo)(e.message);
+          return;
+        }
         state.applyEvent(e);
+        // 压缩完的回执走 toast：历史里已经有一条摘要游标，不必再占顶部横幅。
+        if (e.type === "compacted") {
+          const what = e.auto
+            ? tr("上下文接近上限，已自动压缩", "Context near limit; auto-compacted")
+            : tr("上下文已压缩", "Context compacted");
+          toastInfo(
+            tr(
+              `${what}（${e.tier} 摘要）：历史约 ${e.before.toLocaleString()} → ${e.after.toLocaleString()} tokens`,
+              `${what} (${e.tier} summary): history about ${e.before.toLocaleString()} → ${e.after.toLocaleString()} tokens`,
+            ),
+          );
+        }
         // 标题是**异步**来的（首轮跑着的时候另一条任务在起名）。它不改对话内容，
         // 只改会话列表里那一行 —— 重拉一次列表，侧栏与顶部标题一起更新。
         if (e.type === "title") void refreshSessions();
@@ -119,6 +141,10 @@ export function useAppEvents() {
         if (e.type === "turn_started") useStore.getState().touchSession(sessionId);
       } else if (state.side !== null && sessionId === state.side.sessionId) {
         flush(sessionId);
+        if (e.type === "notice" && e.level === "transient") {
+          toastInfo(e.message);
+          return;
+        }
         state.applySideEvent(e);
       }
       // 两者都不是：别的会话的事件。还没连上会话、或事件属于已关闭的对话时

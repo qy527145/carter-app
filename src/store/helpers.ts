@@ -397,11 +397,8 @@ export function reduceConv(c: Conv, e: SessionEvent, sessionId?: string): Partia
       // 历史被整体替换：与打开一条历史会话同一条路重建。正在跑的那一轮（一轮中途
       // 被 carter 自己压过）已经整个在新历史里了，所以不用拼接，直接换掉。
       //
-      // 摘要那条消息由 `historyToTurns` 标出来（续接时同样要认得出），这里只补一句
-      // 前后对比放进提示条。
-      const what = e.auto
-        ? tr("上下文接近上限，已自动压缩", "Context near limit; auto-compacted")
-        : tr("上下文已压缩", "Context compacted");
+      // 摘要那条消息由 `historyToTurns` 标出来（续接时同样要认得出）。前后对比
+      // 那条回执交给事件层推成 toast —— 对话中间已经有摘要游标，不必再挂顶部横幅。
       return {
         turns: historyToTurns(e.history, e.prompts),
         changed: changedRecord(e.changes),
@@ -409,13 +406,12 @@ export function reduceConv(c: Conv, e: SessionEvent, sessionId?: string): Partia
         changesSkip: 0,
         times: timesRecord(e.times),
         compacting: false,
-        notice: tr(
-          `${what}（${e.tier} 摘要）：历史约 ${e.before.toLocaleString()} → ${e.after.toLocaleString()} tokens`,
-          `${what} (${e.tier} summary): history about ${e.before.toLocaleString()} → ${e.after.toLocaleString()} tokens`,
-        ),
       };
     }
     case "notice":
+      // 轻提示（`transient`）由事件层直接推成 toast，不进顶部横幅 —— 那里只留
+      // 「要人看见并点掉」的那种。
+      if (e.level === "transient") return {};
       return { notice: e.message };
     // 面板的记忆与纪要由事件层去重拉（见 `lib/events.ts`），对话这边不用动。
     case "assistant_episode":
