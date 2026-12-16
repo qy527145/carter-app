@@ -7,8 +7,9 @@
 // carter CLI 读不到它、也不会受它影响 —— 页面上必须把这句话说出来，
 // 否则用户会以为在命令行里也关掉了。
 
-import { ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronRight, Search, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Button, IconButton } from "../../components/ui/Button";
 import { Input, Segmented, Switch } from "../../components/ui/Input";
 import { Banner, Card, Collapse } from "../../components/ui/Panel";
 import {
@@ -31,6 +32,7 @@ import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";
+import { filterTools } from "./toolsFilter";
 
 function ToolItem({
   t,
@@ -307,6 +309,15 @@ export function ToolsPage() {
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
   const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // 清空之后把焦点送回搜索框：空状态那颗按钮点完会消失，焦点掉到 body 上，
+  // 键盘用户就得从头 Tab 一遍。
+  function clearSearch() {
+    setQuery("");
+    searchRef.current?.focus();
+  }
 
   async function toggle(name: string, enabled: boolean) {
     if (!settings) return;
@@ -348,23 +359,77 @@ export function ToolsPage() {
         </div>
       )}
 
+      {/* 搜索紧贴列表：工具二十来个、名字又全是英文小写，靠肉眼找某一个很费劲。
+          Esc 清空（与「会话」页一致）；清空后焦点留在框里，方便接着改词。 */}
+      <div className="relative mb-3" role="search">
+        <Search
+          size={13}
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-dim"
+        />
+        <Input
+          ref={searchRef}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && query) {
+              e.preventDefault();
+              setQuery("");
+            }
+          }}
+          placeholder={t("tools.searchPlaceholder")}
+          aria-label={t("tools.searchPlaceholder")}
+          className="pl-8 pr-8"
+        />
+        {query && (
+          <IconButton
+            onClick={clearSearch}
+            aria-label={t("tools.searchClear")}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2"
+          >
+            <X size={13} />
+          </IconButton>
+        )}
+      </div>
+
       <div className="space-y-2">
         <AsyncBody state={state} empty={t("tools.empty")}>
-          {(tools: ToolRow[]) => (
-            <>
-              {tools.map((t) => (
-                <ToolItem
-                  key={t.name}
-                  t={t}
-                  // 开关状态以**设置**为准，而不是 `list_tools` 返回的那一份：
-                  // 模型可以在对话里用 `carter_settings` 关掉某个工具，那时后端只广播
-                  // `settings_changed`（列表不会重拉），照 `t.enabled` 画就会一直显示旧状态。
-                  enabled={!off.includes(t.name)}
-                  onToggle={(v) => void toggle(t.name, v)}
-                />
-              ))}
-            </>
-          )}
+          {(tools: ToolRow[]) => {
+            const shown = filterTools(tools, query);
+            if (shown.length === 0) {
+              // 搜不到时给说法与下一步，而不是一片空白 —— 「没有结果」本身就是一条结论。
+              return (
+                <div className="rounded-xl border border-edge border-dashed px-4 py-6 text-center">
+                  <div className="text-sm text-ink">
+                    {t("tools.searchEmpty", { q: query.trim() })}
+                  </div>
+                  <div className="mt-1 text-xs text-dim">{t("tools.searchEmptyHint")}</div>
+                  <Button size="sm" variant="secondary" className="mt-3" onClick={clearSearch}>
+                    {t("tools.searchClear")}
+                  </Button>
+                </div>
+              );
+            }
+            return (
+              <>
+                {query.trim() && (
+                  <div className="pb-1 text-xs text-dim">
+                    {t("tools.searchCount", { n: shown.length, m: tools.length })}
+                  </div>
+                )}
+                {shown.map((tool) => (
+                  <ToolItem
+                    key={tool.name}
+                    t={tool}
+                    // 开关状态以**设置**为准，而不是 `list_tools` 返回的那一份：
+                    // 模型可以在对话里用 `carter_settings` 关掉某个工具，那时后端只广播
+                    // `settings_changed`（列表不会重拉），照 `t.enabled` 画就会一直显示旧状态。
+                    enabled={!off.includes(tool.name)}
+                    onToggle={(v) => void toggle(tool.name, v)}
+                  />
+                ))}
+              </>
+            );
+          }}
         </AsyncBody>
       </div>
 
