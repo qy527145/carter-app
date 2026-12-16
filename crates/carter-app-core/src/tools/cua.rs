@@ -152,7 +152,11 @@ impl Tool for CuaTool {
          1. 元素 id（形如 12:3）只对**最近一次** get_tree 有效。整树重读会让上一代\n\
             id 全部作废；show_diff 则不会。界面有变化就重新读，不要拿旧 id 试。\n\
          2. 能用 invoke / set_value / focus / scroll_into_view 就别用 click / type_text。\n\
-            前者不挪鼠标、不抢焦点，而且一定生效；后者会真的接管用户的键盘鼠标。\n\
+            前者不挪鼠标、不抢焦点，而且**实测有效**：目标应用留在后台时，invoke 能\n\
+            按下它的按钮（Finder 的视图真的换了），set_value 能改写它的输入框（搜索框\n\
+            的值真的变了），焦点始终不在它身上。后者会真的接管用户的键盘鼠标。\n\
+            写字优先 set_value。只有控件不暴露可写的 AXValue 时，才退回 type_text ——\n\
+            那是唯一会把字打进用户正在用的窗口里的动作。\n\
             invoke 默认按 AXPress，别的动作（confirm / show_menu / increment 等）\n\
             用 ax_action 参数指定 —— 注意不是 action，那个字段是用来选要执行哪个\n\
             工具动作的。选中列表行用 ax_action: \"select\" —— 它写的是 AXSelected\n\

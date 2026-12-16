@@ -94,7 +94,7 @@ pub const ACTION_CATALOG: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "type_text",
-        description: "输入一段字面文字。",
+        description: "输入一段字面文字。会接管真实键盘，只在控件不暴露可写的 AXValue 时用；能写 Value 就用 set_value。",
         disruption: Disruption::SystemInput,
         app_scoped: true,
     },
@@ -112,7 +112,7 @@ pub const ACTION_CATALOG: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "set_value",
-        description: "直接写元素的 Value，不模拟键盘。",
+        description: "直接写元素的 Value，不模拟键盘。写字的默认方式：不抢焦点、不进用户的键盘。",
         disruption: Disruption::Background,
         app_scoped: true,
     },

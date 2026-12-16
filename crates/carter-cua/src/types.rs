@@ -219,6 +219,7 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
         }),
         "type_text" => json!({
             "type": "object",
+            "description": "接管真实键盘敲字。控件能写 AXValue 就用 set_value，别用这个",
             "properties": { "app": app, "text": { "type": "string" }, "mode": mode },
             "required": ["app", "text"],
             "additionalProperties": false
@@ -268,6 +269,7 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
         }),
         "set_value" => json!({
             "type": "object",
+            "description": "写元素的 AXValue，写字的默认方式：不抢焦点、不进用户的键盘",
             "properties": {
                 "app": app,
                 "element": { "type": "string" },
