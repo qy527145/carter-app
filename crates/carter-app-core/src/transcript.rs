@@ -29,9 +29,48 @@
 use std::path::Path;
 
 use carter::provider::{Block, WireMessage};
-use carter::session::{Record, RecordKind};
+use carter::session::{Record, RecordKind, SessionMeta};
 
 use crate::view::{self, MessageView};
+
+/// 会话文件头里那份 `SessionMeta`，按文件折叠后的结果（读不出来就是 `None`）。
+fn fold_meta(raw: &str) -> Option<SessionMeta> {
+    let mut meta: Option<SessionMeta> = None;
+    for line in raw.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(rec) = serde_json::from_str::<Record>(line) else {
+            continue;
+        };
+        if let RecordKind::SessionMeta(m) = rec.kind {
+            meta = Some(m);
+        }
+    }
+    meta
+}
+
+/// 这条会话**当前**用的模型（`渠道/显示名` 的引用），没记过就退回文件头里
+/// 建会话时那个。
+///
+/// carter 的 `session_meta` 只在建会话那一刻写一次，换模型（`/model`、界面里
+/// 的模型选择器）不会改它 —— `RecordKind` 是封闭枚举，也写不进别的记录类型。
+/// 所以单看 `meta.model` 永远是建会话时的那个：在对话里切到别的模型之后，侧栏
+/// 与搜索里那一行还写着旧模型，读起来就像切换没生效。
+///
+/// 这里改成「**SessionMeta 复写**」：换模型成功时往会话文件追加一整条 `SessionMeta`
+/// —— 与手动改标题追加 `Title` 同一条路。carter 的 `fold_file` 按「后出现的
+/// SessionMeta 覆盖先前的」折叠（与 `Title` 完全一样），所以这是唯一的写法：
+/// 会话文件只能追加，而下一条 `SessionMeta` 天然就是最大的。
+///
+/// 复写时 `title` 带的是当时的标题快照。文件里如果之后没再出现过 `Title` 记录，
+/// 这份快照就是最新的；出现过的话那条 `Title` 在它后面，折出来仍然是对的。
+///
+/// 没有复写记录的老会话（切换功能上线之前切的）仍按文件头那个建会话时的模型显示。
+pub fn model_ref(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    fold_meta(&raw).map(|m| m.model)
+}
 
 /// 压缩摘要那条消息的开头。与 carter 的 `agent/context.rs` 逐字对应，
 /// 也与前端 `store/helpers.ts::SUMMARY_PREFIX` 对应。
@@ -299,6 +338,58 @@ mod tests {
             .filter_map(|m| text_of(m).map(str::to_string))
             .collect();
         assert_eq!(texts, vec!["第一问", "第一答", "第二问", "第二答"]);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn later_session_meta_records_override_the_header_model() {
+        use carter::session::SessionMeta;
+        let path = temp("model");
+        let meta = |model: &str, title: Option<&str>| SessionMeta {
+            id: "s".into(),
+            format_version: 2,
+            parent_id: None,
+            forked_from: None,
+            cwd: "/x".into(),
+            git: None,
+            title: title.map(str::to_string),
+            carter_version: "0.3.4".into(),
+            model: model.into(),
+            created_at: 1,
+        };
+        let rec = Recorder::open(&path).unwrap();
+        rec.record(RecordKind::SessionMeta(meta("apilot/deepseek-flash", None)));
+        rec.record(RecordKind::Title {
+            title: "起个名".into(),
+        });
+        rec.record(RecordKind::SessionMeta(meta(
+            "kt/claude-opus-5-5",
+            Some("起个名"),
+        )));
+        rec.record(RecordKind::Message(user("继续")));
+        assert_eq!(model_ref(&path).as_deref(), Some("kt/claude-opus-5-5"));
+        // 复写之后再改标题：标题照旧以后出现的那条为准（后写的 meta 带的是旧快照）。
+        rec.record(RecordKind::Title {
+            title: "新名字".into(),
+        });
+        rec.record(RecordKind::SessionMeta(meta(
+            "ds/deepseek-flash",
+            Some("起个名"),
+        )));
+        let (_, m) = carter::session::load(&carter::session::SessionEntry {
+            meta: meta("apilot/deepseek-flash", None),
+            path: path.clone(),
+        })
+        .unwrap();
+        assert_eq!(
+            m.model, "ds/deepseek-flash",
+            "折叠出来的模型跟着最后一条 meta"
+        );
+        assert_eq!(
+            m.title.as_deref(),
+            Some("新名字"),
+            "标题不被 meta 快照盖回去"
+        );
         let _ = std::fs::remove_file(path);
     }
 

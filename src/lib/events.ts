@@ -29,7 +29,7 @@ import {
   SHOT_EVENT,
   UPDATE_AVAILABLE,
 } from "./api";
-import { refreshAssistant, refreshSessions } from "./sessionOps";
+import { openSecretaryChat, refreshAssistant, refreshSessions } from "./sessionOps";
 import { watchUpdateProgress } from "./updater";
 
 type Chunk = { kind: "text" | "thinking"; text: string };
@@ -108,6 +108,11 @@ export function useAppEvents() {
         // 标题是**异步**来的（首轮跑着的时候另一条任务在起名）。它不改对话内容，
         // 只改会话列表里那一行 —— 重拉一次列表，侧栏与顶部标题一起更新。
         if (e.type === "title") void refreshSessions();
+        // 换模型之后会话文件里那行的「模型」跟着变了（后端复写了一条 SessionMeta）。
+        // 不重拉的话侧栏那一行还写着建会话时 / 上次拉列表时的旧模型 —— 与输入框
+        // 下方那个「当前模型」对不上。`ModelChanged` 自己走 `applyEvent` 拿到新模型，
+        // 但会话列表只有后端重拉才知道。
+        if (e.type === "model_changed") void refreshSessions();
         // 开始一轮 = 这条会话刚被写过。侧栏按写入时间排项目，本地顺手把这一行的时间
         // 刷新掉 —— 续接一条老项目里的会话接着聊时，那个项目当场浮到最上面，
         // 不用等下一次重拉列表。
@@ -144,7 +149,9 @@ export function useAppEvents() {
         return;
       }
       if (payload.type === "assistant_open") {
-        useStore.getState().setView("assistant");
+        // 托盘「助理」：直接落到助理对话。总览页并进对话与工作台之后，
+        // 「打开助理」就是「和它说话」这一件事。
+        void openSecretaryChat();
         return;
       }
       if (payload.type === "assistant_feed") {

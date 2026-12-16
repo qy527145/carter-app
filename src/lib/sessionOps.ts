@@ -34,10 +34,19 @@ export async function refreshSessions(): Promise<void> {
     if (busy) s.resetBusy(busy);
     // 补出来那一行要按**引用**写：会话列表里显示的模型一律是 `渠道/显示名`，
     // 用实际请求名（`claude-opus-5-5`）会与列表里其它行长得不一样。
+    //
+    // 当前会话已经在列表里时同样要把它那一行的模型对齐到 `modelRef`：切换模型是
+    // 先 `model_changed` 立即改界面、后端再把新模型写进会话文件——重拉与写盘谁先
+    // 谁后不确定，只信盘上那份的话有一半机会拿到旧模型。当前会话的 `modelRef`
+    // 就是权威值。
+    const withModel =
+      s.sessionId !== null && s.modelRef
+        ? list.map((r) => (r.id === s.sessionId ? { ...r, model: s.modelRef } : r))
+        : list;
     s.setSessions(
       s.turns.length > 0
-        ? withCurrent(list, { id: s.sessionId, model: s.modelRef, cwd: s.cwd })
-        : list,
+        ? withCurrent(withModel, { id: s.sessionId, model: s.modelRef, cwd: s.cwd })
+        : withModel,
     );
   } catch (e) {
     toastError(e);

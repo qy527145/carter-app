@@ -57,12 +57,19 @@ fn updated_at_of(entry: &SessionEntry) -> u64 {
         .unwrap_or(entry.meta.created_at)
 }
 
+/// 会话**当前**用的模型：盘上最后一条 `SessionMeta` 记着的那个（见
+/// `transcript::model_ref`）。carter 列出来的 `entry.meta` 只有建会话时文件头
+/// 那一份，在对话里切过模型之后它是旧的。
+fn current_model(entry: &SessionEntry) -> String {
+    crate::transcript::model_ref(&entry.path).unwrap_or_else(|| entry.meta.model.clone())
+}
+
 fn row(entry: &SessionEntry) -> SessionRow {
     let meta = std::fs::metadata(&entry.path).ok();
     SessionRow {
         id: entry.meta.id.clone(),
         title: entry.meta.title.clone(),
-        model: entry.meta.model.clone(),
+        model: current_model(entry),
         cwd: entry.meta.cwd.clone(),
         created_at: entry.meta.created_at,
         forked_from: entry.meta.forked_from.clone(),
@@ -406,7 +413,7 @@ pub fn search(query: &str, filter: &SearchFilter) -> Vec<SearchHit> {
             hits.push(SearchHit {
                 id: entry.meta.id.clone(),
                 title: entry.meta.title.clone(),
-                model: entry.meta.model.clone(),
+                model: current_model(&entry),
                 cwd: entry.meta.cwd.clone(),
                 created_at: entry.meta.created_at,
                 updated_at,
@@ -457,7 +464,10 @@ pub enum ExportFormat {
 /// 把一条会话导出成可读文本。返回 (文件名, 内容)。
 pub fn export(id: &str, format: ExportFormat) -> Result<(String, String), String> {
     let entry = find(id).ok_or_else(|| format!("找不到会话 {id}"))?;
-    let (thread, meta) = carter::session::load(&entry).map_err(|e| format!("读取会话失败：{e}"))?;
+    let (thread, mut meta) =
+        carter::session::load(&entry).map_err(|e| format!("读取会话失败：{e}"))?;
+    // 导出里的「模型」是这条会话最后一次换成的那个，不是建会话时文件头里的。
+    meta.model = current_model(&entry);
 
     let title = meta.title.clone().unwrap_or_else(|| "未命名会话".into());
     let stem: String = title

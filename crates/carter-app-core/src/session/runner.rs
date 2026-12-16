@@ -70,6 +70,16 @@ pub(super) struct Runner {
 }
 
 impl Runner {
+    /// 把「当前模型」写进会话文件：追加一条复写的 `SessionMeta`（见
+    /// `transcript::model_ref` 的说明）。侧边会话没有 recorder、新会话文件也还没
+    /// 建出来 —— 两种情况都什么都不写，界面那份照样立刻更新。
+    pub(super) fn persist_model(&mut self) {
+        self.meta.model = self.ctx.model.key.clone();
+        if let Some(rec) = self.thread.recorder() {
+            rec.record(carter::session::RecordKind::SessionMeta(self.meta.clone()));
+        }
+    }
+
     /// 这条会话的 runner 退出了：把「用户开过它」的登记摘掉。
     ///
     /// 登记只活到这一份 runner 为止：再打开（`user_resumed` / `attach_session`）会重新记。
@@ -275,6 +285,12 @@ impl Runner {
                         self.ctx.model = resolved.model;
                         self.ctx.provider = resolved.provider;
                         self.ctx.unsupported_server_tools = resolved.unsupported_server_tools;
+                        self.persist_model();
+                        // 界面手里的会话列表是之前拉的：这一行不刷新的话，侧栏
+                        // 还写着建会话时那个模型，直到下一次重拉列表。
+                        self.emit(SessionEvent::Title {
+                            title: String::new(),
+                        });
                         self.ctx
                             .handle
                             .model
