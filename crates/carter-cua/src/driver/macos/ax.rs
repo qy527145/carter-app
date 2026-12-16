@@ -485,7 +485,7 @@ pub fn invoke(
         .ok_or_else(|| CuaError::invalid_args(format!("不认识的元素动作 `{action}`")))?;
     let element = element_at(pid, index, max_elements, max_depth)?;
     match step {
-        AxStep::Selected(flag) => set_selected(&element, index, flag),
+        AxStep::Selected(flag) => set_selected(pid, &element, index, flag, max_elements, max_depth),
         AxStep::Perform(named) => {
             let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key(named)) };
             match code {
@@ -513,28 +513,63 @@ fn read_selected(element: Element) -> Option<bool> {
     attr_bool(element, key("AXSelected"))
 }
 
+/// 重新遍历一遍，按 role + 矩形找回同一个元素，读它**现在**的选中状态。
+///
+/// 不能拿刚写过的那个 `AXUIElementRef` 读回来：写入可能让目标应用重建视图
+/// （Finder 的侧栏就是一例），旧引用当场失效，读什么都返回 `None` —— 看起来像
+/// 「写不进去」，其实界面已经被那一下改过了。实测就栽在这里：读回 `None`，
+/// 分不清是没生效还是元素没了。
+fn recheck(pid: i32, role: &str, rect: Rect, max_elements: usize, max_depth: u32) -> Option<bool> {
+    let app = app_element(pid).ok()?;
+    for element in walk(app, max_elements, max_depth) {
+        let at = element.as_ptr();
+        if !role.is_empty() && attr_string(at, key("AXRole")).as_deref() != Some(role) {
+            continue;
+        }
+        if rect_of(at) == rect {
+            return read_selected(at);
+        }
+    }
+    None
+}
+
 /// 选中/取消选中。
 ///
 /// 不能只写元素自己的 `AXSelected` 就报成功 —— **实测过**：Finder 的大纲行
 /// 写 `AXSelected` 返回 0（成功），读回来还是 `false`。所以这里三枪连打，每一枪
-/// 都读回来验证，最后仍然没变就报错，绝不能回一个假的 `selected: true`。
+/// 都重新遍历、按 role + 矩形找回那个元素再读，最后仍然没变就报错，
+/// 绝不回一个假的 `selected: true`。
 ///
 /// 三枪的顺序按代价排：
 /// 1. 元素自己的 `AXSelected`；
 /// 2. 它下面 cell 的 `AXSelected`（有些表格把状态挂在 cell 上）；
 /// 3. 往上找能接受 `AXSelectedRows` 的容器 —— 大纲和表格的选中权威在容器上。
-fn set_selected(element: &Owned, index: usize, flag: bool) -> CuaResult<Value> {
+fn set_selected(
+    pid: i32,
+    element: &Owned,
+    index: usize,
+    flag: bool,
+    max_elements: usize,
+    max_depth: u32,
+) -> CuaResult<Value> {
     let at = element.as_ptr();
+    let role = attr_string(at, key("AXRole")).unwrap_or_default();
+    let rect = rect_of(at);
+    // 每一枪打完都这样验收：重新遍历找回来读一次，不信旧引用。
+    let verify = |via: &str| -> Option<Value> {
+        (recheck(pid, &role, rect, max_elements, max_depth) == Some(flag))
+            .then(|| json!({ "dispatched": true, "selected": flag, "via": via }))
+    };
 
     let _ = write_bool(at, key("AXSelected"), flag);
-    if read_selected(at) == Some(flag) {
-        return Ok(json!({ "dispatched": true, "selected": flag, "via": "AXSelected" }));
+    if let Some(done) = verify("AXSelected") {
+        return Ok(done);
     }
 
     for cell in attr_array(at, key("AXChildren")) {
         let _ = write_bool(cell.as_ptr(), key("AXSelected"), flag);
-        if read_selected(at) == Some(flag) {
-            return Ok(json!({ "dispatched": true, "selected": flag, "via": "cell" }));
+        if let Some(done) = verify("cell") {
+            return Ok(done);
         }
     }
 
@@ -551,20 +586,40 @@ fn set_selected(element: &Owned, index: usize, flag: bool) -> CuaResult<Value> {
         let code = unsafe {
             AXUIElementSetAttributeValue(node.as_ptr(), key("AXSelectedRows"), rows.as_ptr())
         };
-        if code == 0 && read_selected(at) == Some(flag) {
-            return Ok(json!({ "dispatched": true, "selected": flag, "via": "AXSelectedRows" }));
+        if code == 0
+            && let Some(done) = verify("AXSelectedRows")
+        {
+            return Ok(done);
         }
         parent = attr_array(node.as_ptr(), key("AXParent"))
             .into_iter()
             .next();
     }
 
+    // 写完之后那个位置还有没有同一个元素，本身就是结论：没了说明这次写入改变了
+    // 界面（视图被重建、甚至被导航走了）；还在但状态没变，才是真的写不进去。
     Err(CuaError::new(
         ErrorCode::Native,
-        format!(
-            "元素 {index} 的选中状态写不进去：试过自己的 AXSelected、子 cell、以及上溯 6 层父容器的 AXSelectedRows，读回来仍是 selected={:?} —— 改用 click",
-            read_selected(at)
-        ),
+        match recheck(pid, &role, rect, max_elements, max_depth) {
+            Some(now) => format!(
+                "元素 {index}（{} @ {:?}）的选中状态写不进去：试过 AXSelected、子 cell、上溯 6 层的 AXSelectedRows，重新遍历后仍是 selected={now} —— 改用 click",
+                if role.is_empty() {
+                    "未知 role"
+                } else {
+                    &role
+                },
+                rect
+            ),
+            None => format!(
+                "元素 {index}（{} @ {:?}）在这一下写入之后不见了 —— 界面被改变了（视图重建或被导航走）。先 get_tree 看现在是什么状态，不要重复这一下",
+                if role.is_empty() {
+                    "未知 role"
+                } else {
+                    &role
+                },
+                rect
+            ),
+        },
     ))
 }
 
