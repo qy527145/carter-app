@@ -71,9 +71,7 @@ export function SuperviseSection({
           size={12}
           className={`shrink-0 text-dim transition-transform ${open ? "rotate-90" : ""}`}
         />
-        <span className="text-sm font-medium">
-          {tr("怎么拍板和汇报", "How it decides and reports")}
-        </span>
+        <span className="text-sm font-medium">{tr("拍板与汇报", "Deciding and reporting")}</span>
         <span className="min-w-0 truncate text-[11px] text-dim">
           {modeLabel} · {briefLabel} · {tr("授权与台账", "permissions and ledger")}
         </span>

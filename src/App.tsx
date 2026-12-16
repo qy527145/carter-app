@@ -19,7 +19,6 @@ import { refreshAssistant } from "./lib/sessionOps";
 import { applyTheme } from "./lib/theme";
 import { toastError } from "./lib/toast";
 import { useStore } from "./store";
-import { AssistantPage } from "./views/assistant/AssistantPage";
 import { SettingsPage } from "./views/settings/SettingsPage";
 import { TeamPage } from "./views/team/TeamPage";
 
@@ -125,8 +124,6 @@ export default function App() {
                 <ChatView />
                 <StatusBar />
               </>
-            ) : view === "assistant" ? (
-              <AssistantPage />
             ) : view === "team" ? (
               <TeamPage />
             ) : (

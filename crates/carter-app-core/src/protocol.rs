@@ -202,7 +202,7 @@ pub enum AppEvent {
         title: String,
         body: String,
     },
-    /// 托盘菜单点了「助理」：界面切到助理面板。
+    /// 托盘菜单点了「助理」：界面打开助理对话。
     AssistantOpen,
     /// 秘书工作流新增了一条。工作台页面直接追加，不用整份重拉。
     AssistantFeed {

@@ -62,33 +62,18 @@ describe("秘书对话的未读计数", () => {
     expect(unread()).toBe(0);
   });
 
-  test("在助理面板 / 工作台上也不算看到了正文", () => {
-    // 助理面板：那页只有工单与请示，对话正文不在眼前。
-    useStore.setState({ view: "assistant", sessionId: null, assistantTab: "chat" });
-    note(CHAT);
-    expect(unread()).toBe(1);
-    // 工作台：那一栏开着，但显示的正是「它在干什么」，消息落在另一面。
+  test("在工作台上不算看到了正文", () => {
+    // 工作台那一栏开着，但显示的正是「它在干什么」，消息落在另一面。
     useStore.setState({ view: "chat", sessionId: CHAT, assistantTab: "desk" });
     note(CHAT);
-    expect(unread()).toBe(2);
+    expect(unread()).toBe(1);
   });
 
-  test("切到「和秘书说话」就把计数清零", () => {
-    elsewhere();
-    note(CHAT);
-    useStore.setState({ sessionId: CHAT });
-    expect(unread()).toBe(1);
-    useStore.getState().setAssistantTab("chat");
-    expect(unread()).toBe(0);
-  });
-
-  test("从助理面板点进对话：切页那一刻才算看到，接上会话时清零", () => {
-    // 面板那一页（`view === "assistant"`）不显示对话正文，未读要留着。
-    useStore.setState({ view: "assistant", sessionId: null, assistantTab: "chat" });
+  test("切到对话页还不算，接上会话时才算看到", () => {
+    // 会话还没接上时界面是空的，这时候抹掉就等于没提示过。
+    useStore.setState({ view: "settings", sessionId: null, assistantTab: "chat" });
     note(CHAT);
     expect(unread()).toBe(1);
-    expect(useStore.getState().assistantTab).toBe("chat");
-    // 接上会话之前，界面还停在面板上 —— 这时候抹掉就等于没提示过。
     useStore.getState().setView("chat");
     expect(unread()).toBe(1);
     useStore.getState().beginSession({
@@ -99,6 +84,15 @@ describe("秘书对话的未读计数", () => {
       goal: null,
       changes: [],
     });
+    expect(unread()).toBe(0);
+  });
+
+  test("切到「和秘书说话」就把计数清零", () => {
+    elsewhere();
+    note(CHAT);
+    useStore.setState({ sessionId: CHAT });
+    expect(unread()).toBe(1);
+    useStore.getState().setAssistantTab("chat");
     expect(unread()).toBe(0);
   });
 

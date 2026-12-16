@@ -894,7 +894,7 @@ function TurnViewImpl({
   retryAsks,
   onFork,
 }: TurnViewProps) {
-  // 包一层带上这一轮的编号：助理面板上卡片里的「跳转」按它找过来（见 `jumpToTurn`）。
+  // 包一层带上这一轮的编号：工作台卡片里的「跳转」按它找过来（见 `jumpToTurn`）。
   //
   // `content-visibility: auto` 让浏览器跳过屏幕外那几轮的布局与绘制；配合
   // `contain-intrinsic-size: auto …` 记住上一次的真实高度，滚动条不会跳。

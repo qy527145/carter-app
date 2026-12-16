@@ -5,7 +5,7 @@
 // 「助理」和「设置」之间来回找。
 
 import { useEffect, useRef, useState } from "react";
-import { Input, Switch } from "../../components/ui/Input";
+import { Input } from "../../components/ui/Input";
 import { Card, Loading, Section } from "../../components/ui/Panel";
 import { type AssistantSettings, saveAssistantSettings } from "../../lib/api";
 import { tr } from "../../lib/i18nContext";
@@ -13,6 +13,7 @@ import { refreshAssistant } from "../../lib/sessionOps";
 import { toastError } from "../../lib/toast";
 import { useStore } from "../../store";
 import { RulesSection, SourcesSection } from "../assistant/AssistantSettings";
+import { DutyLamp } from "../assistant/bits";
 import { PushSection } from "../assistant/PushSection";
 import { SuperviseSection } from "../assistant/SuperviseSection";
 import { PageIntro, PageTitle } from "./AsyncBody";
@@ -27,8 +28,8 @@ export function AssistantSettingsPage() {
     void refreshAssistant();
   }, []);
 
-  // 别处改了名字（助理面板页、对话里）要跟着回来；输入中的草稿不能被覆盖，
-  // 所以只在没在编辑时同步 —— 失焦时草稿本来就已经提交或复原。
+  // 存盘后 store 带着新名字回来；输入中的草稿不能被覆盖，所以只在没在编辑时同步 ——
+  // 失焦时草稿本来就已经提交或复原。
   const [editingName, setEditingName] = useState(false);
   useEffect(() => {
     if (!editingName) setDraftName(a?.settings.name ?? "");
@@ -71,33 +72,24 @@ export function AssistantSettingsPage() {
           "Configure what it watches, how it takes work, and what it may decide alone. Changes apply immediately; exceptions in the permission table only override the cells you changed.",
         )}
       </PageIntro>
-      {/* 总闸放最上面：想让它彻底停手时，第一眼就该看见。原来只有助理面板
-          顶栏那枚小图标能暂停，配置搬进设置后没人找得到它。 */}
+      {/* 总闸放最上面：想让它彻底停手时，第一眼就该看见。与对话顶栏用的是
+          同一枚值守灯，不另造一个开关。 */}
       <Section title={tr("值守", "On duty")}>
         <Card className="space-y-3">
           <div className="flex items-start gap-3">
-            <Switch
-              checked={!a.settings.paused}
-              disabled={busy}
-              onChange={(on) => save({ paused: !on })}
-              label={tr("在值守", "On duty")}
+            <DutyLamp
+              paused={a.settings.paused}
+              busy={busy}
+              onToggle={() => save({ paused: !a.settings.paused })}
             />
-            <div className="min-w-0 flex-1">
-              <div className="text-[12px] font-medium">
-                {a.settings.paused
-                  ? tr("已暂停，不再接新活", "Paused — no new work")
-                  : tr("在值守", "On duty")}
-              </div>
-              <div className="mt-0.5 text-[11px] leading-relaxed text-dim">
-                {tr(
-                  "关掉后不再检查观察源、不接新活、不主动推送；已经在跑的那一轮照常收尾。打开即刻恢复。",
-                  "When off, it stops checking sources, takes no new work and sends no pushes; a run already in progress finishes normally. Turning it back on takes effect immediately.",
-                )}
-              </div>
-            </div>
+            <p className="mt-0.5 min-w-0 flex-1 text-[11px] leading-relaxed text-dim">
+              {tr(
+                "点灯即交班 / 接班。暂停后不再检查观察源、不接新活、不主动推送；已经在跑的那一轮照常收尾。",
+                "Click the lamp to hand over or take back duty. When paused it stops checking sources, takes no new work and sends no pushes; a run already in progress finishes normally.",
+              )}
+            </p>
           </div>
-          {/* 称呼也放这儿：原来只有助理面板页能改名，那页现在没有入口 ——
-              名字又是所有界面都在用的，至少得有一处固定能改的地方。 */}
+          {/* 称呼也放这儿：名字是所有界面都在用的，得有一处固定能改的地方。 */}
           <div className="flex flex-wrap items-center gap-2 border-t border-edge pt-3">
             <span className="shrink-0 text-[11px] text-dim">{tr("称呼", "Name")}</span>
             {/* 宽度交给外面这层：`Input` 自己带 `w-full`，同名工具类谁生效取决于

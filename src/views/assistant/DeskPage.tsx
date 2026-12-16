@@ -84,6 +84,7 @@ export function AssistantDesk() {
     <div className="flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <DeskBar />
+        <MetricsStrip />
         {view === "tickets" ? (
           <TicketBoard />
         ) : view === "decisions" ? (
@@ -93,6 +94,40 @@ export function AssistantDesk() {
         )}
       </div>
       {deskTicket && <TicketPanel id={deskTicket} onClose={() => setDeskTicket(null)} />}
+    </div>
+  );
+}
+
+/** 今天做了什么：一行数字，贴着栏头。从原来的助理总览页挪来 —— 那页已经并进这里。 */
+function MetricsStrip() {
+  const m = useStore((s) => s.assistant?.metrics);
+  if (!m) return null;
+  const rate = m.self_resolved === null ? null : `${Math.round(m.self_resolved * 100)}%`;
+  return (
+    <div className="mx-4 mt-2 flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-card px-3 py-1.5 text-[11px] text-dim">
+      <span>
+        {tr("今天请示", "Asked today")}{" "}
+        <strong className="font-medium tabular-nums text-ink">{m.escalations_today}</strong>
+      </span>
+      <span className="text-dim/40">·</span>
+      <span>
+        {tr("自决", "Self-decided")}{" "}
+        <strong className="font-medium tabular-nums text-ink">{m.directives_today}</strong>
+      </span>
+      {rate && (
+        <>
+          <span className="text-dim/40">·</span>
+          <span>
+            {tr("自决率", "Self-decided rate")}{" "}
+            <strong className="font-medium tabular-nums text-ink">{rate}</strong>
+          </span>
+        </>
+      )}
+      <span className="text-dim/40">·</span>
+      <span>
+        {tr("在办", "Open tickets")}{" "}
+        <strong className="font-medium tabular-nums text-ink">{m.open_tickets}</strong>
+      </span>
     </div>
   );
 }

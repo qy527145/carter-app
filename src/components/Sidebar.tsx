@@ -360,7 +360,7 @@ function AssistantEntry() {
   const sessionId = useStore((s) => s.sessionId);
   const a = useStore((s) => s.assistant);
   const unread = useStore((s) => s.secretaryUnread);
-  const active = view === "assistant" || (view === "chat" && sessionId === ASSISTANT_CHAT_ID);
+  const active = view === "chat" && sessionId === ASSISTANT_CHAT_ID;
   const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
   const running =
     a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;

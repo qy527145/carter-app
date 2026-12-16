@@ -200,7 +200,7 @@ export type AppEvent =
   | { type: "assistant_changed" }
   /** 工单进入要人处理的状态。系统通知由外壳发，界面只需要重拉。 */
   | { type: "assistant_alert"; ticket_id: string; title: string; body: string }
-  /** 托盘菜单点了「助理面板」：切过去。 */
+  /** 托盘菜单点了「助理」：打开助理对话。 */
   | { type: "assistant_open" }
   /** 秘书工作流新增了一条。工作台直接追加。 */
   | { type: "assistant_feed"; item: import("./assistant").FeedItem }

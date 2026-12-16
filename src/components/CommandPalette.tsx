@@ -109,14 +109,6 @@ export function CommandPalette() {
         run: () => setView("chat"),
       },
       {
-        key: "view-assistant",
-        label: tr("palette.assistant", undefined, "助理"),
-        hint: tr("palette.hint.secretary", undefined, "秘书在工作台 / 设置"),
-        group: tr("palette.group.go", undefined, "去往"),
-        icon: Radar,
-        run: () => setView("assistant"),
-      },
-      {
         key: "view-team",
         label: tr("palette.team", undefined, "团队"),
         hint: tr("palette.hint.team", undefined, "看板与目标"),

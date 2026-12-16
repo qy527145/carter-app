@@ -301,7 +301,7 @@ type Store = Conv & {
    */
   configNonce: number;
   /** 主区显示哪个视图。默认对话。 */
-  view: "chat" | "settings" | "assistant" | "team";
+  view: "chat" | "settings" | "team";
   /**
    * 「目标与任务」页正在看的项目目录。空 = 还没选。
    *
@@ -414,7 +414,7 @@ type Store = Conv & {
   openInspector: (turn?: number | null) => void;
   closeInspector: () => void;
   setInspectorTurn: (turn: number | null) => void;
-  setView: (v: "chat" | "settings" | "assistant" | "team") => void;
+  setView: (v: "chat" | "settings" | "team") => void;
   /** 常驻助理的状态（面板与侧栏角标共用一份，`assistant_changed` 时重拉）。 */
   assistant: AssistantView | null;
   setAssistant: (a: AssistantView) => void;
@@ -721,8 +721,7 @@ function secretaryOnScreen(s: {
   assistantTab: Store["assistantTab"];
 }): boolean {
   // 三个条件缺一不可：在对话页、会话是秘书那条、那一栏是「和秘书说话」。
-  // 助理面板（`view === "assistant"`）不算 —— 那页只有工单与请示，看不到对话正文；
-  // 工作台也不算，那时这边正好是最该提示的地方。
+  // 工作台不算 —— 那时这边正好是最该提示的地方。
   return s.view === "chat" && s.sessionId === SECRETARY_SESSION && s.assistantTab === "chat";
 }
 

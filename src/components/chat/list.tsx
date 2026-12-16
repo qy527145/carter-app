@@ -8,8 +8,6 @@ import {
   Eraser,
   Megaphone,
   MessageSquare,
-  Pause,
-  Play,
   Radar,
   RefreshCw,
   Settings2,
@@ -36,6 +34,7 @@ import {
 import { openSettings } from "../../lib/settingsTab";
 import { toastError, toastOk } from "../../lib/toast";
 import { historyToTurns, type Turn, useStore } from "../../store";
+import { DutyLamp } from "../../views/assistant/bits";
 import { IconButton } from "../ui/Button";
 import { ConfirmDialog } from "../ui/Panel";
 import { CursorLine } from "./fragments";
@@ -738,7 +737,6 @@ export function AssistantHeader() {
   const a = useStore((s) => s.assistant);
   const name = useSecretaryName();
   const tab = useStore((s) => s.assistantTab);
-  const setView = useStore((s) => s.setView);
   const [confirmNew, setConfirmNew] = useState(false);
   const [checking, setChecking] = useState(false);
   const [pausing, setPausing] = useState(false);
@@ -760,23 +758,11 @@ export function AssistantHeader() {
         <Radar size={15} />
       </span>
       <div className="min-w-0 shrink-0">
-        <div className="flex items-baseline gap-1.5">
-          {/* 名字就是总览的入口：助理面板页现在没有别的门，侧栏和药丸进来的都是
-              对话与工作台。点名字看「有没有事等我 / 它最近做了什么」。 */}
-          <button
-            type="button"
-            onClick={() => setView("assistant")}
-            title={t("assistant.openPanel", { name })}
-            className="carter-press -ml-1 rounded px-1 text-[13px] font-semibold leading-tight text-ink hover:bg-ink/[0.045]"
-          >
-            {name}
-          </button>
+        <div className="flex items-center gap-2">
+          <span className="text-[13px] font-semibold leading-tight text-ink">{name}</span>
           <span className="text-[10px] text-dim">{t("assistant.role")}</span>
-          {a?.settings.paused && (
-            <span className="rounded bg-ink/[0.06] px-1 text-[10px] text-dim">
-              {t("sidebar.paused")}
-            </span>
-          )}
+          {/* 状态就是开关：不再是齿轮旁边一枚让人猜的暂停图标。 */}
+          <DutyLamp paused={paused} busy={!a || pausing} onToggle={togglePaused} />
         </div>
         <div className="truncate text-[11px] leading-tight text-dim">
           {asks > 0
@@ -812,18 +798,6 @@ export function AssistantHeader() {
             <Eraser size={15} />
           </IconButton>
         )}
-        {/* 暂停放在这一条上：想让它停手时人就在对话里，不必再去找别的页面。
-            暂停后观察照跑，只是不再接新活、不推送。 */}
-        <IconButton
-          title={paused ? t("assistant.resumeTip", { name }) : t("assistant.pauseTip", { name })}
-          aria-label={
-            paused ? t("assistant.resumeTip", { name }) : t("assistant.pauseTip", { name })
-          }
-          disabled={!a || pausing}
-          onClick={togglePaused}
-        >
-          {paused ? <Play size={15} /> : <Pause size={15} />}
-        </IconButton>
         {/* 等消息是每天点得最多的一下：开着的观察源一起跑一次，不用先进设置。
             两栏都在这一条上，看工作台时也能顺手催一下。 */}
         <IconButton

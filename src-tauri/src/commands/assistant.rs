@@ -227,7 +227,7 @@ pub(crate) fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     let open = MenuItem::with_id(app, "open", "打开 Carter", true, None::<&str>)?;
-    let panel = MenuItem::with_id(app, "assistant", "助理面板", true, None::<&str>)?;
+    let panel = MenuItem::with_id(app, "assistant", "助理", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&open, &panel, &sep, &quit])?;

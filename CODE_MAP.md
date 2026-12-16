@@ -30,7 +30,7 @@ carter / llm_adapt_core     底层的 agent 循环、工具、会话、协议编
 | `lib/teamUi.ts` / `ticketUi.ts` | 团队看板 / 工单的纯展示逻辑（有 bun 测试） |
 | `views/settings/` | 设置页各分区；`ScenesPage` 是场景模型；`DecisionPage` 是工单判定（大语言模型 / Jev 决策模型）；`ConnectorsPage` / `SkillsPage` / `AboutPage` 是连接器、技能、更新；`CapturesPage` 是抓包占用与一键清理；`MemoryPage` 是统一长期记忆与往期纪要 |
 | `views/team/` | 团队看板、依赖图、任务抽屉 |
-| `views/assistant/` | `DeskPage` 秘书工作台（工作瀑布 + 工单抽屉）；`AssistantPage` 秘书设置（要处理的 / 观察源 / 接单规则）；`SuperviseSection` 折叠的拍板与汇报配置 |
+| `views/assistant/` | `DeskPage` 秘书工作台（工作瀑布 + 工单抽屉 + 顶部数字带）；`AssistantSettings.tsx` 观察源与接单规则；`SuperviseSection` 折叠的拍板与汇报配置；`bits.tsx` 值守灯等共用零件 |
 | `lib/sourceTemplates.ts` | 观察源模板：点一下带到助理对话，让卡特先跑出真实输出再存 |
 | `components/chat/secretary.tsx` | 老板对话里的请示卡片与简报卡片 |
 | `components/ContextPanel.tsx` | 上下文面板：点输入框旁的占用环打开，按类目拆开窗口占用（堆叠条 + 表格 + 记忆/技能明细） |

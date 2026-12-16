@@ -167,7 +167,7 @@ export function useAppEvents() {
       if (payload.type === "ticket_session_opened") {
         // 工单的执行会话刚开出来。**立刻**重拉列表：左边那条对话在这一刻已经
         // 带着标题落盘了，用户派完工单就该点得到它，而不是盯着一个空列表等它
-        // 跑出第一句话。助理面板也顺手刷一下（那张卡上要出现「打开工单对话」）。
+        // 跑出第一句话。工作台也顺手刷一下（那张卡上要出现「打开工单对话」）。
         void refreshSessions();
         void refreshAssistant();
         return;
