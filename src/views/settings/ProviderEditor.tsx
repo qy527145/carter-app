@@ -27,7 +27,7 @@
 
 import { CircleCheck, TriangleAlert, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { effectiveProxyLabel, ProxyPicker } from "../../components/ProxyPicker";
+import { ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input, Switch } from "../../components/ui/Input";
 import { Banner, ConfirmDialog, Modal } from "../../components/ui/Panel";
@@ -50,6 +50,7 @@ import {
 import { useT } from "../../lib/i18n";
 import { isImeComposing } from "../../lib/ime";
 import { PROTOCOLS, presetFor, UNKNOWN_PROTOCOL_HINT } from "../../lib/protocols";
+import { effectiveProxyLabel } from "../../lib/proxyUi";
 import { toastError } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";

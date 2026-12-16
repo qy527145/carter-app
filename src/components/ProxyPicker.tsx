@@ -25,13 +25,17 @@ export function ProxyPicker({
   url,
   allowInherit = true,
   onChange,
+  onCommit,
   placeholder = "http://127.0.0.1:7897",
 }: {
   mode: ProxyMode;
   url: string;
   /** 渠道 / 各外部接口可以「跟随应用默认」；应用默认自己不行。 */
   allowInherit?: boolean;
+  /** 每次改动（含逐字输入）。只改界面草稿的调用方用它。 */
   onChange: (next: { mode: ProxyMode; url: string }) => void;
+  /** 地址栏失焦：**立刻落盘**的调用方用它，避免每敲一个字符写一次设置文件。 */
+  onCommit?: (next: { mode: ProxyMode; url: string }) => void;
   placeholder?: string;
 }) {
   const t = useT();
@@ -44,7 +48,15 @@ export function ProxyPicker({
 
   return (
     <div>
-      <Segmented value={mode} options={options} onChange={(m) => onChange({ mode: m, url })} />
+      <Segmented
+        value={mode}
+        options={options}
+        onChange={(m) => {
+          onChange({ mode: m, url });
+          // 换模式本身就是一次完整的决定，直接落盘。
+          onCommit?.({ mode: m, url });
+        }}
+      />
       {mode === "custom" && (
         <div className="mt-2">
           <Input
@@ -54,6 +66,7 @@ export function ProxyPicker({
             spellCheck={false}
             autoComplete="off"
             onChange={(e) => onChange({ mode, url: e.target.value })}
+            onBlur={(e) => onCommit?.({ mode: "custom", url: e.target.value })}
             className="text-xs"
           />
           <div className="mt-1 text-[11px] leading-relaxed text-dim">
@@ -63,49 +76,4 @@ export function ProxyPicker({
       )}
     </div>
   );
-}
-
-/**
- * 「实际生效」那句话。
- *
- * 两层设置（应用默认 → 渠道 / 接口自己的）合成之后到底走什么，是这个功能里最
- * 容易让人困惑的地方：选了「跟随系统」却不知道系统里是什么，选「跟随默认」
- * 又看不到默认是什么。统一在这里算成人话，各页面共用同一份判断。
- */
-export function effectiveProxyLabel(
-  {
-    mode,
-    url,
-    inherited,
-    systemProxy,
-  }: {
-    mode: ProxyMode;
-    url: string;
-    /** 上一层（应用默认）的设置；`inherit` 时用它。 */
-    inherited: { mode: ProxyMode; url: string };
-    /** 系统里检测到的代理地址（`null` = 没检测到）。 */
-    systemProxy: string | null;
-  },
-  t: (key: string, vars?: Record<string, string | number>) => string,
-): string {
-  const pick = mode === "inherit" ? inherited : { mode, url };
-  if (pick.mode === "system") {
-    return systemProxy ? t("proxy.systemDetected", { url: systemProxy }) : t("proxy.systemNone");
-  }
-  if (pick.mode === "custom") {
-    const value = pick.url.trim();
-    return value || t("proxy.direct");
-  }
-  return t("proxy.direct");
-}
-
-/** 给渠道卡片用的一行短标签。`null` = 跟随默认，不占地方。 */
-export function proxyBadge(
-  mode: ProxyMode,
-  url: string,
-  t: (key: string, vars?: Record<string, string | number>) => string,
-): string | null {
-  if (mode === "inherit") return null;
-  if (mode === "custom") return url.trim() ? t("channels.proxyCustom", { url: url.trim() }) : null;
-  return t(mode === "system" ? "channels.proxySystem" : "channels.proxyDirect");
 }

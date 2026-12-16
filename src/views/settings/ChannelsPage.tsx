@@ -2,12 +2,12 @@
 
 import { AlertTriangle, CircleCheck, CircleX, Plus, Star } from "lucide-react";
 import { useState } from "react";
-import { proxyBadge } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Badge, Banner, Card } from "../../components/ui/Panel";
 import { type ChannelRow, listChannels } from "../../lib/api";
 import { useT } from "../../lib/i18n";
 import { presetFor } from "../../lib/protocols";
+import { proxyBadge } from "../../lib/proxyUi";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
 import { AsyncBody, PageIntro, PageTitle } from "./AsyncBody";

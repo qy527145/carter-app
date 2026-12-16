@@ -934,7 +934,12 @@ fn read_provider_proxies() -> HashMap<String, crate::proxy::Setting> {
     let Ok(doc) = load_doc() else {
         return HashMap::new();
     };
-    let Ok(file) = toml_edit::de::from_str::<RawFile>(&doc.to_string()) else {
+    parse_provider_proxies(&doc.to_string())
+}
+
+/// 配置原文 → 各渠道的代理。纯函数：缓存那层只负责判断「文件变了没有」。
+fn parse_provider_proxies(raw: &str) -> HashMap<String, crate::proxy::Setting> {
+    let Ok(file) = toml_edit::de::from_str::<RawFile>(raw) else {
         return HashMap::new();
     };
     file.providers
@@ -1517,6 +1522,86 @@ whatever = true
                 "原内容必须原样回来"
             );
         });
+    }
+
+    /// 渠道代理跟着 `[providers.X]` 走：写进去、读得回、改名跟着搬、切回
+    /// 「跟随默认」时两个键都要消失（否则配置文件里会剩一个不再生效的地址）。
+    #[test]
+    fn provider_proxy_round_trips_and_survives_a_rename() {
+        let mut doc = DocumentMut::new();
+        let draft = ProviderDraft {
+            name: "relay".into(),
+            kind: "openai_chat".into(),
+            api_key: Some("sk-x".into()),
+            base_url: Some("https://relay.example/v1".into()),
+            models: vec![ModelDraft {
+                name: "m".into(),
+                meta: "openai/gpt-4o".into(),
+                api_name: None,
+                default_reasoning: None,
+            }],
+            proxy_mode: "custom".into(),
+            proxy_url: " 127.0.0.1:7897 ".into(),
+            ..Default::default()
+        };
+        save_provider(&mut doc, &draft).unwrap();
+
+        let proxies = parse_provider_proxies(&doc.to_string());
+        let p = proxies.get("relay").expect("代理应写进配置");
+        assert_eq!(p.mode, crate::proxy::Mode::Custom);
+        assert_eq!(p.url, "127.0.0.1:7897", "地址要去掉两边的空白");
+
+        let detail = provider_detail_from(&doc, "relay");
+        assert_eq!(detail.proxy_mode, "custom");
+        assert_eq!(detail.proxy_url, "127.0.0.1:7897");
+
+        // 改名：整段表挪过去，代理跟着走。
+        let renamed = ProviderDraft {
+            name: "relay2".into(),
+            rename_from: Some("relay".into()),
+            ..draft.clone()
+        };
+        save_provider(&mut doc, &renamed).unwrap();
+        let proxies = parse_provider_proxies(&doc.to_string());
+        assert!(!proxies.contains_key("relay"), "旧名字下不该残留");
+        assert_eq!(
+            proxies.get("relay2").map(|p| p.url.as_str()),
+            Some("127.0.0.1:7897")
+        );
+
+        // 切回「跟随默认」：两个键都删掉，表里也不再出现这个渠道。
+        let inherited = ProviderDraft {
+            name: "relay2".into(),
+            rename_from: None,
+            proxy_mode: "inherit".into(),
+            ..renamed
+        };
+        save_provider(&mut doc, &inherited).unwrap();
+        assert!(parse_provider_proxies(&doc.to_string()).is_empty());
+        let raw = doc.to_string();
+        assert!(!raw.contains("proxy_mode") && !raw.contains("proxy_url"));
+    }
+
+    /// 非 `custom` 模式下地址照样留着：用户来回切模式不该丢掉填过的地址。
+    #[test]
+    fn a_thrown_switch_keeps_the_typed_address() {
+        let mut doc = DocumentMut::new();
+        let draft = ProviderDraft {
+            name: "a".into(),
+            kind: "openai_chat".into(),
+            models: vec![ModelDraft {
+                name: "m".into(),
+                meta: "openai/gpt-4o".into(),
+                api_name: None,
+                default_reasoning: None,
+            }],
+            proxy_mode: "system".into(),
+            proxy_url: "127.0.0.1:7897".into(),
+            ..Default::default()
+        };
+        save_provider(&mut doc, &draft).unwrap();
+        let p = parse_provider_proxies(&doc.to_string());
+        assert_eq!(p.get("a").map(|p| p.url.as_str()), Some("127.0.0.1:7897"));
     }
 
     // 测试辅助：不落盘的 provider_detail。

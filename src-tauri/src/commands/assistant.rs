@@ -46,10 +46,11 @@ pub(crate) async fn test_decision_model(
     base_url: String,
     model: String,
     api_key: String,
+    draft: Option<super::input::TestProxyDraft>,
 ) -> carter_app_core::assistant::decision::TestOutcome {
     carter_app_core::assistant::decision::test(
         carter_app_core::assistant::decision::Config::new(&base_url, &model, &api_key),
-        None,
+        draft.and_then(super::input::TestProxyDraft::resolve),
     )
     .await
 }

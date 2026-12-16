@@ -26,7 +26,7 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { AudioLines, Check, FileText, KeyRound, Loader2, Mic, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { effectiveProxyLabel, ProxyPicker } from "../../components/ProxyPicker";
+import { ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input, Segmented, Switch } from "../../components/ui/Input";
 import { Badge, Banner, Card, Section } from "../../components/ui/Panel";
@@ -42,6 +42,7 @@ import {
   testTts,
 } from "../../lib/api";
 import { tNow, useT } from "../../lib/i18n";
+import { effectiveProxyLabel } from "../../lib/proxyUi";
 import { toastError, toastOk } from "../../lib/toast";
 import { sttEndpoint, toolsEndpoint } from "../../lib/voice";
 import { useStore } from "../../store";
@@ -179,8 +180,11 @@ export function VoicePage() {
     setTtsOut(null);
     try {
       const [s, v] = await Promise.all([
-        testStt("", "", "", "deepseek", base, key),
-        testTts(base, key, settings.tts_voice),
+        testStt("", "", "", "deepseek", base, key, {
+          mode: toolProxyMode,
+          url: toolProxyUrl,
+        }),
+        testTts(base, key, settings.tts_voice, { mode: toolProxyMode, url: toolProxyUrl }),
       ]);
       setSttOut(s);
       setTtsOut(v);
@@ -195,7 +199,12 @@ export function VoicePage() {
     setTestingStt(true);
     setSttOnly(null);
     try {
-      setSttOnly(await testStt(sttBase, sttModel, sttKey, "openai", base, key));
+      setSttOnly(
+        await testStt(sttBase, sttModel, sttKey, "openai", base, key, {
+          mode: sttProxyMode,
+          url: sttProxyUrl,
+        }),
+      );
     } catch (e) {
       toastError(e);
     } finally {
@@ -214,7 +223,10 @@ export function VoicePage() {
   const previewVoice = async () => {
     setTesting(true);
     try {
-      const out = await testTts(base, key, settings.tts_voice);
+      const out = await testTts(base, key, settings.tts_voice, {
+        mode: toolProxyMode,
+        url: toolProxyUrl,
+      });
       setTtsOut(out);
       if (out.data_url) void new Audio(out.data_url).play().catch(() => {});
       if (!out.ok) toastError(out.error ?? t("voice.fail"));
@@ -437,6 +449,11 @@ export function VoicePage() {
               <span className="truncate">
                 {toolsEndpoint(base, "asr") || t("voice.toolsBaseEmpty")}
               </span>
+            </div>
+            {/* 这条线用的是工具接口那一份代理：把实际会走的说出来，省得在这里
+                找不到代理设置又去翻别的页。 */}
+            <div className="mt-1.5 text-[11px] text-dim">
+              {t("proxy.effective")} {proxyLabel(toolProxyMode, toolProxyUrl)}
             </div>
             {!ready && (
               <Banner

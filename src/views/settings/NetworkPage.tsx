@@ -22,11 +22,12 @@
 
 import { Globe, Info } from "lucide-react";
 import { useEffect, useState } from "react";
-import { effectiveProxyLabel, ProxyPicker } from "../../components/ProxyPicker";
+import { ProxyPicker } from "../../components/ProxyPicker";
 import { Switch } from "../../components/ui/Input";
 import { Card, Section } from "../../components/ui/Panel";
 import { type AppSettings, type ProxyMode, setAppSettings, systemProxy } from "../../lib/api";
 import { useT } from "../../lib/i18n";
+import { effectiveProxyLabel } from "../../lib/proxyUi";
 import { toastError } from "../../lib/toast";
 import { useStore } from "../../store";
 import { PageIntro, PageTitle } from "./AsyncBody";
@@ -40,6 +41,7 @@ function ProxyRow({
   inherited,
   detected,
   onChange,
+  onCommit,
 }: {
   title: string;
   hint: string;
@@ -48,13 +50,14 @@ function ProxyRow({
   inherited: { mode: ProxyMode; url: string };
   detected: string | null;
   onChange: (next: { mode: ProxyMode; url: string }) => void;
+  onCommit: (next: { mode: ProxyMode; url: string }) => void;
 }) {
   const t = useT();
   return (
     <div className="border-t border-edge pt-3 first:border-0 first:pt-0">
       <div className="text-sm text-ink">{title}</div>
       <div className="mt-0.5 mb-2 text-[11px] leading-relaxed text-dim">{hint}</div>
-      <ProxyPicker mode={mode} url={url} onChange={onChange} />
+      <ProxyPicker mode={mode} url={url} onChange={onChange} onCommit={onCommit} />
       <div className="mt-1.5 flex items-center gap-1 text-[11px] text-dim">
         <span className="text-dim/80">{t("proxy.effective")}</span>
         <span className="truncate text-ink/80">
@@ -91,7 +94,7 @@ export function NetworkPage() {
     setAppSettings(merged).catch(toastError);
   };
 
-  /** 地址这类「敲完再存」的字段：输入过程中只改界面。 */
+  /** 地址这类「敲完再存」的字段：输入过程中只改界面，失焦才写盘。 */
   const stash = (next: Partial<AppSettings>) => setSettings({ ...settings, ...next });
 
   const inherited = { mode: settings.proxy_mode, url: settings.proxy_url };
@@ -107,19 +110,13 @@ export function NetworkPage() {
             mode={settings.proxy_mode}
             url={settings.proxy_url}
             allowInherit={false}
-            onChange={({ mode, url }) => {
-              // 换模式立刻生效；地址在下面用「改完再存」的输入框，避免每敲一个
-              // 字符写一次设置文件。
-              if (url === settings.proxy_url)
-                save({ proxy_mode: mode as AppSettings["proxy_mode"] });
-              else stash({ proxy_url: url });
-            }}
+            onChange={({ mode, url }) =>
+              stash({ proxy_mode: mode as AppSettings["proxy_mode"], proxy_url: url })
+            }
+            onCommit={({ mode, url }) =>
+              save({ proxy_mode: mode as AppSettings["proxy_mode"], proxy_url: url })
+            }
           />
-          {settings.proxy_mode === "custom" && (
-            <div className="mono mt-2 text-[11px] text-dim">
-              {settings.proxy_url.trim() ? settings.proxy_url.trim() : t("proxy.urlEmpty")}
-            </div>
-          )}
           <div className="mt-2 flex items-center gap-1 text-[11px] text-dim">
             <span className="text-dim/80">{t("proxy.effective")}</span>
             <span className="truncate text-ink/80">
@@ -149,7 +146,8 @@ export function NetworkPage() {
             url={settings.stt_proxy_url}
             inherited={inherited}
             detected={detected}
-            onChange={({ mode, url }) => save({ stt_proxy_mode: mode, stt_proxy_url: url })}
+            onChange={({ mode, url }) => stash({ stt_proxy_mode: mode, stt_proxy_url: url })}
+            onCommit={({ mode, url }) => save({ stt_proxy_mode: mode, stt_proxy_url: url })}
           />
           <ProxyRow
             title={t("network.tools")}
@@ -158,7 +156,8 @@ export function NetworkPage() {
             url={settings.tool_proxy_url}
             inherited={inherited}
             detected={detected}
-            onChange={({ mode, url }) => save({ tool_proxy_mode: mode, tool_proxy_url: url })}
+            onChange={({ mode, url }) => stash({ tool_proxy_mode: mode, tool_proxy_url: url })}
+            onCommit={({ mode, url }) => save({ tool_proxy_mode: mode, tool_proxy_url: url })}
           />
           <ProxyRow
             title={t("network.decision")}
@@ -168,6 +167,9 @@ export function NetworkPage() {
             inherited={inherited}
             detected={detected}
             onChange={({ mode, url }) =>
+              stash({ decision_proxy_mode: mode, decision_proxy_url: url })
+            }
+            onCommit={({ mode, url }) =>
               save({ decision_proxy_mode: mode, decision_proxy_url: url })
             }
           />

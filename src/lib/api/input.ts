@@ -85,6 +85,8 @@ export function testStt(
   dialect: "openai" | "deepseek" = "openai",
   toolBaseUrl = "",
   toolApiKey = "",
+  /** 输入框里还没保存的代理：测试用它，而不是已保存的那份。 */
+  draft?: { mode?: string; url?: string },
 ): Promise<SttTestOutcome> {
   return invoke<SttTestOutcome>("test_stt", {
     baseUrl,
@@ -93,6 +95,7 @@ export function testStt(
     dialect,
     toolBaseUrl,
     toolApiKey,
+    draft,
   });
 }
 
@@ -166,8 +169,14 @@ export type TtsTestOutcome = {
 };
 
 /** 测一份还没保存的朗读配置：合成一句话并把音频带回来试听。 */
-export function testTts(baseUrl: string, apiKey: string, voice: string): Promise<TtsTestOutcome> {
-  return invoke<TtsTestOutcome>("test_tts", { baseUrl, apiKey, voice });
+export function testTts(
+  baseUrl: string,
+  apiKey: string,
+  voice: string,
+  /** 输入框里还没保存的代理；不传就用已保存的设置。 */
+  draftProxy?: { mode?: string; url?: string },
+): Promise<TtsTestOutcome> {
+  return invoke<TtsTestOutcome>("test_tts", { baseUrl, apiKey, voice, draftProxy });
 }
 
 // ---------------------------------------------------------------------------

@@ -568,8 +568,10 @@ export function testDecisionModel(
   baseUrl: string,
   model: string,
   apiKey: string,
+  /** 输入框里还没保存的代理：测试用它，而不是已保存的那份。 */
+  draft?: { mode?: string; url?: string },
 ): Promise<DecisionTestOutcome> {
-  return invoke<DecisionTestOutcome>("test_decision_model", { baseUrl, model, apiKey });
+  return invoke<DecisionTestOutcome>("test_decision_model", { baseUrl, model, apiKey, draft });
 }
 
 export function saveAssistantSource(source: AssistantSource): Promise<void> {

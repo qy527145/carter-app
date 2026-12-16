@@ -15,7 +15,7 @@
 
 import { Gavel, Loader2, Mic, Sparkles } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
-import { effectiveProxyLabel, ProxyPicker } from "../../components/ProxyPicker";
+import { ProxyPicker } from "../../components/ProxyPicker";
 import { Button } from "../../components/ui/Button";
 import { Field, Input } from "../../components/ui/Input";
 import { Badge, Banner, Card, Section } from "../../components/ui/Panel";
@@ -43,6 +43,7 @@ import {
 } from "../../lib/decisionEngine";
 import { useT } from "../../lib/i18n";
 import { displayName, useModelCatalog } from "../../lib/modelLabel";
+import { effectiveProxyLabel } from "../../lib/proxyUi";
 import { toastError, toastOk } from "../../lib/toast";
 import { useAsync } from "../../lib/useAsync";
 import { useStore } from "../../store";
@@ -176,7 +177,7 @@ function Body({ initial }: { initial: AssistantSettings }) {
     setResult(null);
     try {
       // 传输入框里的值，不是已保存的值 —— 测试的意义就是「先试再存」。
-      setResult(await testDecisionModel(base, model, key));
+      setResult(await testDecisionModel(base, model, key, { mode: proxyMode, url: proxyUrl }));
     } catch (e) {
       toastError(e);
     } finally {

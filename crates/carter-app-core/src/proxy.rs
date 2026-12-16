@@ -315,9 +315,12 @@ pub fn parse_scutil(output: &str) -> Option<String> {
             (key.trim() == name).then(|| value.trim().to_string())
         })
     };
-    for (enable, proxy, port) in [
-        ("HTTPSEnable", "HTTPSProxy", "HTTPSPort"),
-        ("HTTPEnable", "HTTPProxy", "HTTPPort"),
+    // HTTPS 优先于 HTTP，两者都没有再看 SOCKS（系统里只开了 SOCKS 的配置并不少见，
+    // 而 reqwest 的 socks 特性是开着的，`socks5://` 照样能用）。
+    for (enable, proxy, port, scheme) in [
+        ("HTTPSEnable", "HTTPSProxy", "HTTPSPort", "http"),
+        ("HTTPEnable", "HTTPProxy", "HTTPPort", "http"),
+        ("SOCKSEnable", "SOCKSProxy", "SOCKSPort", "socks5"),
     ] {
         if field(enable).as_deref() != Some("1") {
             continue;
@@ -326,7 +329,7 @@ pub fn parse_scutil(output: &str) -> Option<String> {
             continue;
         };
         if !host.is_empty() {
-            return Some(format!("http://{host}:{port}"));
+            return Some(format!("{scheme}://{host}:{port}"));
         }
     }
     None
@@ -361,18 +364,30 @@ pub fn parse_windows_server(raw: &str) -> Option<String> {
     if raw.is_empty() {
         return None;
     }
-    if raw.contains('=') {
-        let pick = |scheme: &str| {
-            raw.split(';').find_map(|part| {
-                let (key, value) = part.split_once('=')?;
-                key.trim()
-                    .eq_ignore_ascii_case(scheme)
-                    .then(|| normalize_url(value))
-            })
-        };
-        return pick("https").or_else(|| pick("http"));
+    if !raw.contains('=') {
+        return Some(normalize_url(raw));
     }
-    Some(normalize_url(raw))
+    let pick = |scheme: &str| {
+        raw.split(';').find_map(|part| {
+            let (key, value) = part.split_once('=')?;
+            key.trim()
+                .eq_ignore_ascii_case(scheme)
+                .then(|| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+    };
+    // HTTPS → HTTP → SOCKS。最后一项补 `socks5://`：Windows 的这张表只写地址，
+    // 协议由键名表达。
+    if let Some(value) = pick("https").or_else(|| pick("http")) {
+        return Some(normalize_url(&value));
+    }
+    pick("socks").map(|value| {
+        if value.contains("://") {
+            value
+        } else {
+            format!("socks5://{value}")
+        }
+    })
 }
 
 #[cfg(test)]
@@ -448,6 +463,20 @@ mod tests {
         assert_eq!(parse_scutil("<dictionary> {\n}"), None);
     }
 
+    /// 系统里只开了 SOCKS 也要能用：reqwest 的 socks 特性是开着的，没必要退成直连。
+    #[test]
+    fn scutil_falls_back_to_a_socks_only_setting() {
+        let out = r#"<dictionary> {
+  SOCKSEnable : 1
+  SOCKSPort : 1080
+  SOCKSProxy : 127.0.0.1
+}"#;
+        assert_eq!(
+            parse_scutil(out).as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+    }
+
     #[test]
     fn windows_proxy_values_are_understood_in_both_shapes() {
         assert_eq!(
@@ -459,6 +488,11 @@ mod tests {
             Some("http://10.0.0.2:8443")
         );
         assert_eq!(parse_windows_server("  "), None);
+        // 只开了 SOCKS 的系统设置也认，并补上协议头。
+        assert_eq!(
+            parse_windows_server("socks=127.0.0.1:1080").as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
     }
 
     #[test]
