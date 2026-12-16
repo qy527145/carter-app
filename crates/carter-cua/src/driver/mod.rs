@@ -46,7 +46,7 @@ pub const ACTION_CATALOG: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "get_tree",
-        description: "读一次应用的无障碍树。返回的元素 id 只对本次快照有效。",
+        description: "读一次应用的无障碍树。第二次起带 show_diff: true，只返回变化。",
         disruption: Disruption::Background,
         app_scoped: true,
     },

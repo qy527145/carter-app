@@ -11,12 +11,14 @@
 //! 驱动全程不知道"代际"和"授权"的存在 —— 它只做原生调用。这是本 crate 能
 //! 跨平台复用的关键：越往下越薄。
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use async_trait::async_trait;
 
+use crate::compact::{self, TreeState};
 use crate::consent::{Grant, GrantStore};
 use crate::driver::{ACTION_CATALOG, CuaDriver, find_action};
 use crate::snapshot::{self, Snapshots};
@@ -59,6 +61,9 @@ pub struct Cua {
     driver: Arc<dyn CuaDriver>,
     grants: Mutex<GrantStore>,
     snapshots: Mutex<Snapshots>,
+    /// 每个应用上次读到的树。`show_diff` 拿它当基线，也靠它判断能不能沿用
+    /// 上一代的元素 id。
+    trees: Mutex<HashMap<String, TreeState>>,
     admission: Admission,
     /// 没有它就只能靠设置页预批；有它就在第一次用时问。
     gate: Option<Arc<dyn ConsentGate>>,
@@ -73,6 +78,7 @@ impl Cua {
             driver,
             grants: Mutex::new(grants),
             snapshots: Mutex::new(Snapshots::new()),
+            trees: Mutex::new(HashMap::new()),
             admission,
             gate: None,
             auto_approve: false,
@@ -138,10 +144,13 @@ impl Cua {
         grants.revoke(app)
     }
 
-    /// 丢掉所有快照代际。应用关闭或用户要求重来时调。
+    /// 丢掉所有快照代际与树缓存。应用关闭或用户要求重来时调。
     pub fn reset(&self) {
         if let Ok(mut s) = self.snapshots.lock() {
             s.clear();
+        }
+        if let Ok(mut t) = self.trees.lock() {
+            t.clear();
         }
     }
 
@@ -235,18 +244,41 @@ impl Cua {
             }
         }
 
+        // `get_tree` 的两个遍历参数在这里定死默认值：差分要靠参数完全一致才能
+        // 沿用上一代的元素 id，而驱动自己的默认值未必和我们一致。
+        // `show_diff` 是契约层的语义，不往驱动传。
+        let show_diff = action == "get_tree"
+            && args
+                .get("show_diff")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        let tree_params = if action == "get_tree" {
+            let m = args.as_object_mut().expect("上面已归一为 object");
+            m.remove("show_diff");
+            let max_elements = m
+                .get("max_elements")
+                .and_then(Value::as_u64)
+                .map(|v| v.clamp(1, 2000) as usize)
+                .unwrap_or(compact::DEFAULT_MAX_ELEMENTS);
+            let max_depth = m
+                .get("max_depth")
+                .and_then(Value::as_u64)
+                .map(|v| v.clamp(1, 32) as u32)
+                .unwrap_or(compact::DEFAULT_MAX_DEPTH);
+            m.insert("max_elements".into(), Value::from(max_elements as u64));
+            m.insert("max_depth".into(), Value::from(max_depth as u64));
+            Some((max_elements, max_depth))
+        } else {
+            None
+        };
+
         let mut out = self.driver.dispatch(action, args).await?;
 
-        // 读树成功 → 开新一代，并把 id 贴上去
-        if action == "get_tree"
+        // 读树成功 → 压缩、限长、按需差分，再贴 id。
+        if let Some((max_elements, max_depth)) = tree_params
             && let Some(app) = app.as_deref()
         {
-            let generation = self
-                .snapshots
-                .lock()
-                .map_err(|_| CuaError::new(ErrorCode::Internal, "快照表被毒化"))?
-                .begin(app);
-            stamp_element_ids(&mut out, generation);
+            out = self.finish_tree(app, out, max_elements, max_depth, show_diff)?;
         }
 
         // 关卡 4：截图准入
@@ -259,6 +291,113 @@ impl Cua {
 
         Ok(out)
     }
+
+    /// 把驱动返回的树收尾：瘦身、限长、按需差分、贴 id，然后落盘当下一轮的基线。
+    ///
+    /// `show_diff` 只有在「遍历参数相同 + 每个位置的 role 没变」时才真的走差分。
+    /// 这两种情况外一律回完整树并开新一代：宁可多花一次上下文，也不能让模型拿着
+    /// 一个指向别处的 id 去点。
+    fn finish_tree(
+        &self,
+        app: &str,
+        mut out: Value,
+        max_elements: usize,
+        max_depth: u32,
+        show_diff: bool,
+    ) -> CuaResult<Value> {
+        let driver_truncated = out
+            .get("truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let mut elements = out
+            .get_mut("elements")
+            .and_then(Value::as_array_mut)
+            .map(std::mem::take)
+            .unwrap_or_default();
+        for el in &mut elements {
+            compact::compact_element(el);
+        }
+        let omitted = compact::trim_to_budget(&mut elements, compact::MAX_TREE_BYTES);
+
+        let prev = self
+            .trees
+            .lock()
+            .map_err(|_| CuaError::new(ErrorCode::Internal, "树缓存被毒化"))?
+            .get(app)
+            .cloned();
+        // 只有显式要差分时才可能沿用上一代。整树重读的语义没变：读一次全量，
+        // 上一代 id 全部作废 —— 模型的「读全量 = 重新定位」的直觉不用改。
+        //
+        // 被字节预算截断的树不参与差分：尾部元素没进基线，下一次 diff 会把它们
+        // 误报成新增、把丢掉的尾部误报成消失。
+        let reusable = if show_diff && omitted == 0 {
+            prev.filter(|p| p.can_diff(&elements, max_elements, max_depth))
+        } else {
+            None
+        };
+
+        let generation = match &reusable {
+            Some(p) => p.generation,
+            None => self
+                .snapshots
+                .lock()
+                .map_err(|_| CuaError::new(ErrorCode::Internal, "快照表被毒化"))?
+                .begin(app),
+        };
+        stamp_ids(&mut elements, generation);
+
+        let diff = if show_diff {
+            reusable
+                .as_ref()
+                .map(|prev| compact::diff(&prev.elements, &elements))
+        } else {
+            None
+        };
+
+        // 落盘当下一轮的基线。被预算截断的树不存：尾部没进基线，下一次 diff
+        // 会把它误报成新增/消失，不如干脆让下一轮重新开始。
+        let mut trees = self
+            .trees
+            .lock()
+            .map_err(|_| CuaError::new(ErrorCode::Internal, "树缓存被毒化"))?;
+        if omitted == 0 {
+            trees.insert(
+                app.to_string(),
+                TreeState {
+                    generation,
+                    max_elements,
+                    max_depth,
+                    elements: elements.clone(),
+                },
+            );
+        } else {
+            trees.remove(app);
+        }
+        drop(trees);
+
+        let truncated = driver_truncated || omitted > 0;
+        Ok(match diff {
+            Some(d) => json!({
+                "generation": generation,
+                "diff": true,
+                "unchanged": d.unchanged,
+                "changed": d.changed,
+                "added": d.added,
+                "removed": d.removed,
+                "elements": d.elements,
+                "truncated": truncated,
+                "omitted": omitted,
+            }),
+            None => json!({
+                "generation": generation,
+                "diff": false,
+                "elements": elements,
+                "truncated": truncated,
+                "omitted": omitted,
+            }),
+        })
+    }
 }
 
 /// 从路径里取一个人看得懂的名字：`.../Code.exe` → `Code.exe`。
@@ -270,15 +409,13 @@ fn label(identity: &str) -> String {
         .to_string()
 }
 
-/// 给驱动返回的元素贴上 `<gen>:<index>` 形式的 id。
+/// 给元素贴上 `<gen>:<index>` 形式的 id。
 ///
 /// 驱动只返回 `{"elements":[{...}, {...}]}`，顺序即序号 —— 这样它完全不用关心
-/// 代际，写起来是纯遍历。
-fn stamp_element_ids(out: &mut Value, generation: u64) {
-    let Some(arr) = out.get_mut("elements").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for (i, el) in arr.iter_mut().enumerate() {
+/// 代际，写起来是纯遍历。差分沿用上一代时 generation 不变，未变化的元素 id 因此
+/// 继续有效。
+fn stamp_ids(elements: &mut [Value], generation: u64) {
+    for (i, el) in elements.iter_mut().enumerate() {
         if let Value::Object(m) = el {
             m.insert("id".into(), Value::from(snapshot::encode(generation, i)));
         }

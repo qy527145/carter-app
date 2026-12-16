@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 struct FakeDriver {
     caps: Capabilities,
     calls: Mutex<Vec<(String, Value)>>,
-    /// get_tree 返回几个元素。
-    elements: usize,
+    /// get_tree 返回的元素。测试可以换掉它来模拟界面变化。
+    tree: Mutex<Vec<Value>>,
 }
 
 impl FakeDriver {
@@ -42,12 +42,20 @@ impl FakeDriver {
                 keystroke_notation: "Ctrl+Shift+S".into(),
             },
             calls: Mutex::new(Vec::new()),
-            elements: 3,
+            tree: Mutex::new(
+                (0..3)
+                    .map(|i| json!({ "index": i, "role": "button", "name": format!("按钮 {i}") }))
+                    .collect(),
+            ),
         }
     }
 
     fn take_calls(&self) -> Vec<(String, Value)> {
         std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+
+    fn set_tree(&self, tree: Vec<Value>) {
+        *self.tree.lock().unwrap() = tree;
     }
 }
 
@@ -64,11 +72,7 @@ impl CuaDriver for FakeDriver {
             .push((action.to_string(), args.clone()));
         Ok(match action {
             "list_apps" => json!({ "apps": [{ "id": "0x1", "name": "记事本", "pid": 42 }] }),
-            "get_tree" => json!({
-                "elements": (0..self.elements)
-                    .map(|i| json!({ "index": i, "role": "button" }))
-                    .collect::<Vec<_>>()
-            }),
+            "get_tree" => json!({ "elements": self.tree.lock().unwrap().clone() }),
             "screenshot" => json!({ "image": "iVBORw0KGgo=", "width": 800, "height": 600 }),
             "invoke" => json!({ "done": true, "index": args.get("element") }),
             "release_inputs" => json!({ "released": [] }),
@@ -293,4 +297,159 @@ async fn without_a_gate_an_ungranted_app_is_still_denied() {
             .code,
         ErrorCode::AppAccessDenied
     );
+}
+
+// ---------------------------------------------------------------------------
+// 读树的上下文成本：瘦身、默认参数、差分
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn tree_results_are_compacted_and_traversal_defaults_are_fixed() {
+    let driver = Arc::new(FakeDriver::new());
+    driver.set_tree(vec![json!({
+        "index": 0,
+        "role": "button",
+        "name": "保存",
+        "identifier": "",
+        "value": "",
+        "enabled": true,
+        "focused": false,
+        "rect": { "x": 1, "y": 2, "width": 3, "height": 4 }
+    })]);
+    let c = cua(driver.clone(), Admission::image_capable());
+    c.grant("0x1", Grant::Allow).unwrap();
+
+    let out = c.run("get_tree", json!({ "app": "0x1" })).await.unwrap();
+    let el = &out["elements"][0];
+    // 空字段和默认值不占上下文；序号由数组下标表达。
+    assert!(el.get("index").is_none());
+    assert!(el.get("identifier").is_none());
+    assert!(el.get("value").is_none());
+    assert!(el.get("enabled").is_none());
+    assert!(el.get("focused").is_none());
+    assert_eq!(el["name"], json!("保存"));
+
+    // 默认参数在契约层定死，驱动收到的必须是同一组 —— 差分要靠它判断下标是否可比。
+    let calls = driver.take_calls();
+    let args = &calls[0].1;
+    assert_eq!(args["max_elements"], json!(200));
+    assert_eq!(args["max_depth"], json!(8));
+    assert!(
+        args.get("show_diff").is_none(),
+        "show_diff 是契约层语义，不外传"
+    );
+    assert_eq!(out["diff"], json!(false));
+}
+
+#[tokio::test]
+async fn show_diff_returns_only_changed_elements_and_keeps_unchanged_ids_valid() {
+    let driver = Arc::new(FakeDriver::new());
+    let c = cua(driver.clone(), Admission::image_capable());
+    c.grant("0x1", Grant::Allow).unwrap();
+
+    let first = c.run("get_tree", json!({ "app": "0x1" })).await.unwrap();
+    let stable_id = first["elements"][0]["id"].as_str().unwrap().to_string();
+    let generation = first["generation"].clone();
+
+    driver.set_tree(vec![
+        json!({ "index": 0, "role": "button", "name": "按钮 0" }),
+        json!({ "index": 1, "role": "button", "name": "按钮 1（改名）" }),
+        json!({ "index": 2, "role": "button", "name": "按钮 2" }),
+        json!({ "index": 3, "role": "button", "name": "新按钮" }),
+    ]);
+
+    let diff = c
+        .run("get_tree", json!({ "app": "0x1", "show_diff": true }))
+        .await
+        .unwrap();
+    assert_eq!(diff["diff"], json!(true));
+    assert_eq!(diff["unchanged"], json!(2));
+    assert_eq!(diff["changed"], json!(1));
+    assert_eq!(diff["added"], json!(1));
+    assert_eq!(diff["generation"], generation, "顺序没变就沿用上一代");
+    let changed = diff["elements"].as_array().unwrap();
+    assert_eq!(changed.len(), 2);
+    assert_eq!(changed[0]["name"], json!("按钮 1（改名）"));
+    assert_eq!(changed[1]["name"], json!("新按钮"));
+
+    // 关键：未变化的元素没出现在差分里，但它的旧 id 仍然能直接用来操作。
+    c.run("invoke", json!({ "app": "0x1", "element": stable_id }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn role_shift_forces_a_full_tree_and_invalidates_old_ids() {
+    let driver = Arc::new(FakeDriver::new());
+    let c = cua(driver.clone(), Admission::image_capable());
+    c.grant("0x1", Grant::Allow).unwrap();
+
+    let first = c.run("get_tree", json!({ "app": "0x1" })).await.unwrap();
+    let old_id = first["elements"][1]["id"].as_str().unwrap().to_string();
+
+    driver.set_tree(vec![
+        json!({ "index": 0, "role": "button", "name": "按钮 0" }),
+        // 第 1 个位置从 button 变成了输入框 —— 说明结构变了，下标不再对应同一批控件。
+        json!({ "index": 1, "role": "text_field", "name": "搜索" }),
+        json!({ "index": 2, "role": "button", "name": "按钮 2" }),
+    ]);
+
+    let out = c
+        .run("get_tree", json!({ "app": "0x1", "show_diff": true }))
+        .await
+        .unwrap();
+    assert_eq!(out["diff"], json!(false));
+    assert_eq!(out["elements"].as_array().unwrap().len(), 3);
+    assert_ne!(out["elements"][1]["id"], json!(old_id));
+
+    let err = c
+        .run("invoke", json!({ "app": "0x1", "element": old_id }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::ElementStale);
+}
+
+#[tokio::test]
+async fn changing_max_elements_invalidates_the_diff_baseline() {
+    let driver = Arc::new(FakeDriver::new());
+    let c = cua(driver.clone(), Admission::image_capable());
+    c.grant("0x1", Grant::Allow).unwrap();
+
+    let first = c
+        .run("get_tree", json!({ "app": "0x1", "max_elements": 10 }))
+        .await
+        .unwrap();
+    let old_id = first["elements"][0]["id"].as_str().unwrap().to_string();
+
+    // 遍历参数变了，驱动重走时的下标和上一代不是一回事，必须完整重读。
+    let out = c
+        .run(
+            "get_tree",
+            json!({ "app": "0x1", "max_elements": 20, "show_diff": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["diff"], json!(false));
+    assert_ne!(out["elements"][0]["id"], json!(old_id));
+
+    let err = c
+        .run("invoke", json!({ "app": "0x1", "element": old_id }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::ElementStale);
+}
+
+#[tokio::test]
+async fn first_diff_read_still_returns_the_full_tree() {
+    let driver = Arc::new(FakeDriver::new());
+    let c = cua(driver, Admission::image_capable());
+    c.grant("0x1", Grant::Allow).unwrap();
+
+    // 没有基线时 show_diff 只能回完整树，但要明确告诉模型这是完整树。
+    let out = c
+        .run("get_tree", json!({ "app": "0x1", "show_diff": true }))
+        .await
+        .unwrap();
+    assert_eq!(out["diff"], json!(false));
+    assert_eq!(out["elements"].as_array().unwrap().len(), 3);
 }

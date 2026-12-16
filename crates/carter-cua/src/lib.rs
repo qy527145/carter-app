@@ -28,6 +28,7 @@
 //! 只有最底下那层是平台相关的。上面三层在 Windows / macOS / Linux / Android /
 //! iOS 上是同一份代码 —— 这就是「多端复用」在这里的确切含义。
 
+pub mod compact;
 pub mod consent;
 pub mod driver;
 pub mod geometry;

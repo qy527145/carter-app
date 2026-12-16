@@ -67,6 +67,21 @@ macOS 把「操作别的程序」拆成了两项 TCC 权限，和本 crate 的�
   2 倍像素；`screenshot` 的返回值里带 `scale`（图像像素 / 窗口点）。被
   `MAX_SCREENSHOT_EDGE` 压过之后 `scale` 会相应变小。
 
+## 上下文成本
+
+无障碍树与截图是 computer use 里最贵的两项，这个 crate 在契约层就压住它们：
+
+* **截图不回 base64。** 驱动仍返回 `image`（统一契约），但 `cua` 工具层会把它写进
+  carter 的图片库，结果正文只留 `[img:<hash>.png]`。一张 1166×848 的 PNG 原本是
+  约 600KB base64 —— 十几万 token，一次就把上下文撑满；现在是图片块（约 1–2k
+  token），会话 JSONL 也不再存图。
+* **读树默认 200 个元素，逐元素瘦身。** 空字段、`enabled: true`、`focused: false`
+  不占位置，`name` / `value` / `identifier` 超长截断；整棵树结果硬上限 24KB。
+* **`show_diff: true` 只回变化。** 遍历参数相同、且每个位置的 role 没变时，沿用
+  上一代元素 id：模型只拿到变化/新增的元素，没变的 id 继续可用。结构变了（role
+  错位、参数变了）就退回完整树并作废旧 id —— 安全优先。
+* **工具层再兜一道 32KB 上限。** 任何异常大的结果都不会整段进上下文。
+
 ## 遍历参数为什么由驱动自己记
 
 `get_tree` 可以带 `max_elements` / `max_depth`，它们会改变元素序号。`invoke`
@@ -76,8 +91,9 @@ macOS 把「操作别的程序」拆成了两项 TCC 权限，和本 crate 的�
 
 ## 三个反直觉的约定
 
-1. **元素 id 只对最新快照有效。** `get_tree` 一次，上一代的 id 全部作废，
-   拿旧 id 操作返回 `ELEMENT_STALE`。id 形如 `<generation>:<index>`，代际由
+1. **元素 id 只对最新快照有效。** 完整读一次 `get_tree`，上一代 id 全部作废，
+   拿旧 id 操作返回 `ELEMENT_STALE`。唯一例外是 `show_diff: true`：顺序没变时
+   沿用上一代，未变化的 id 保持可用。id 形如 `<generation>:<index>`，代际由
    契约层贴，驱动只返回序号。
 2. **默认拒绝。** 没有授权记录的应用一律 `APP_ACCESS_DENIED`，拒绝发生在驱动
    之前 —— 驱动一次都不会被调到。
@@ -98,6 +114,11 @@ let cua = Cua::new(driver, grants, Admission::image_capable());
 cua.grant("1234567", Grant::Allow)?;             // 窗口句柄就是应用 id
 let apps = cua.run("list_apps", serde_json::json!({})).await?;
 let tree = cua.run("get_tree", serde_json::json!({ "app": "1234567" })).await?;
+// 第二次起带 show_diff：只回变化，未变化的元素 id 继续可用。
+let diff = cua.run("get_tree", serde_json::json!({
+    "app": "1234567",
+    "show_diff": true
+})).await?;
 ```
 
 出错或中断后务必调 `cua.release_inputs().await` —— 一次没松开的 Ctrl 会让用户
@@ -106,7 +127,7 @@ let tree = cua.run("get_tree", serde_json::json!({ "app": "1234567" })).await?;
 ## 测试
 
 ```bash
-cargo test -p carter-cua      # 25 个，全部不碰系统 API
+cargo test -p carter-cua      # 全部不碰系统 API
 cargo run -p carter-cua --example smoke   # 真机只读冒烟：列窗口、读树、截图
 cargo clippy -p carter-cua --all-targets -- -D warnings
 ```

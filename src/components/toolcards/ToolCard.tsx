@@ -47,6 +47,7 @@ import {
   LoaderCircle,
   MessageSquare,
   MessagesSquare,
+  Monitor,
   Pencil,
   Search,
   Square,
@@ -644,6 +645,75 @@ function ReadCard({ item }: { item: ToolItem }) {
 }
 
 /**
+ * `cua`：本机桌面操作。
+ *
+ * 截图结果现在第一行是 `[img:<hash>.png]`（base64 在工具层就落盘了，不进上下文），
+ * 所以这里能直接把它渲染成图；其余动作是 JSON 文本，默认收起 —— 一棵树几百个元素，
+ * 摊开会把整段对话顶走。
+ */
+function CuaCard({ item }: { item: ToolItem }) {
+  const action = str(item.args, "action") ?? "";
+  const app = str(item.args, "app") ?? "";
+  const r = item.result;
+  const body = r?.content ?? "";
+  const image = r?.ok ? imageTokenIn(body) : null;
+  const rest = image ? body.slice(body.indexOf("]") + 1).trim() : body;
+
+  let subtitle: string | undefined;
+  let note = "";
+  if (image) {
+    subtitle = tr("截图", "Screenshot");
+    try {
+      const m = JSON.parse(rest) as { width?: number; height?: number; scale?: number };
+      if (m.width && m.height) {
+        subtitle = `${m.width}×${m.height}${m.scale ? ` · ${m.scale}x` : ""}`;
+      }
+    } catch {
+      // 元信息缺失不影响看图。
+    }
+  } else if (str(item.args, "element")) {
+    subtitle = str(item.args, "element") ?? undefined;
+  } else if (app) {
+    subtitle = tr(`应用 ${app}`, `App ${app}`);
+  }
+
+  // 读树的结果很大，标题行先说清这次读到多少、有没有走差分。
+  if (!image && r?.ok && action === "get_tree") {
+    try {
+      const j = JSON.parse(body) as { elements?: unknown[]; diff?: boolean; unchanged?: number };
+      const n = Array.isArray(j.elements) ? j.elements.length : 0;
+      note = j.diff ? tr(`${n} 个变化`, `${n} changed`) : tr(`${n} 个元素`, `${n} elements`);
+      if (j.diff && j.unchanged != null) {
+        note += tr(` · ${j.unchanged} 未变`, ` · ${j.unchanged} unchanged`);
+      }
+      if (!j.diff) note += tr(" · 全量", " · full");
+    } catch {
+      // 不是 JSON 就按普通文本显示。
+    }
+  }
+
+  return (
+    <Card
+      tone="violet"
+      icon={<Monitor size={11} />}
+      title={action ? `cua · ${action}` : "cua"}
+      subtitle={subtitle}
+      status={
+        <>
+          {note && <span className="shrink-0 tabular-nums text-[10px] text-dim">{note}</span>}
+          <Status item={item} />
+        </>
+      }
+      defaultOpen={image !== null}
+      forceOpen={r ? !r.ok : false}
+    >
+      {image && <StoredImage token={image} alt={action} />}
+      {rest && !image && <Output text={rest} />}
+    </Card>
+  );
+}
+
+/**
  * `task`：主对话派出去的几个子 agent（carter 的并发 task 工具）。
  *
  * ## 层次
@@ -929,6 +999,7 @@ const DISPATCH: Record<string, (p: CardProps) => React.ReactElement> = {
   todo_write: TodoCard,
   glob: (p) => <SearchCard {...p} tone="blue" icon={<Folder size={11} />} title="glob" />,
   grep: (p) => <SearchCard {...p} tone="green" icon={<Search size={11} />} title="grep" />,
+  cua: CuaCard,
   read_file: ReadCard,
   send_message: PeerCard,
   edit_file: EditCard,

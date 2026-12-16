@@ -363,7 +363,8 @@ export function MarkdownImage({ src, alt, cwd }: { src: string; alt?: string; cw
 /**
  * 工具结果里的图片库引用。
  *
- * 只有 `read_file` 读图会产出 `[img:...]`，其余工具的结果里不会有图片。
+ * `read_file` 读到图、`cua` 截图都会产出 `[img:...]`；工具结果里的图片引用
+ * 统一走这里渲染。
  */
 export function StoredImage({ token, alt }: { token: string; alt?: string }) {
   const img = useImage("", `${IMG_TOKEN_SCHEME}${token}`);

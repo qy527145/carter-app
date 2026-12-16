@@ -28,6 +28,10 @@ use crate::paths;
 
 const NAME: &str = "cua";
 
+/// 单次 `cua` 结果正文的上限。树在契约层已经压到 24KB，这里再兜一层 ——
+/// 某个驱动塞回来的异常大字段不该把整个上下文挤掉。
+const MAX_RESULT_CHARS: usize = 32_768;
+
 const ALLOW: &str = "允许";
 const DENY: &str = "拒绝";
 
@@ -133,15 +137,23 @@ impl Tool for CuaTool {
     fn description(&self) -> &str {
         "操作本机桌面：看窗口、读控件树、点击、打字、截图。一次一个动作，用 action 选。\n\
          \n\
-         推荐顺序：list_apps 拿窗口 id → get_tree 读控件树 → invoke/set_value。\n\
+         推荐顺序：list_apps 拿应用 id → get_tree 读控件树 → invoke/set_value。\n\
+         list_apps 一次就够，应用 id 没变就别重复列。\n\
+         \n\
+         省上下文的做法：\n\
+         1. 第一次 get_tree 用默认的 max_elements（200）。之后再读一律带\n\
+            show_diff: true —— 只回变化/新增的元素，没变的元素 id 继续可用。\n\
+         2. 返回里 truncated 为 true 且确实缺控件，再调大 max_elements 重读一次；\n\
+            不要连续整树重读。\n\
+         3. screenshot 会占用图片 token，只在读不出树时用（Electron 一类应用）。\n\
+            截完看一次就够，别在每次操作后都截。\n\
          \n\
          两条硬规则：\n\
-         1. 元素 id（形如 12:3）只对**最近一次** get_tree 有效。读一次树，上一代的\n\
-            id 全部作废；界面有变化就重新 get_tree，不要拿旧 id 试。\n\
+         1. 元素 id（形如 12:3）只对**最近一次** get_tree 有效。整树重读会让上一代\n\
+            id 全部作废；show_diff 则不会。界面有变化就重新读，不要拿旧 id 试。\n\
          2. 能用 invoke / set_value 就别用 click / type_text。前者不挪鼠标、不抢\n\
             焦点；后者会真的接管用户的键盘鼠标。\n\
          \n\
-         screenshot 只在读不出树的时候用（Electron 一类应用），并且要求当前模型能读图。\n\
          某个应用第一次操作前会被拒绝（APP_ACCESS_DENIED），那是默认拒绝，不是故障。"
     }
 
@@ -189,10 +201,58 @@ impl Tool for CuaTool {
             m.remove("action");
         }
         match self.cua.run(&action, rest).await {
-            Ok(value) => ToolResult::ok(value.to_string()),
-            Err(e) => ToolResult::err(e.to_model_string()),
+            Ok(value) => match render_result(&action, value) {
+                Ok(text) => ToolResult::ok(cap_result(text)),
+                Err(e) => ToolResult::err(e),
+            },
+            Err(e) => ToolResult::err(cap_result(e.to_model_string())),
         }
     }
+}
+
+/// 驱动结果 → 交给模型的正文字符串。
+///
+/// 截图是唯一需要特殊处理的：驱动返回的 `image` 是一整张 PNG 的 base64（一张
+/// 1166×848 的图约 600KB，直接塞进上下文就是十几万 token，一次就把窗口撑满）。
+/// 这里把它写进 carter 的图片库，只留 `[img:<hash>.png]` 引用 —— provider 边界
+/// 认这个 token，会展开成真正的图片块。
+fn render_result(action: &str, value: Value) -> Result<String, String> {
+    if action == "screenshot" && value.get("image").is_some() {
+        return render_screenshot(value);
+    }
+    Ok(value.to_string())
+}
+
+fn render_screenshot(mut value: Value) -> Result<String, String> {
+    let Some(image) = value
+        .get("image")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return Err("IMAGE_SAVE_FAILED: 截图结果里的 image 不是 base64 字符串".into());
+    };
+    let token = crate::images::save_image(&image, Some("png"))
+        .map_err(|e| format!("IMAGE_SAVE_FAILED: 截图没有返回给模型（{e}）"))?;
+    // base64 已经落盘，留在结果里只会白白占上下文。
+    if let Value::Object(m) = &mut value {
+        m.remove("image");
+    }
+    Ok(format!("{token}\n{value}"))
+}
+
+/// 任何结果正文的硬上限。按字符边界截断，别切坏 UTF-8。
+fn cap_result(mut content: String) -> String {
+    if content.len() <= MAX_RESULT_CHARS {
+        return content;
+    }
+    let mut end = MAX_RESULT_CHARS;
+    while !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    let omitted = content.len() - end;
+    content.truncate(end);
+    content.push_str(&format!("\n…[结果过长，已截断 {omitted} 字符]"));
+    content
 }
 
 #[cfg(test)]
@@ -258,5 +318,58 @@ mod tests {
         let out = tool().execute(json!({ "action": "teleport" })).await;
         assert!(!out.ok);
         assert!(out.content.starts_with("UNSUPPORTED"));
+    }
+
+    /// 截图是上下文里最贵的一项：一张 1166×848 的 PNG 约 600KB base64，
+    /// 直接回给模型就是十几万 token。存进图片库、只回引用，才是能用的形态。
+    #[test]
+    fn screenshot_base64_is_stored_as_an_image_reference() {
+        let _g = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("carter-app-cua-shot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: 串行化在 ENV_LOCK 上；本测试结束就删掉。
+        unsafe { std::env::set_var("CARTER_HOME", &dir) };
+
+        // 1x1 透明 PNG，与 images.rs 的测试用同一张。
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+
+        let out = render_result(
+            "screenshot",
+            json!({
+                "image": b64.clone(),
+                "width": 1,
+                "height": 1,
+                "format": "png",
+                "target": { "x": 0, "y": 0, "width": 1, "height": 1 }
+            }),
+        )
+        .unwrap();
+
+        assert!(out.starts_with("[img:"), "结果应以图片引用开头：{out}");
+        assert!(!out.contains(&b64), "base64 不能再进上下文");
+        assert!(out.len() < 400, "结果应当很小：{out}");
+        assert!(out.contains("\"width\":1"), "截图元信息还在：{out}");
+
+        unsafe { std::env::remove_var("CARTER_HOME") };
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_results_are_capped_on_a_char_boundary() {
+        let out = cap_result("汉".repeat(MAX_RESULT_CHARS));
+        assert!(out.contains("已截断"), "{out}");
+        assert!(out.len() <= MAX_RESULT_CHARS + 64);
+        // 截断点没把多字节字符切成两半。
+        assert!(out.is_char_boundary(out.len()));
     }
 }

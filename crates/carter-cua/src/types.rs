@@ -137,9 +137,22 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
             "type": "object",
             "properties": {
                 "app": app,
-                "max_elements": { "type": "integer", "minimum": 1 },
-                "max_depth": { "type": "integer", "minimum": 1 },
-                "show_diff": { "type": "boolean" }
+                "max_elements": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2000,
+                    "description": "最多读多少个元素，默认 200。先小后大：缺控件再调大，别一上来读几百个"
+                },
+                "max_depth": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 32,
+                    "description": "最多遍历几层，默认 8"
+                },
+                "show_diff": {
+                    "type": "boolean",
+                    "description": "第二次起传 true：只返回变化/新增的元素；未变化的元素 id 继续有效"
+                }
             },
             "required": ["app"],
             "additionalProperties": false
