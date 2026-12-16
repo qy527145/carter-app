@@ -320,7 +320,12 @@ pub(crate) struct TtsTestOutcome {
 const TTS_SAMPLE: &str = "你好，这是一段语音合成测试。";
 
 #[tauri::command]
-pub(crate) async fn test_tts(base_url: String, api_key: String, voice: String) -> TtsTestOutcome {
+pub(crate) async fn test_tts(
+    base_url: String,
+    api_key: String,
+    voice: String,
+    draft_proxy: Option<super::input::TestProxyDraft>,
+) -> TtsTestOutcome {
     let started = std::time::Instant::now();
     let mut out = TtsTestOutcome {
         endpoint: String::new(),
@@ -341,8 +346,10 @@ pub(crate) async fn test_tts(base_url: String, api_key: String, voice: String) -
     };
     out.endpoint = cfg.endpoint();
 
+    // 代理用输入框里那份（没传就按已保存的设置）。
+    let proxy = draft_proxy.and_then(super::input::TestProxyDraft::resolve);
     let mut pcm: Vec<u8> = Vec::new();
-    let result = carter_app_core::tts::stream(&cfg, TTS_SAMPLE, |chunk| {
+    let result = carter_app_core::tts::stream_with(&cfg, proxy.as_ref(), TTS_SAMPLE, |chunk| {
         pcm.extend_from_slice(chunk);
         true
     })

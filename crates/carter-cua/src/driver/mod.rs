@@ -70,7 +70,7 @@ pub const ACTION_CATALOG: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "click",
-        description: "在窗口坐标上点击。默认后台投递：不移动系统光标、不切换前台应用。",
+        description: "在窗口坐标上点击。默认接管真实鼠标并先把应用提到前台；mode=background 才不动光标。",
         disruption: Disruption::SystemInput,
         app_scoped: true,
     },

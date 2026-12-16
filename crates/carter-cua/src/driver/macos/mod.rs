@@ -273,13 +273,16 @@ impl CuaDriver for MacosDriver {
             "click" => {
                 let pid = pid_from(app_arg(&args)?)?;
                 let (point, window) = aim(pid, &args)?;
-                let target = target_arg(&args, pid, Target::Pid(pid))?;
+                let target = target_arg(&args, pid, Target::System)?;
                 let count = args
                     .get("count")
                     .and_then(Value::as_u64)
                     .unwrap_or(1)
                     .clamp(1, 3) as u32;
                 let button = args.get("button").and_then(Value::as_str).unwrap_or("left");
+                if matches!(target, Target::System) {
+                    bring_to_front(pid)?;
+                }
                 input::click(point, button, count, target, Some(window))?;
                 Ok(json!({
                     "dispatched": true,
@@ -291,7 +294,7 @@ impl CuaDriver for MacosDriver {
             "move_mouse" => {
                 let pid = pid_from(app_arg(&args)?)?;
                 let (point, window) = aim(pid, &args)?;
-                let target = target_arg(&args, pid, Target::Pid(pid))?;
+                let target = target_arg(&args, pid, Target::System)?;
                 input::move_mouse(point, target, Some(window))?;
                 Ok(json!({
                     "dispatched": true,
@@ -318,14 +321,20 @@ impl CuaDriver for MacosDriver {
                         y: int_arg(&args, "to_y")?,
                     }),
                 );
-                let target = target_arg(&args, pid, Target::Pid(pid))?;
+                let target = target_arg(&args, pid, Target::System)?;
+                if matches!(target, Target::System) {
+                    bring_to_front(pid)?;
+                }
                 input::drag(from, to, target, Some(window.id))?;
                 Ok(json!({ "dispatched": true, "mode": mode_name(target) }))
             }
             "scroll" => {
                 let pid = pid_from(app_arg(&args)?)?;
                 let (point, window) = aim(pid, &args)?;
-                let target = target_arg(&args, pid, Target::Pid(pid))?;
+                let target = target_arg(&args, pid, Target::System)?;
+                if matches!(target, Target::System) {
+                    bring_to_front(pid)?;
+                }
                 input::scroll(point, int_arg(&args, "delta")?, target, Some(window))?;
                 Ok(json!({ "dispatched": true, "mode": mode_name(target) }))
             }
@@ -562,26 +571,37 @@ fn activate(pid: i32) -> CuaResult<()> {
     }
 }
 
-/// 输入走的是系统事件流，只会落到**前台**应用。目标不在前台时宁可拒绝，
-/// 也不要让一段字打进用户正在写的文档里。
+fn frontmost_pid() -> Option<i32> {
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|app| app.processIdentifier())
+}
+
+/// 系统模式的前置：把目标应用提到前台，并等到它真的成了前台应用。
 ///
-/// `activate` 是异步生效的：系统把焦点切过去需要几十到几百毫秒。这里给一个
-/// 有上限的等待，避免「刚 activate 完就 type_text」被误判成不在前台。
+/// 系统事件按屏幕坐标投递，落在光标下面那个窗口上 —— 目标被别的窗口挡住时，
+/// 点击会打到挡在前面的那个窗口里。`activate` 是异步生效的（几十到几百毫秒），
+/// 不等它落地就发事件，等于还是点在旧窗口上。
+fn bring_to_front(pid: i32) -> CuaResult<()> {
+    if frontmost_pid() == Some(pid) {
+        return Ok(());
+    }
+    activate(pid)?;
+    ensure_frontmost(pid)
+}
+
+/// 等到目标应用成为前台。超时即失败 —— 宁可让模型知道「焦点没切过去」，
+/// 也不要让一段字打进用户正在写的文档里。
 fn ensure_frontmost(pid: i32) -> CuaResult<()> {
-    let frontmost = || {
-        NSWorkspace::sharedWorkspace()
-            .frontmostApplication()
-            .map(|app| app.processIdentifier())
-    };
     for _ in 0..15 {
-        if frontmost() == Some(pid) {
+        if frontmost_pid() == Some(pid) {
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     Err(CuaError::new(
         ErrorCode::WindowChanged,
-        format!("目标应用（pid {pid}）不在前台，键盘输入会落到别的窗口 —— 先 activate"),
+        format!("目标应用（pid {pid}）不在前台，输入会落到别的窗口 —— 先 activate"),
     ))
 }
 

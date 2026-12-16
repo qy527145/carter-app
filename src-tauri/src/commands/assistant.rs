@@ -47,9 +47,10 @@ pub(crate) async fn test_decision_model(
     model: String,
     api_key: String,
 ) -> carter_app_core::assistant::decision::TestOutcome {
-    carter_app_core::assistant::decision::test(carter_app_core::assistant::decision::Config::new(
-        &base_url, &model, &api_key,
-    ))
+    carter_app_core::assistant::decision::test(
+        carter_app_core::assistant::decision::Config::new(&base_url, &model, &api_key),
+        None,
+    )
     .await
 }
 

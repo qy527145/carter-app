@@ -126,7 +126,7 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
     let mode = json!({
         "type": "string",
         "enum": ["background", "system"],
-        "description": "background（指针默认）：不移动系统光标、不切换前台应用；system：接管真实鼠标键盘，会抢走用户的输入"
+        "description": "system（默认）：接管真实鼠标键盘，会移动光标并把目标应用提到前台，但点击一定落在你指的位置；background：不移动光标、不切换前台应用，代价是目标应用可能直接忽略这次操作"
     });
 
     Some(match action {

@@ -71,6 +71,7 @@ pub(crate) async fn test_stt(
     dialect: Option<String>,
     tool_base_url: Option<String>,
     tool_api_key: Option<String>,
+    draft: Option<TestProxyDraft>,
 ) -> carter_app_core::stt::TestOutcome {
     let dialect = carter_app_core::stt::Dialect::from_setting(dialect.as_deref().unwrap_or(""));
     carter_app_core::stt::test(
@@ -82,9 +83,30 @@ pub(crate) async fn test_stt(
             tool_base_url.as_deref().unwrap_or(""),
             tool_api_key.as_deref().unwrap_or(""),
         ),
-        None,
+        draft.and_then(TestProxyDraft::resolve),
     )
     .await
+}
+
+/// 「测试」按钮用的代理草稿：来自输入框里还没保存的那份。
+/// 没传就回落到已保存的默认代理（`None`）。
+#[derive(serde::Deserialize)]
+pub(crate) struct TestProxyDraft {
+    mode: Option<String>,
+    url: Option<String>,
+}
+
+impl TestProxyDraft {
+    pub(crate) fn resolve(self) -> Option<carter_app_core::proxy::Resolved> {
+        let mode = self.mode?;
+        let settings = carter_app_core::app_settings::AppSettings::load();
+        let local =
+            carter_app_core::proxy::Setting::from_raw(&mode, self.url.as_deref().unwrap_or(""));
+        Some(carter_app_core::proxy::resolve(
+            &local,
+            &settings.proxy_setting(),
+        ))
+    }
 }
 
 /// 文件预览：点击变更条里的一行时打开。
