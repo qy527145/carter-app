@@ -188,14 +188,17 @@ impl Runner {
     pub(super) fn begin_changes(&mut self) {
         // 上一轮理论上已经收走了；真剩下来也别把两轮的变更混在一起。
         self.changes = None;
+        self.ctx.tool_edits.clear();
         self.changes_turn = self.thread.user_turns;
         self.changes = ChangeWatch::start(&self.ctx.cwd, &self.ctx.settings.changes_ignore);
     }
 
     /// 轮末：收回这一轮真实变更的文件，落盘并推给界面。
     ///
-    /// 空清单不发事件 —— 前端仍会从成功的 `write_file` / `edit_file` 参数里补，
-    /// 那些落在 cwd 之外的写入（比如写 `/tmp`）监听器本来就看不见。
+    /// 两种来源都要收：文件系统监听（不管谁写的）与记录层报上来的文件工具编辑
+    /// （`write_file` / `edit_file`，含子 agent 的调用）。空清单不发事件 ——
+    /// 前端仍会从成功的 `write_file` / `edit_file` 参数里补，那些落在 cwd 之外的
+    /// 写入监听器本来就看不见。
     pub(super) async fn finish_changes(&mut self, used_tools: bool) {
         let Some(watch) = self.changes.take() else {
             return;
@@ -205,7 +208,8 @@ impl Runner {
             return;
         }
         let done = watch.finish().await;
-        if done.files.is_empty() {
+        let tool_files = self.ctx.tool_edits.drain();
+        if done.files.is_empty() && tool_files.is_empty() {
             return;
         }
         let turn = self.changes_turn;
@@ -213,6 +217,7 @@ impl Runner {
             &self.ctx.handle.id,
             turn,
             &done.files,
+            &tool_files,
             done.baseline.as_deref(),
         ) {
             // 落不了盘只影响历史回看，实时清单照发。
@@ -221,6 +226,7 @@ impl Runner {
         self.emit(SessionEvent::FilesChanged {
             turn,
             files: done.files,
+            tool_files,
         });
     }
 }

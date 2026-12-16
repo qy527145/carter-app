@@ -94,6 +94,8 @@ pub struct Recorded {
     live: Option<Arc<LiveLog>>,
     /// 正在跑的工具表。界面按 `call_id` 对单条命令做「中断 / 转后台」。
     running: Option<Arc<RunningTools>>,
+    /// 这一轮里文件工具改过的路径（见 `changes::ToolEdits`）。成功之后才往里记。
+    edits: Option<Arc<crate::changes::ToolEdits>>,
     /// 编号用模型给的那个（`ToolCall.id`），拿不到才现编。
     ///
     /// carter 的 `Tool` trait 只拿得到参数、拿不到调用编号，所以默认这里自己发号。
@@ -118,6 +120,7 @@ impl Recorded {
             activity,
             live: None,
             running: None,
+            edits: None,
             model_call_id: false,
         }
     }
@@ -135,6 +138,15 @@ impl Recorded {
 
     pub fn with_running(mut self, running: Option<Arc<RunningTools>>) -> Self {
         self.running = running;
+        self
+    }
+
+    /// 挂上「这一轮文件工具改过哪些路径」的格子（见 `changes::ToolEdits`）。
+    ///
+    /// 主对话与子 agent 的快照都要挂同一份：子 agent 用 `write_file` 改的文件也
+    /// 是这条会话的改动，界面的「只统计文件工具改过的」要能看见它。
+    pub fn with_edits(mut self, edits: Arc<crate::changes::ToolEdits>) -> Self {
+        self.edits = Some(edits);
         self
     }
 }
@@ -191,6 +203,10 @@ impl Tool for Recorded {
             agent_id: agent_id.clone(),
         });
 
+        // 文件工具的参数要留一份：成功之后按它记「这一轮改过哪个文件」（见下面）。
+        // 只在挂了格子时复制 —— 平时这些参数没有第二个消费者。
+        let edit_args = self.edits.as_ref().map(|_| args.clone());
+
         // 把这次调用的控制句柄放进 task-local，工具（`bash`）执行时才能读到
         // 「用户按了中断 / 转后台」。包装层是唯一知道 `call_id` 的地方 —— 界面
         // 按钮回传的就是这个 id。
@@ -217,6 +233,13 @@ impl Tool for Recorded {
         // 这一轮进行中到的跨会话来信，搭这条结果送进去（见 `peers.rs`）。界面卡片上
         // 也照样带着 —— 模型看到了什么，用户就该看到什么。
         crate::peers::drain_into(&mut res.content);
+        // 成功的文件写入才记：失败的调用没改到磁盘。子 agent 的调用也走这里 ——
+        // `agent_id` 只影响界面把它收进哪一行，不影响「它是这条会话的改动」。
+        if res.ok
+            && let (Some(edits), Some(args)) = (&self.edits, &edit_args)
+        {
+            edits.note(self.inner.name(), args);
+        }
         if let Some(live) = &self.live {
             live.tool_finished(&call_id, &res.content);
         }
@@ -325,6 +348,77 @@ mod tests {
             }
             _ => panic!("期望 Started"),
         }
+    }
+
+    /// `write_file` / `edit_file` **成功**之后要把路径报给变更清单的格子；
+    /// 失败的那一次不报，别的工具也不报。子 agent 走的是同一条路 —— 记录层不区分，
+    /// `agent_id` 只影响界面把它收进哪一行。
+    #[tokio::test]
+    async fn file_edits_reach_the_changes_collector_only_when_they_succeed() {
+        struct Failing;
+        #[async_trait::async_trait]
+        impl Tool for Failing {
+            fn name(&self) -> &str {
+                "write_file"
+            }
+            fn description(&self) -> &str {
+                ""
+            }
+            fn parameters(&self) -> Value {
+                json!({})
+            }
+            async fn execute(&self, _: Value) -> ToolResult {
+                ToolResult::err("磁盘满了")
+            }
+        }
+
+        let edits = Arc::new(crate::changes::ToolEdits::new(std::path::Path::new(
+            "/work",
+        )));
+        let (tx, _rx) = channel();
+        let call = |name: &'static str| -> Arc<dyn Tool> {
+            Arc::new(
+                Recorded::new(
+                    Arc::new(Echo(name)),
+                    tx.clone(),
+                    Arc::new(AtomicU64::new(0)),
+                    activity(),
+                )
+                .with_edits(edits.clone()),
+            )
+        };
+        call("write_file").execute(json!({"path": "a.txt"})).await;
+        call("edit_file")
+            .execute(json!({"file_path": "b.txt"}))
+            .await;
+        call("bash")
+            .execute(json!({"command": "touch c.txt"}))
+            .await;
+
+        let failing: Arc<dyn Tool> = Arc::new(
+            Recorded::new(
+                Arc::new(Failing),
+                tx.clone(),
+                Arc::new(AtomicU64::new(0)),
+                activity(),
+            )
+            .with_edits(edits.clone()),
+        );
+        failing.execute(json!({"path": "c.txt"})).await;
+
+        assert_eq!(
+            edits.drain(),
+            vec![
+                crate::changes::ToolFile {
+                    path: "a.txt".into(),
+                    kind: crate::changes::ToolEditKind::Write,
+                },
+                crate::changes::ToolFile {
+                    path: "b.txt".into(),
+                    kind: crate::changes::ToolEditKind::Edit,
+                },
+            ]
+        );
     }
 
     /// 超长结果要截断并**明说**截断了 —— 悄悄丢一半解析起来会得到错误结论。

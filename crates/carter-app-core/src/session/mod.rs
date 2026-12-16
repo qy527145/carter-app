@@ -440,6 +440,7 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
     };
     let goal_view = goal.as_ref().map(goal::view);
 
+    let tool_edits = Arc::new(crate::changes::ToolEdits::new(&cwd));
     let ctx = SessionCtx {
         shell: shell.clone(),
         handle: handle.clone(),
@@ -457,6 +458,7 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
         // 与句柄上那份是同一个：界面接回这条会话时要能读到「还有几条在跑」。
         shells: handle.background.clone(),
         running: crate::tools::control::RunningTools::new(),
+        tool_edits,
     };
     // 会话文件里还没标题（`meta` 下面要整个移进 Runner，先问一句）。
     // 调用方给了标题（助理派工单时那个 `title`）：新会话一开始就叫这个名字，
@@ -582,6 +584,7 @@ pub(crate) fn start_side(w: SideWiring, id: String, parent_id: String) -> Arc<Se
     w.shell.sessions.insert(id.clone(), handle.clone());
     watch_background(&w.shell, &handle);
 
+    let tool_edits = Arc::new(crate::changes::ToolEdits::new(&w.cwd));
     let ctx = SessionCtx {
         shell: w.shell,
         handle: handle.clone(),
@@ -600,6 +603,7 @@ pub(crate) fn start_side(w: SideWiring, id: String, parent_id: String) -> Arc<Se
         // 同上：侧边聊天也可能起后台命令，句柄上那份要跟着变。
         shells: handle.background.clone(),
         running: crate::tools::control::RunningTools::new(),
+        tool_edits,
     };
     let runner = Runner {
         meta: side_meta(&handle),
@@ -739,6 +743,11 @@ struct SessionCtx {
     shell_cwd: Arc<carter::tools::ShellCwd>,
     /// 正在跑的工具表：界面上的「中断命令 / 转后台」靠它定位到具体那一次调用。
     running: Arc<crate::tools::control::RunningTools>,
+    /// 这一轮里 `write_file` / `edit_file` 成功改过的文件（见 `changes::ToolEdits`）。
+    ///
+    /// 监听只知道「变了」，说不出是谁改的；这一份能给「写入 / 修改」标签，也能把
+    /// **子 agent** 的写入算进这条会话的变更清单。轮首清空、轮末取走。
+    tool_edits: Arc<crate::changes::ToolEdits>,
 }
 
 impl SessionCtx {

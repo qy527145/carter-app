@@ -14,7 +14,7 @@ import type {
   UsageView,
 } from "../lib/api";
 import { tr } from "../lib/i18nContext";
-import type { Conv, Item, ToolItem, Turn } from "../store";
+import type { Conv, Item, ToolItem, Turn, TurnChanges } from "../store";
 
 /** 单条工具输出在界面上最多保留的字符数 —— 一条刷屏的构建日志不该把对话卡死。 */
 export const LIVE_OUTPUT_MAX = 16 * 1024;
@@ -303,11 +303,16 @@ export function reduceConv(c: Conv, e: SessionEvent, sessionId?: string): Partia
     case "ask_form":
       return { pendingForm: { id: e.id, questions: e.questions } };
     case "files_changed":
-      // 轮末一次性到达。空清单后端就不发了，这里只负责合并。
-      return { changed: { ...c.changed, [e.turn]: e.files } };
+      // 轮末一次性到达。两个清单都是空的时后端就不发了，这里只负责合并。
+      return {
+        changed: {
+          ...c.changed,
+          [e.turn]: { files: e.files, tool_files: e.tool_files ?? [] },
+        },
+      };
     case "changes_cleared": {
       // 起点之前的记录后端已经丢了，这里一起丢，免得两边对不上。
-      const changed: Record<number, string[]> = {};
+      const changed: Record<number, TurnChanges> = {};
       for (const [k, v] of Object.entries(c.changed)) {
         if (Number(k) >= e.since) changed[Number(k)] = v;
       }
@@ -327,7 +332,7 @@ export function reduceConv(c: Conv, e: SessionEvent, sessionId?: string): Partia
       const i = lastAssistantIndexOfTurn(c.turns, e.turn);
       const turns = i < 0 ? c.turns : c.turns.slice(0, i);
       // 被回退掉的那几轮的变更清单也要一起丢掉，否则它们会挂在已经不存在的回答下面。
-      const changed: Record<number, string[]> = {};
+      const changed: Record<number, TurnChanges> = {};
       for (const [k, v] of Object.entries(c.changed)) {
         if (Number(k) < e.turn) changed[Number(k)] = v;
       }
@@ -611,9 +616,11 @@ export function addUsage(prev: UsageView | null, add: UsageView): UsageView {
     cache_write_tokens: prev.cache_write_tokens + add.cache_write_tokens,
   };
 }
-export function changedRecord(list: TurnFiles[]): Record<number, string[]> {
-  const out: Record<number, string[]> = {};
-  for (const t of list) out[t.turn] = t.files;
+export function changedRecord(list: TurnFiles[]): Record<number, TurnChanges> {
+  const out: Record<number, TurnChanges> = {};
+  for (const t of list) {
+    out[t.turn] = { files: t.files, tool_files: t.tool_files ?? [] };
+  }
   return out;
 }
 export function timesRecord(list: TurnTime[] | undefined): Record<number, TurnTime> {

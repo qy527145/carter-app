@@ -1553,8 +1553,8 @@ const DICT: Record<string, readonly [string, string]> = {
   "changes.scope": ["统计范围", "Scope"],
   "changes.toolsOnly": ["只统计文件工具改过的文件", "Only files touched by file tools"],
   "changes.toolsOnlyHint": [
-    "打开后，变更条只列出 write_file / edit_file 成功操作过的文件，标「写入 / 修改」；bash、脚本、子进程的写入不再计入。子 agent 的调用不在对话轮次里，所以它们的写入也看不到。",
-    "When on, the bar only lists files successfully touched by write_file / edit_file, labelled written / edited; writes by bash, scripts and subprocesses no longer count. Subagent calls are not part of the turn, so their writes are not visible either.",
+    "打开后，变更条只列出 write_file / edit_file 成功操作过的文件，标「写入 / 修改」；bash、脚本、子进程的写入不再计入。子 agent 的编辑同样算 —— 它是这条会话派出去的。",
+    "When on, the bar only lists files successfully touched by write_file / edit_file, labelled written / edited; writes by bash, scripts and subprocesses no longer count. Subagent edits do count — they belong to this session.",
   ],
   "changes.extra": ["额外忽略规则", "Extra ignore rules"],
   "changes.extraHint": [

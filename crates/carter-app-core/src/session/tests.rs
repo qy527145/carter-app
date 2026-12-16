@@ -219,7 +219,14 @@ mod start_session_tests {
         let sink: crate::tools::record::ToolTx = Arc::new(move |ev| {
             let _ = tx.send(ev);
         });
-        let pool = wrap_recorded(bare, sink, None, None, Arc::new(AtomicU32::new(0)));
+        let pool = wrap_recorded(
+            bare,
+            sink,
+            None,
+            None,
+            Arc::new(AtomicU32::new(0)),
+            Arc::new(crate::changes::ToolEdits::new(std::path::Path::new("."))),
+        );
         assert_eq!(pool.tools().len(), 1, "一个工具只该被套一层");
         let _ = pool.dispatch("bash", serde_json::json!({})).await;
 
@@ -297,6 +304,7 @@ mod live_commands {
             default_reasoning: None,
         };
         let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel();
+        let tool_edits = Arc::new(crate::changes::ToolEdits::new(&dir));
         let handle = SessionHandle::new(
             "live-cmd-test".into(),
             dir.clone(),
@@ -320,6 +328,7 @@ mod live_commands {
             shells: handle.background.clone(),
             shell_cwd: carter::tools::ShellCwd::new(dir),
             running: crate::tools::control::RunningTools::new(),
+            tool_edits,
         }
     }
 
@@ -761,6 +770,7 @@ mod live_turn {
             shells: handle.background.clone(),
             shell_cwd: carter::tools::ShellCwd::new(dir.clone()),
             running: crate::tools::control::RunningTools::new(),
+            tool_edits: Arc::new(crate::changes::ToolEdits::new(&dir)),
         };
         let mut thread = Thread::new_empty();
         thread.append_user("跑一条很久的命令");

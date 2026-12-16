@@ -3,6 +3,7 @@ import type {
   BackgroundShellView,
   MemoryCandidate,
   ReportTag,
+  ToolFileView,
   TurnFiles,
   TurnPrompt,
   TurnTime,
@@ -138,11 +139,16 @@ export type SessionEvent =
   /**
    * 这一轮**实际**改了哪些文件（相对会话 cwd，`/` 分隔）。
    *
-   * 后端在轮首挂文件系统监听、轮末收回，所以 `bash`、子进程、MCP 的写入都在里面。
-   * 与前端的 `write_file` / `edit_file` 参数合并后汇总在底栏的变更条里（后者能补上
-   * 写在 cwd 之外的文件，并提供「写入 / 修改」的来源标签）。
+   * `files` 来自文件系统监听：`bash`、子进程、MCP 的写入都在里面。`tool_files`
+   * 是记录层报上来的 `write_file` / `edit_file` 编辑（含子 agent 的调用）。
+   * 两者合并后汇总在底栏的变更条里；「只统计文件工具改过的」模式下只认 `tool_files`。
    */
-  | { type: "files_changed"; turn: number; files: string[] }
+  | {
+      type: "files_changed";
+      turn: number;
+      files: string[];
+      tool_files?: ToolFileView[];
+    }
   /** 变更条被清空：从第 `since` 轮起重新统计。 */
   | { type: "changes_cleared"; since: number }
   | { type: "turn_usage"; usage: UsageView; cost: number; model: string }

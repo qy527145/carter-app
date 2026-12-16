@@ -44,6 +44,7 @@ import type {
   SessionEvent,
   SessionRow,
   TodoView,
+  ToolFileView,
   ToolUsageView,
   TurnTime,
   UsageView,
@@ -164,6 +165,15 @@ export type RetryView = {
  *
  * 主对话摊在 store 顶层，侧边聊天整包挂在 `side` 上 —— 两边用同一个 `reduceConv`。
  */
+/**
+ * 某一轮改过的文件，两种来源分开装着。
+ *
+ * `files` 是文件系统监听看见的（不管谁写的）；`tool_files` 是文件工具自己报上来的
+ * （`write_file` / `edit_file`，含子 agent 的调用）。清单默认合并两者，设置里
+ * 打开「只统计文件工具改过的」之后就只看 `tool_files`。
+ */
+export type TurnChanges = { files: string[]; tool_files: ToolFileView[] };
+
 export type Conv = {
   turns: Turn[];
   streaming: boolean;
@@ -175,12 +185,13 @@ export type Conv = {
   /** 长任务目标（`/goal`）。`null` = 这条对话没有目标。 */
   goal: GoalView | null;
   /**
-   * 每一轮**实际改过**的文件（轮次号 → 相对 cwd 的路径）。
+   * 每一轮**实际改过**的文件（轮次号 → 两种来源）。
    *
-   * 来源是后端的文件系统监听（见 core 的 `changes.rs`），不是解析工具参数。
-   * 历史里那几轮随 `create_session` 带回，实时那几轮走 `files_changed` 事件。
+   * 来源是后端的文件系统监听与工具记录层（见 core 的 `changes.rs`），不是前端
+   * 解析工具参数。历史里那几轮随 `create_session` 带回，实时那几轮走
+   * `files_changed` 事件。
    */
-  changed: Record<number, string[]>;
+  changed: Record<number, TurnChanges>;
   /**
    * 每一轮的**起止时刻**（轮次号 → 时刻），界面在消息旁边显示时间。
    *

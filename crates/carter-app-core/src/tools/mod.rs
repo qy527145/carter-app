@@ -131,6 +131,9 @@ pub struct ToolBuildArgs {
     pub schedules: Arc<crate::schedules::ScheduleStore>,
     /// 工具调用计数。runner 靠它判断「这一轮到底动没动手」（自动继续的空转检测）。
     pub activity: Arc<AtomicU32>,
+    /// 这一轮文件工具改过的路径。记录层在 `write_file` / `edit_file` 成功后往里记；
+    /// 子 agent 的快照也要挂同一份 —— 它们改的文件同样是这条会话的改动。
+    pub tool_edits: Arc<crate::changes::ToolEdits>,
     /// 进行中那一轮的记录。`None` = 没人要看（侧边会话自己就不需要被别人看）。
     pub live: Option<Arc<crate::shell::LiveLog>>,
     /// 这条会话是常驻助理某张工单的执行会话：挂上 `assistant_report`。
@@ -348,6 +351,7 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
         goal_signal,
         schedules,
         activity,
+        tool_edits,
         live,
         assistant,
         assistant_chat,
@@ -507,7 +511,8 @@ pub fn build_tools(args: ToolBuildArgs, settings: &AppSettings) -> ToolRegistry 
             Arc::new(
                 Recorded::new(t.clone(), tool_tx.clone(), seq.clone(), activity.clone())
                     .with_live(live.clone())
-                    .with_running(running.clone()),
+                    .with_running(running.clone())
+                    .with_edits(tool_edits.clone()),
             ) as Arc<dyn Tool>
         })
         .collect();

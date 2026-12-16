@@ -433,10 +433,17 @@ pub enum SessionEvent {
     },
     /// 这一轮**实际**改了哪些文件（相对会话 cwd，`/` 分隔）。
     ///
-    /// 来自轮首挂上、轮末收起的文件系统监听（见 `changes.rs`）—— 不是解析工具
-    /// 参数，所以 `bash`、子进程、MCP 的写入都在里面。轮末发一次，界面汇总进
-    /// 底栏的变更条。
-    FilesChanged { turn: u32, files: Vec<String> },
+    /// `files` 来自轮首挂上、轮末收起的文件系统监听（见 `changes.rs`）—— 不是解析
+    /// 工具参数，所以 `bash`、子进程、MCP 的写入都在里面。`tool_files` 是记录层报
+    /// 上来的 `write_file` / `edit_file` 编辑（**含子 agent 的调用**），界面按它给
+    /// 「写入 / 修改」标签，并在「只统计文件工具改过的」模式下只认这一份。
+    /// 轮末发一次，界面汇总进底栏的变更条。
+    FilesChanged {
+        turn: u32,
+        files: Vec<String>,
+        #[serde(default)]
+        tool_files: Vec<crate::changes::ToolFile>,
+    },
     /// 变更条被清空，从第 `since` 轮起重新统计。
     ChangesCleared { since: u32 },
     /// 上下文占用（输入框旁那个百分比环）。会话就绪、每轮结束、换模型、压缩之后各发一次。

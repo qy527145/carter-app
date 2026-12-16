@@ -232,6 +232,8 @@ pub(super) fn handle_live_command(
         // 清空也要立刻生效：起点就是**正在跑的这一轮**，监听器重建一个 —— 新基线、
         // 空清单，这一轮清空之前动过的文件不再算。
         Command::ClearChanges => {
+            // 已经记下的工具编辑也要一起丢：起点之前的改动不该再回到清单里。
+            ctx.tool_edits.clear();
             if let Err(e) = crate::changes::clear(&ctx.handle.id, changes_turn) {
                 tracing::warn!("清空变更记录失败：{e}");
             }
@@ -464,6 +466,7 @@ pub(super) fn wrap_recorded(
     live: Option<Arc<crate::shell::LiveLog>>,
     running: Option<Arc<crate::tools::control::RunningTools>>,
     activity: Arc<AtomicU32>,
+    edits: Arc<crate::changes::ToolEdits>,
 ) -> carter::tools::ToolRegistry {
     let seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut out = carter::tools::ToolRegistry::empty();
@@ -477,6 +480,7 @@ pub(super) fn wrap_recorded(
             )
             .with_live(live.clone())
             .with_running(running.clone())
+            .with_edits(edits.clone())
             .with_model_call_id(),
         ));
     }

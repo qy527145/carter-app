@@ -412,6 +412,7 @@ impl Runner {
                 goal_signal: self.goal_signal.clone(),
                 schedules: self.ctx.shell.schedules.clone(),
                 activity: self.activity.clone(),
+                tool_edits: self.ctx.tool_edits.clone(),
                 live: self.live(),
                 shells: Some(self.ctx.shells.clone()),
                 session_id: self.ctx.handle.id.clone(),
@@ -464,6 +465,7 @@ impl Runner {
             self.live(),
             Some(self.ctx.running.clone()),
             self.activity.clone(),
+            self.ctx.tool_edits.clone(),
         )
     }
 

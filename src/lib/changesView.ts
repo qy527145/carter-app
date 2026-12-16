@@ -1,26 +1,31 @@
-// 对话底栏「变更 N 个文件」这张清单的纯计算：合并两种来源、按轮次筛、只留哪些。
+// 对话底栏「变更 N 个文件」这张清单的纯计算：合并来源、按轮次筛、只留哪些。
 //
 // 组件在 `components/chat/changes.tsx`，这里不碰 React —— 合并规则值得单独测：
 // 同一个文件同时被 `write_file` 和 `bash` 改过时算一条还是两条、标签算谁，
 // 靠肉眼点界面是试不出来的。
 //
-// ## 两种来源
+// ## 三种来源
 //
-// 1. 文件系统监听（`changedByTurn`，后端 `changes.rs`）是**权威集合** ——
-//    不管谁写的、用什么写的，只要落在工作目录下就能看见；
-// 2. 成功的 `write_file` / `edit_file` 参数补 cwd 之外的写入，并给出更具体的标签。
+// 1. 成功的 `write_file` / `edit_file` 参数（实时那一轮的 `turns`）给出具体标签
+//    与调用次数，补 cwd 之外的写入；
+// 2. 后端按轮报上来的文件工具编辑（`tool_files`）补**子 agent** 的调用 ——
+//    它们不进对话的 `turns`，参数这一路看不见；历史回看也靠它；
+// 3. 文件系统监听（`changedByTurn.files`，后端 `changes.rs`）是**兜底集合** ——
+//    不管谁写的、用什么写的，只要落在工作目录下就能看见。
 //
-// 「只统计文件工具改过的」（设置 `changes_tools_only`）打开时，第 1 种来源整个
-// 不进清单：监听只知道「变了」，说不出是谁改的；工具参数才知道。
+// 「只统计文件工具改过的」（设置 `changes_tools_only`）打开时，第 3 种来源整个
+// 不进清单：监听只知道「变了」，说不出是谁改的；工具那一份才知道。
 
-import type { Item, Turn } from "../store";
+import type { Item, Turn, TurnChanges } from "../store";
+import type { ToolFileView } from "./api/session";
 
 /**
  * 一条「本轮动过这个文件」的记录。
  *
  * `kind` 只影响**来源标签**：`write` / `edit` 来自成功的 `write_file` / `edit_file`
- * 调用，`other` 表示只有文件系统监听看见了（`bash`、python、MCP、子进程…）。
- * 清单默认以监听为准，工具参数补两件事：cwd 之外的写入，以及更具体的标签。
+ * 调用（主对话的参数或后端按轮报上来的编辑，后者含子 agent 的调用），`other`
+ * 表示只有文件系统监听看见了（`bash`、python、MCP、子进程…）。
+ * 清单默认以监听为准，工具那一份补 cwd 之外的写入与更具体的标签。
  */
 export type ChangedFile = { path: string; kind: "write" | "edit" | "other"; count: number };
 
@@ -48,21 +53,25 @@ export function normalizePath(raw: string, cwd: string): string {
 }
 
 /**
- * 合并两种来源，得到这一轮真正动过的文件。
+ * 合并三种来源，得到这一轮真正动过的文件。
  *
- * 1. 成功的 `write_file` / `edit_file` 参数给出具体标签，补 cwd 之外的写入；
- * 2. 文件系统监听补「没被任何工具报过」的那些。
+ * 1. 成功的 `write_file` / `edit_file` 参数给出具体标签与调用次数，补 cwd 之外的写入；
+ * 2. 后端按轮报上来的文件工具编辑（`toolFiles`）补上**子 agent** 的调用 ——
+ *    它们不进对话的 `turns`，参数这一路看不见；
+ * 3. 文件系统监听补「没被任何工具报过」的那些。
  *
- * 同一个文件两边都有时只算一条：计数用工具调用次数，监听不重复累加。
- * `toolsOnly` 打开时只要第 1 种 —— 那些正是「文件工具标记过」的文件。
+ * 同一个文件几条来源都有时只算一行：计数只按工具参数累加，其余两路只补缺席与
+ * 更强的标签。`toolsOnly` 打开时只要前两种 —— 那些正是「文件工具改过」的文件。
  */
 export function changedFiles(
   items: Item[],
   watched: string[],
+  toolFiles: ToolFileView[],
   cwd: string,
   toolsOnly = false,
 ): ChangedFile[] {
   const byPath = new Map<string, ChangedFile>();
+  // 按工具参数记一条：同一次调用可能被参数与后端各报一次，计数只在这里累加。
   const add = (raw: string, kind: ChangedFile["kind"], count: number) => {
     const path = normalizePath(raw, cwd);
     if (!path) return;
@@ -75,6 +84,17 @@ export function changedFiles(
       byPath.set(path, { path, kind, count });
     }
   };
+  // 补一条：已经有这个路径就只升级标签，不再计数。
+  const ensure = (raw: string, kind: ChangedFile["kind"]) => {
+    const path = normalizePath(raw, cwd);
+    if (!path) return;
+    const prev = byPath.get(path);
+    if (prev) {
+      if (KIND_RANK[kind] > KIND_RANK[prev.kind]) prev.kind = kind;
+    } else {
+      byPath.set(path, { path, kind, count: 1 });
+    }
+  };
 
   for (const item of items) {
     if (item.kind !== "tool") continue;
@@ -85,13 +105,13 @@ export function changedFiles(
     if (path) add(path, item.name === "write_file" ? "write" : "edit", 1);
   }
 
+  // 后端报的编辑：主对话那些与上面的参数是同一批（`ensure` 不会重复计数），
+  // 子 agent 那些只有这一份。
+  for (const f of toolFiles) ensure(f.path, f.kind);
+
   // 只要文件工具改过的：监听结果说不出作者，整个不进清单。
-  // 同一个文件若也被工具改过，上面那一轮已经收进来了。
   if (!toolsOnly) {
-    for (const path of watched) {
-      const key = normalizePath(path, cwd);
-      if (key && !byPath.has(key)) byPath.set(key, { path: key, kind: "other", count: 1 });
-    }
+    for (const path of watched) ensure(path, "other");
   }
   return [...byPath.values()];
 }
@@ -102,16 +122,13 @@ export function changedFiles(
  * 不再按轮挂在每条回答末尾：长任务一轮接一轮地改，用户关心的是「到现在为止动过
  * 哪些」，而不是逐条回答往上翻着拼。同一个文件跨轮只算一行，计数累加。
  *
- * 实时那一轮的工具参数在 `turns` 里，监听结果在 `changedByTurn` 里（历史回看时
- * 靠它，事件不回放）。没有轮次号的助手轮（极端竞态）只在从头统计时算进去。
- *
- * 注意子 agent 的调用不在 `turns` 里（它们在 store 的 `agentTools`），所以
- * `toolsOnly` 打开时看不到子 agent 的写入 —— 那是这条清单的已知边界，界面上
- * 的设置项说明里写明了。
+ * 实时那一轮的工具参数在 `turns` 里，监听结果与后端报的文件工具编辑在
+ * `changedByTurn` 里（历史回看时靠它，事件不回放）。没有轮次号的助手轮
+ * （极端竞态）只在从头统计时算进去。
  */
 export function changedSince(
   turns: Turn[],
-  changedByTurn: Record<number, string[]>,
+  changedByTurn: Record<number, TurnChanges>,
   since: number,
   skip: number,
   cwd: string,
@@ -127,6 +144,12 @@ export function changedSince(
     skipped += drop;
     return t.items.slice(drop);
   });
-  const watched = Object.entries(changedByTurn).flatMap(([k, v]) => (counted(Number(k)) ? v : []));
-  return changedFiles(items, watched, cwd, toolsOnly);
+  const watched: string[] = [];
+  const toolFiles: ToolFileView[] = [];
+  for (const [k, v] of Object.entries(changedByTurn)) {
+    if (!counted(Number(k))) continue;
+    watched.push(...v.files);
+    toolFiles.push(...v.tool_files);
+  }
+  return changedFiles(items, watched, toolFiles, cwd, toolsOnly);
 }

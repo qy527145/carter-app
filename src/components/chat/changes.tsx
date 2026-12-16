@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { type ChangedFile, changedSince } from "../../lib/changesView";
 import { useT } from "../../lib/i18n";
 import { clearChanges } from "../../lib/sessionOps";
-import type { Turn } from "../../store";
+import type { Turn, TurnChanges } from "../../store";
 import { FilePreviewModal } from "../FilePreview";
 import { Glyph } from "../toolcards/ToolCard";
 import { IconButton } from "../ui/Button";
@@ -34,7 +34,7 @@ export function ChangesPanel({
 }: {
   sessionId: string | null;
   turns: Turn[];
-  changedByTurn: Record<number, string[]>;
+  changedByTurn: Record<number, TurnChanges>;
   /** 统计起点（轮次号）。点开文件时的 diff 也从这一轮的基线算起。 */
   since: number;
   /** 起点那一轮里清空之前就有的 item 数（见 store 的 `changesSkip`）。 */

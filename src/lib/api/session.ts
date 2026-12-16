@@ -13,11 +13,26 @@ import type {
 // 会话
 // ---------------------------------------------------------------------------
 
+/** 文件工具（`write_file` / `edit_file`）改过的一个文件。 */
+export type ToolFileView = {
+  /** 相对会话 cwd，`/` 分隔；cwd 之外保留原样。 */
+  path: string;
+  /** `write_file` → `write`，`edit_file` → `edit`。 */
+  kind: "write" | "edit";
+};
+
 /** 历史里某一轮实际改过的文件。 */
 export type TurnFiles = {
   turn: number;
-  /** 相对会话 cwd，`/` 分隔。 */
+  /** 相对会话 cwd，`/` 分隔。文件系统监听看见的变更。 */
   files: string[];
+  /**
+   * 文件工具自己报上来的编辑（**含子 agent 的调用**）。
+   *
+   * 与 `files` 不是包含关系：cwd 之外的写入监听看不见但这里有；`bash` 的写入
+   * 监听看得见但这里没有。老会话没有这一项。
+   */
+  tool_files?: ToolFileView[];
 };
 
 /** 历史里某一轮用户**打的原文**（`/命令`、`@文件` 展开之前）。 */

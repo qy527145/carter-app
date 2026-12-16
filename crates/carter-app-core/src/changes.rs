@@ -456,6 +456,159 @@ fn global_gitignore(cwd: &Path) -> Option<ignore::gitignore::Gitignore> {
 }
 
 // ---------------------------------------------------------------------------
+// 文件工具自己报上来的编辑
+// ---------------------------------------------------------------------------
+
+/// `write_file` / `edit_file` 两种写法的强弱。同一路径被两种都碰过时取更强的那个，
+/// 与界面上的「写入 / 修改」标签同一个口径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolEditKind {
+    Edit,
+    Write,
+}
+
+impl ToolEditKind {
+    fn rank(self) -> u8 {
+        match self {
+            Self::Edit => 2,
+            Self::Write => 3,
+        }
+    }
+
+    /// 工具名 → 编辑方式。别的工具不是「文件编辑」，不做标记。
+    pub fn of(name: &str) -> Option<Self> {
+        match name {
+            "write_file" => Some(Self::Write),
+            "edit_file" => Some(Self::Edit),
+            _ => None,
+        }
+    }
+}
+
+/// 一个文件工具真正改过的文件。
+///
+/// 监听只知道「变了」，分不出是谁改的；这一份来自工具调用的参数 —— `write_file`
+/// 与 `edit_file` 成功之后由记录层报上来。**子 agent 的调用也算**：它们同样过记录
+/// 层，只是在事件上带着 `agent_id`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolFile {
+    /// 相对 cwd、`/` 分隔；cwd 之外保留原样（与界面上的清单同一个写法）。
+    pub path: String,
+    pub kind: ToolEditKind,
+}
+
+/// 这一轮里文件工具改过的路径。轮首清空、轮末取走。
+///
+/// 记的不是「事件」而是「到目前为止的结果」：并发工具调用、子 agent 与主对话交错
+/// 落盘时，按到达顺序追加一条条记录对界面没有意义，一个路径一条就够。
+#[derive(Debug)]
+pub struct ToolEdits {
+    cwd: PathBuf,
+    inner: Mutex<BTreeMap<String, ToolEditKind>>,
+}
+
+impl ToolEdits {
+    pub fn new(cwd: &Path) -> Self {
+        Self {
+            cwd: cwd.to_path_buf(),
+            inner: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// 一次**成功**的文件写入。参数是模型原样给的 JSON，只认 `path` / `file_path`。
+    ///
+    /// 调用方负责只报成功的那一次：失败的工具调用没改到磁盘。
+    pub fn note(&self, name: &str, args: &serde_json::Value) {
+        let Some(kind) = ToolEditKind::of(name) else {
+            return;
+        };
+        let Some(raw) = args
+            .get("path")
+            .or_else(|| args.get("file_path"))
+            .and_then(|v| v.as_str())
+        else {
+            return;
+        };
+        let Some(path) = tool_relative(&self.cwd, raw) else {
+            return;
+        };
+        let mut map = match self.inner.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        match map.get(&path) {
+            // 先 `write_file` 再 `edit_file` 仍标「写入」：同一条路径的语义不要来回跳。
+            Some(prev) if prev.rank() >= kind.rank() => {}
+            _ => {
+                map.insert(path, kind);
+            }
+        }
+    }
+
+    /// 取走这一轮的记录（轮末）。之后的写入归下一轮。
+    pub fn drain(&self) -> Vec<ToolFile> {
+        let mut map = match self.inner.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        std::mem::take(&mut *map)
+            .into_iter()
+            .map(|(path, kind)| ToolFile { path, kind })
+            .collect()
+    }
+
+    /// 丢掉已有的记录（轮首、用户点「清空」）。
+    pub fn clear(&self) {
+        match self.inner.lock() {
+            Ok(mut g) => g.clear(),
+            Err(poisoned) => poisoned.into_inner().clear(),
+        }
+    }
+}
+
+/// 工具参数里的路径 → 清单里的写法：cwd 之下相对化（`/` 分隔），之外保留原样。
+///
+/// 与 [`relative`] 的区别：这里**不看**忽略规则、也不看路径是不是目录 —— 工具明确
+/// 写了这个文件，它就是这次改动的答案，哪怕名字看着像产物。
+fn tool_relative(cwd: &Path, raw: &str) -> Option<String> {
+    let mut p = raw.trim().replace('\\', "/");
+    if p.is_empty() {
+        return None;
+    }
+    while let Some(rest) = p.strip_prefix("./") {
+        p = rest.to_string();
+    }
+    for root in root_variants(cwd) {
+        let root = root.to_string_lossy().replace('\\', "/");
+        let root = root.trim_end_matches('/');
+        if root.is_empty() {
+            continue;
+        }
+        let Some(head) = p.get(..root.len()) else {
+            continue;
+        };
+        let hit = if cfg!(windows) {
+            head.eq_ignore_ascii_case(root)
+        } else {
+            head == root
+        };
+        if !hit {
+            continue;
+        }
+        let rest = &p[root.len()..];
+        if !rest.is_empty() && !rest.starts_with('/') {
+            continue;
+        }
+        let rel = rest.trim_start_matches('/');
+        if !rel.is_empty() {
+            return Some(rel.to_string());
+        }
+    }
+    Some(p)
+}
+
+// ---------------------------------------------------------------------------
 // 一轮的变更收集器
 // ---------------------------------------------------------------------------
 
@@ -769,7 +922,14 @@ pub fn revert_file(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnFiles {
     pub turn: u32,
+    /// 文件系统监听看见的变更：不管谁写的、用什么写的，落在 cwd 之下就算。
     pub files: Vec<String>,
+    /// 文件工具自己报上来的编辑（`write_file` / `edit_file`，含子 agent 的调用）。
+    ///
+    /// 与 `files` 不是包含关系：cwd 之外的写入不监听但这里记；`bash` 的写入监听
+    /// 看得见但这里没有。界面的「只统计文件工具改过的」只认这一份。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_files: Vec<ToolFile>,
     /// 轮首的 git 基线。没有基线（非 git）时为空，界面上就不提供 diff 页。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline: Option<String>,
@@ -797,6 +957,8 @@ enum StoredTurn {
     Plain(Vec<String>),
     Full {
         files: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tool_files: Vec<ToolFile>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         baseline: Option<String>,
     },
@@ -808,19 +970,26 @@ impl StoredTurn {
             StoredTurn::Plain(files) => TurnFiles {
                 turn,
                 files,
+                tool_files: Vec::new(),
                 baseline: None,
             },
-            StoredTurn::Full { files, baseline } => TurnFiles {
+            StoredTurn::Full {
+                files,
+                tool_files,
+                baseline,
+            } => TurnFiles {
                 turn,
                 files,
+                tool_files,
                 baseline,
             },
         }
     }
 
-    fn from_parts(files: &[String], baseline: Option<&str>) -> Self {
+    fn from_parts(files: &[String], tool_files: &[ToolFile], baseline: Option<&str>) -> Self {
         StoredTurn::Full {
             files: files.to_vec(),
+            tool_files: tool_files.to_vec(),
             baseline: baseline.map(str::to_string),
         }
     }
@@ -891,23 +1060,25 @@ fn clear_at(path: &Path, since: u32) -> Result<(), String> {
     write_stored(path, &stored)
 }
 
-/// 记下某一轮的变更。空清单不落盘（没有条目就是「没变」）。
+/// 记下某一轮的变更。两种来源都空时不落盘（没有条目就是「没变」）。
 pub fn record(
     session_id: &str,
     turn: u32,
     files: &[String],
+    tool_files: &[ToolFile],
     baseline: Option<&str>,
 ) -> Result<(), String> {
-    if files.is_empty() {
+    if files.is_empty() && tool_files.is_empty() {
         return Ok(());
     }
-    record_to(&file_for(session_id), turn, files, baseline)
+    record_to(&file_for(session_id), turn, files, tool_files, baseline)
 }
 
 fn record_to(
     path: &Path,
     turn: u32,
     files: &[String],
+    tool_files: &[ToolFile],
     baseline: Option<&str>,
 ) -> Result<(), String> {
     let mut stored = match std::fs::read_to_string(path) {
@@ -916,7 +1087,7 @@ fn record_to(
     };
     stored
         .turns
-        .insert(turn, StoredTurn::from_parts(files, baseline));
+        .insert(turn, StoredTurn::from_parts(files, tool_files, baseline));
     write_stored(path, &stored)
 }
 
@@ -1055,6 +1226,62 @@ mod tests {
         );
     }
 
+    /// 文件工具报上来的编辑：路径化成清单的写法，同一路径取更强的标签，
+    /// 取走之后清空。主对话与子 agent 的调用走的是同一个格子，这里不区分。
+    #[test]
+    fn tool_edits_normalize_paths_and_keep_the_stronger_kind() {
+        let dir = tmp_dir("tool-edits");
+        let edits = ToolEdits::new(&dir);
+
+        edits.note("write_file", &serde_json::json!({"path": "a.txt"}));
+        edits.note("edit_file", &serde_json::json!({"path": "./a.txt"}));
+        edits.note(
+            "edit_file",
+            &serde_json::json!({"file_path": dir.join("sub/b.txt").to_string_lossy()}),
+        );
+        // 非文件工具、没有路径、空路径：都不该记。
+        edits.note("bash", &serde_json::json!({"command": "touch c.txt"}));
+        edits.note("write_file", &serde_json::json!({}));
+        edits.note("write_file", &serde_json::json!({"path": "  "}));
+
+        assert_eq!(
+            edits.drain(),
+            vec![
+                ToolFile {
+                    path: "a.txt".into(),
+                    kind: ToolEditKind::Write,
+                },
+                ToolFile {
+                    path: "sub/b.txt".into(),
+                    kind: ToolEditKind::Edit,
+                },
+            ]
+        );
+
+        // 取走之后是空的；清空也立即生效。
+        assert!(edits.drain().is_empty());
+        edits.note("write_file", &serde_json::json!({"path": "a.txt"}));
+        edits.clear();
+        assert!(edits.drain().is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// cwd 之外的写入监听看不见，但工具自己报了 —— 原样留着，界面照常列出来。
+    #[test]
+    fn tool_edits_keep_paths_outside_the_cwd_as_written() {
+        let dir = tmp_dir("tool-edits-outside");
+        let edits = ToolEdits::new(&dir);
+        let outside = dir.parent().unwrap().join("outside.txt");
+        edits.note(
+            "write_file",
+            &serde_json::json!({"path": outside.to_string_lossy()}),
+        );
+        let got = edits.drain();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].path, outside.to_string_lossy().replace('\\', "/"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// 目录本身不出现在清单里（里面的文件会各自出现）。
     #[test]
     fn directories_are_not_listed() {
@@ -1118,10 +1345,11 @@ mod tests {
             &path,
             2,
             &["b.txt".to_string(), "a.txt".to_string()],
+            &[],
             Some("deadbeef"),
         )
         .unwrap();
-        record_to(&path, 5, &["c.txt".to_string()], None).unwrap();
+        record_to(&path, 5, &["c.txt".to_string()], &[], None).unwrap();
         // 临时文件不能留在原地。
         assert!(!path.with_extension("json.tmp").exists());
 
@@ -1132,11 +1360,13 @@ mod tests {
                 TurnFiles {
                     turn: 2,
                     files: vec!["b.txt".into(), "a.txt".into()],
+                    tool_files: Vec::new(),
                     baseline: Some("deadbeef".into()),
                 },
                 TurnFiles {
                     turn: 5,
                     files: vec!["c.txt".into()],
+                    tool_files: Vec::new(),
                     baseline: None,
                 },
             ]
@@ -1149,6 +1379,7 @@ mod tests {
             vec![TurnFiles {
                 turn: 1,
                 files: vec!["old.txt".into()],
+                tool_files: Vec::new(),
                 baseline: None,
             }]
         );
@@ -1167,9 +1398,9 @@ mod tests {
     fn retracting_a_turn_drops_it_and_everything_after() {
         let dir = tmp_dir("retract");
         let path = dir.join("s.json");
-        record_to(&path, 1, &["a.txt".to_string()], None).unwrap();
-        record_to(&path, 2, &["b.txt".to_string()], None).unwrap();
-        record_to(&path, 3, &["c.txt".to_string()], None).unwrap();
+        record_to(&path, 1, &["a.txt".to_string()], &[], None).unwrap();
+        record_to(&path, 2, &["b.txt".to_string()], &[], None).unwrap();
+        record_to(&path, 3, &["c.txt".to_string()], &[], None).unwrap();
 
         retract_from(&path, 2).unwrap();
         let turns: Vec<u32> = load_from(&path).iter().map(|t| t.turn).collect();
@@ -1185,8 +1416,8 @@ mod tests {
     fn clearing_moves_the_start_and_retract_pulls_it_back() {
         let dir = tmp_dir("clear");
         let path = dir.join("s.json");
-        record_to(&path, 1, &["a.txt".to_string()], None).unwrap();
-        record_to(&path, 2, &["b.txt".to_string()], None).unwrap();
+        record_to(&path, 1, &["a.txt".to_string()], &[], None).unwrap();
+        record_to(&path, 2, &["b.txt".to_string()], &[], None).unwrap();
 
         clear_at(&path, 2).unwrap();
         assert_eq!(since_from(&path), 2);
@@ -1194,7 +1425,7 @@ mod tests {
         assert_eq!(turns, vec![2]);
 
         // 新记录不会动起点。
-        record_to(&path, 3, &["c.txt".to_string()], None).unwrap();
+        record_to(&path, 3, &["c.txt".to_string()], &[], None).unwrap();
         assert_eq!(since_from(&path), 2);
 
         // 重试第 1 轮：之后的全退掉，起点也退到 1，重跑出来的轮次要算进去。
@@ -1380,6 +1611,7 @@ mod tests {
                 "sess-diff",
                 7,
                 &["a.txt".to_string(), "b.txt".to_string()],
+                &[],
                 Some(&baseline),
             )
             .unwrap();
@@ -1387,7 +1619,7 @@ mod tests {
             let tracked = diff_for("sess-diff", 7, &repo, "a.txt");
             let untracked = diff_for("sess-diff", 7, &repo, "b.txt");
             // 没有基线的那一轮（非 git 目录）明说原因，而不是假装没改。
-            record("sess-diff", 8, &["c.txt".to_string()], None).unwrap();
+            record("sess-diff", 8, &["c.txt".to_string()], &[], None).unwrap();
             // 两个基线不同的轮次共用一个会话文件 —— 第 7 轮的记录不能被覆盖。
             let no_base = diff_for("sess-diff", 8, &repo, "c.txt");
 
@@ -1461,6 +1693,7 @@ mod tests {
                 "sess-revert",
                 3,
                 &["a.txt".to_string(), "b.txt".to_string()],
+                &[],
                 Some(&baseline),
             )
             .unwrap();
