@@ -16,34 +16,88 @@
 //! 向别的应用投递合成事件需要「辅助功能」权限。没有权限时事件会被系统静默丢掉 ——
 //! 静默失败是最难排查的一种，所以每个动作前都先查一次，明确报 `PERMISSION_DENIED`。
 
-use objc2_core_foundation::CGPoint;
+use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton,
-    CGScrollEventUnit,
+    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
+    CGEventType, CGMouseButton, CGScrollEventUnit,
 };
 
 use super::ax;
 use crate::types::{CuaError, CuaResult, ErrorCode, Point};
 
-fn post(event: &CGEvent) {
-    CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event));
+/// 事件投递目标。这是「后台操作」与「接管输入」之间的唯一开关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// 全局事件流（HID tap）。指针真的挪过去，落在哪个窗口上就算哪个窗口 ——
+    /// 用户正在别处操作时会被直接打断。
+    System,
+    /// 直接投进目标进程的事件队列，不进全局流。
+    ///
+    /// 三条推论：硬件光标不动、用户在别处敲的字不受影响、前台应用不切换。
+    /// 代价是**没有任何回执** —— 投递成功不等于动作生效：窗口不是 key window 时，
+    /// 多数 AppKit 应用会把后台送来的鼠标点击直接丢掉，所以这里只报 `dispatched`。
+    Pid(i32),
+}
+
+thread_local! {
+    /// 私有事件源。
+    ///
+    /// 传 `None` 时事件继承 combined session state：用户物理按住 Shift 时，agent
+    /// 敲的字会被 Shift 掉；按住 ⌘ 时，agent 的点击会变成 ⌘-click。私有源让合成
+    /// 事件的修饰键状态只来自我们自己，物理键盘按成什么样都不影响。
+    ///
+    /// 放线程局部而不是 `static`：`CGEventSource` 不是 `Sync`，进不了全局静态。
+    /// 顺带也保证了它在整个线程存活期间都在 —— 事件的内部引用不会悬空。
+    static SOURCE: Option<CFRetained<CGEventSource>> =
+        CGEventSource::new(CGEventSourceStateID::Private);
+}
+
+fn post(event: &CGEvent, target: Target) {
+    match target {
+        Target::System => CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event)),
+        Target::Pid(pid) => CGEvent::post_to_pid(pid, Some(event)),
+    }
+}
+
+/// 把事件标记成「发生在某个窗口上」。
+///
+/// 后台投递时，目标应用靠这两个字段决定把事件路由给哪一层视图；不填的话事件
+/// 会落到 app 自己身上，子视图的命中测试经常对不上。系统投递本来就带着真实的
+/// 光标位置，不需要也不应该覆盖。
+fn tag_window(event: &CGEvent, target: Target, window: Option<u32>) {
+    if !matches!(target, Target::Pid(_)) {
+        return;
+    }
+    let Some(id) = window else { return };
+    for field in [
+        CGEventField::MouseEventWindowUnderMousePointer,
+        CGEventField::MouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+    ] {
+        CGEvent::set_integer_value_field(Some(event), field, i64::from(id));
+    }
 }
 
 fn mouse_event(
     kind: CGEventType,
     point: Point,
     button: CGMouseButton,
-) -> CuaResult<objc2_core_foundation::CFRetained<CGEvent>> {
+    target: Target,
+    window: Option<u32>,
+) -> CuaResult<CFRetained<CGEvent>> {
     let location = CGPoint {
         x: f64::from(point.x),
         y: f64::from(point.y),
     };
-    CGEvent::new_mouse_event(None, kind, location, button).ok_or_else(|| {
-        CuaError::new(
-            ErrorCode::Native,
-            "CGEventCreateMouseEvent 返回空 —— 输入事件被系统拒绝",
-        )
-    })
+    let event = SOURCE
+        .with(|source| CGEvent::new_mouse_event(source.as_deref(), kind, location, button))
+        .ok_or_else(|| {
+            CuaError::new(
+                ErrorCode::Native,
+                "CGEventCreateMouseEvent 返回空 —— 输入事件被系统拒绝",
+            )
+        })?;
+    tag_window(&event, target, window);
+    Ok(event)
 }
 
 fn ensure_input_allowed() -> CuaResult<()> {
@@ -57,10 +111,19 @@ fn ensure_input_allowed() -> CuaResult<()> {
     }
 }
 
-/// 指针移到指定位置。先发一次移动事件，再发按下 —— 部分应用只认「移动过」的点击。
-pub fn move_mouse(point: Point) -> CuaResult<()> {
-    let event = mouse_event(CGEventType::MouseMoved, point, CGMouseButton::Left)?;
-    post(&event);
+/// 指针移到指定位置。
+///
+/// `System` 是真的把光标挪过去；`Pid` 只给目标应用发一条 `MouseMoved`，用来更新
+/// 它内部的 hover / tracking area —— 系统光标一动不动，用户看不出有人在动鼠标。
+pub fn move_mouse(point: Point, target: Target, window: Option<u32>) -> CuaResult<()> {
+    let event = mouse_event(
+        CGEventType::MouseMoved,
+        point,
+        CGMouseButton::Left,
+        target,
+        window,
+    )?;
+    post(&event, target);
     Ok(())
 }
 
@@ -89,36 +152,50 @@ fn button_types(button: &str) -> CuaResult<(CGEventType, CGEventType, CGMouseBut
 
 /// 在指定位置点击。`count` > 1 时连续点，靠 `MouseEventClickState` 让系统
 /// 认出是双击 / 三击，而不是三次独立单击。
-pub fn click(point: Point, button: &str, count: u32) -> CuaResult<()> {
+pub fn click(
+    point: Point,
+    button: &str,
+    count: u32,
+    target: Target,
+    window: Option<u32>,
+) -> CuaResult<()> {
     ensure_input_allowed()?;
     let (down, up, cg_button) = button_types(button)?;
-    move_mouse(point)?;
+    // 先发一次移动：部分应用只认「移动过」的点击。后台模式下这一条并不挪光标，
+    // 它负责唤醒目标窗口的 tracking area。
+    move_mouse(point, target, window)?;
     for i in 1..=count.max(1) {
-        let down_event = mouse_event(down, point, cg_button)?;
+        let down_event = mouse_event(down, point, cg_button, target, window)?;
         CGEvent::set_integer_value_field(
             Some(&down_event),
             CGEventField::MouseEventClickState,
             i64::from(i),
         );
-        post(&down_event);
+        post(&down_event, target);
 
-        let up_event = mouse_event(up, point, cg_button)?;
+        let up_event = mouse_event(up, point, cg_button, target, window)?;
         CGEvent::set_integer_value_field(
             Some(&up_event),
             CGEventField::MouseEventClickState,
             i64::from(i),
         );
-        post(&up_event);
+        post(&up_event, target);
     }
     Ok(())
 }
 
 /// 按住左键从一点拖到另一点。分几步走：一次性跳过去，很多控件认不出是拖拽。
-pub fn drag(from: Point, to: Point) -> CuaResult<()> {
+pub fn drag(from: Point, to: Point, target: Target, window: Option<u32>) -> CuaResult<()> {
     ensure_input_allowed()?;
-    move_mouse(from)?;
-    let down = mouse_event(CGEventType::LeftMouseDown, from, CGMouseButton::Left)?;
-    post(&down);
+    move_mouse(from, target, window)?;
+    let down = mouse_event(
+        CGEventType::LeftMouseDown,
+        from,
+        CGMouseButton::Left,
+        target,
+        window,
+    )?;
+    post(&down, target);
     for i in 1..=8 {
         let interpolated = Point {
             x: from.x + (to.x - from.x) * i / 8,
@@ -128,28 +205,50 @@ pub fn drag(from: Point, to: Point) -> CuaResult<()> {
             CGEventType::LeftMouseDragged,
             interpolated,
             CGMouseButton::Left,
+            target,
+            window,
         )?;
-        post(&moved);
+        post(&moved, target);
     }
-    let up = mouse_event(CGEventType::LeftMouseUp, to, CGMouseButton::Left)?;
-    post(&up);
+    let up = mouse_event(
+        CGEventType::LeftMouseUp,
+        to,
+        CGMouseButton::Left,
+        target,
+        window,
+    )?;
+    post(&up, target);
     Ok(())
 }
 
 /// 在指定位置滚动。`delta` 正数向下（与 Windows 驱动的口径一致）。
-pub fn scroll(point: Point, delta: i32) -> CuaResult<()> {
+pub fn scroll(point: Point, delta: i32, target: Target, window: Option<u32>) -> CuaResult<()> {
     ensure_input_allowed()?;
-    move_mouse(point)?;
+    move_mouse(point, target, window)?;
     // CGEvent 的 wheel1 正数是向上滚，这里取反。
-    let event = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Line, 1, -delta, 0, 0)
+    let event = SOURCE
+        .with(|source| {
+            CGEvent::new_scroll_wheel_event2(
+                source.as_deref(),
+                CGScrollEventUnit::Line,
+                1,
+                -delta,
+                0,
+                0,
+            )
+        })
         .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateScrollWheelEvent 失败"))?;
-    post(&event);
+    tag_window(&event, target, window);
+    post(&event, target);
     Ok(())
 }
 
 /// 输入一段字面文字。整段放进一个事件：UTF-16 码元一起给，emoji 不会被拆坏，
 /// 中文也绕过输入法直接落成字符（模型要的正是「字面文字」）。
-pub fn type_text(text: &str) -> CuaResult<()> {
+///
+/// `Pid` 目标只在少数应用上有效：标准 AppKit 的文本输入路径要求应用是 active、
+/// 窗口是 key window。真要往后台的输入框里写字，用 `set_value`（AX）而不是这里。
+pub fn type_text(text: &str, target: Target) -> CuaResult<()> {
     ensure_input_allowed()?;
     let utf16: Vec<u16> = text.encode_utf16().collect();
     if utf16.is_empty() {
@@ -159,21 +258,23 @@ pub fn type_text(text: &str) -> CuaResult<()> {
         return Err(CuaError::invalid_args("文本过长"));
     }
 
-    let down = CGEvent::new_keyboard_event(None, 0, true)
+    let down = SOURCE
+        .with(|source| CGEvent::new_keyboard_event(source.as_deref(), 0, true))
         .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateKeyboardEvent 失败"))?;
     unsafe {
         CGEvent::keyboard_set_unicode_string(Some(&down), utf16.len() as u64, utf16.as_ptr())
     };
-    post(&down);
+    post(&down, target);
 
-    let up = CGEvent::new_keyboard_event(None, 0, false)
+    let up = SOURCE
+        .with(|source| CGEvent::new_keyboard_event(source.as_deref(), 0, false))
         .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateKeyboardEvent 失败"))?;
-    post(&up);
+    post(&up, target);
     Ok(())
 }
 
 /// 按一次键，可带修饰键。
-pub fn press_key(key: &str, modifiers: &[&str]) -> CuaResult<()> {
+pub fn press_key(key: &str, modifiers: &[&str], target: Target) -> CuaResult<()> {
     ensure_input_allowed()?;
     let code = keycode(key)?;
     let mut flags = CGEventFlags::empty();
@@ -189,15 +290,17 @@ pub fn press_key(key: &str, modifiers: &[&str]) -> CuaResult<()> {
         };
     }
 
-    let down = CGEvent::new_keyboard_event(None, code, true)
+    let down = SOURCE
+        .with(|source| CGEvent::new_keyboard_event(source.as_deref(), code, true))
         .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateKeyboardEvent 失败"))?;
     CGEvent::set_flags(Some(&down), flags);
-    post(&down);
+    post(&down, target);
 
-    let up = CGEvent::new_keyboard_event(None, code, false)
+    let up = SOURCE
+        .with(|source| CGEvent::new_keyboard_event(source.as_deref(), code, false))
         .ok_or_else(|| CuaError::new(ErrorCode::Native, "CGEventCreateKeyboardEvent 失败"))?;
     CGEvent::set_flags(Some(&up), flags);
-    post(&up);
+    post(&up, target);
     Ok(())
 }
 

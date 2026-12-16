@@ -35,6 +35,7 @@ impl FakeDriver {
                 .map(|s| (*s).to_string())
                 .collect(),
                 app_level_accessibility: true,
+                background_pointer: true,
                 background_input: true,
                 system_input: true,
                 screenshots: true,

@@ -83,6 +83,8 @@ impl WindowsDriver {
                 platform: Platform::Windows,
                 methods: METHODS.iter().map(|s| (*s).to_string()).collect(),
                 app_level_accessibility: true,
+                // SendInput 会真的挪光标：这一版没有后台指针投递。
+                background_pointer: false,
                 // SendInput 会真的挪光标：这一版没有后台输入。
                 background_input: false,
                 system_input: true,

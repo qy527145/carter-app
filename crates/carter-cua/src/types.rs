@@ -123,6 +123,11 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
     let app = json!({ "type": "string", "description": "应用 id，来自 list_apps" });
     let x = json!({ "type": "integer", "description": "窗口内绝对像素 X" });
     let y = json!({ "type": "integer", "description": "窗口内绝对像素 Y" });
+    let mode = json!({
+        "type": "string",
+        "enum": ["background", "system"],
+        "description": "background（指针默认）：不移动系统光标、不切换前台应用；system：接管真实鼠标键盘，会抢走用户的输入"
+    });
 
     Some(match action {
         "list_apps" => json!({ "type": "object", "properties": {}, "additionalProperties": false }),
@@ -180,20 +185,23 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
                 "y": y,
                 "button": { "type": "string", "enum": ["left", "right", "middle"] },
                 "count": { "type": "integer", "minimum": 1, "maximum": 3 },
-                "relative": { "type": "boolean", "description": "true 时 x/y 取 0-999 的相对值" }
+                "relative": { "type": "boolean", "description": "true 时 x/y 取 0-999 的相对值" },
+                "mode": mode
             },
             "required": ["app", "x", "y"],
             "additionalProperties": false
         }),
         "move_mouse" => json!({
             "type": "object",
-            "properties": { "app": app, "x": x, "y": y, "relative": { "type": "boolean" } },
+            "properties": { "app": app, "x": x, "y": y, "relative": { "type": "boolean" }, "mode": mode },
             "required": ["app", "x", "y"],
             "additionalProperties": false
         }),
         "drag" => json!({
             "type": "object",
-            "properties": { "app": app, "from_x": x, "from_y": y, "to_x": x, "to_y": y },
+            "properties": {
+                "app": app, "from_x": x, "from_y": y, "to_x": x, "to_y": y, "mode": mode
+            },
             "required": ["app", "from_x", "from_y", "to_x", "to_y"],
             "additionalProperties": false
         }),
@@ -203,14 +211,15 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
                 "app": app,
                 "x": x,
                 "y": y,
-                "delta": { "type": "integer", "description": "正数向下" }
+                "delta": { "type": "integer", "description": "正数向下" },
+                "mode": mode
             },
             "required": ["app", "x", "y", "delta"],
             "additionalProperties": false
         }),
         "type_text" => json!({
             "type": "object",
-            "properties": { "app": app, "text": { "type": "string" } },
+            "properties": { "app": app, "text": { "type": "string" }, "mode": mode },
             "required": ["app", "text"],
             "additionalProperties": false
         }),
@@ -219,14 +228,41 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
             "properties": {
                 "app": app,
                 "key": { "type": "string", "description": "键名，如 Enter / Tab / A / F5" },
-                "modifiers": { "type": "array", "items": { "type": "string", "enum": ["ctrl", "alt", "shift", "meta"] } }
+                "modifiers": { "type": "array", "items": { "type": "string", "enum": ["ctrl", "alt", "shift", "meta"] } },
+                "mode": mode
             },
             "required": ["app", "key"],
             "additionalProperties": false
         }),
         "invoke" => json!({
             "type": "object",
-            "properties": { "app": app, "element": { "type": "string", "description": "来自 get_tree 的元素 id" } },
+            "properties": {
+                "app": app,
+                "element": { "type": "string", "description": "来自 get_tree 的元素 id" },
+                "action": {
+                    "type": "string",
+                    "enum": ["press", "confirm", "cancel", "show_menu", "increment", "decrement", "pick"],
+                    "description": "要触发的无障碍动作，默认 press"
+                }
+            },
+            "required": ["app", "element"],
+            "additionalProperties": false
+        }),
+        "focus" => json!({
+            "type": "object",
+            "properties": {
+                "app": app,
+                "element": { "type": "string", "description": "来自 get_tree 的元素 id" }
+            },
+            "required": ["app", "element"],
+            "additionalProperties": false
+        }),
+        "scroll_into_view" => json!({
+            "type": "object",
+            "properties": {
+                "app": app,
+                "element": { "type": "string", "description": "来自 get_tree 的元素 id" }
+            },
             "required": ["app", "element"],
             "additionalProperties": false
         }),
@@ -326,8 +362,16 @@ pub struct Capabilities {
     pub methods: Vec<String>,
     /// 能不能读到应用级无障碍树（否则只能靠截图 + 坐标）。
     pub app_level_accessibility: bool,
+    /// 指针动作（`click` / `drag` / `scroll` / `move_mouse`）能不能在**不移动系统
+    /// 光标、不改焦点的前提下**投递。true 时这几个动作默认走后台，`mode: "system"`
+    /// 才真的接管鼠标。
+    pub background_pointer: bool,
     /// 能不能在**不改焦点**的前提下点击/输入。false 时所有指针与键盘操作都是
     /// L1（系统输入），界面上要按这个提示用户。
+    ///
+    /// 与 [`Self::background_pointer`] 分开，是因为两者在 macOS 上真的不一样：
+    /// 指针可以完全不惊动用户地投递，键盘在标准 AppKit 应用里却要求窗口是 key
+    /// window —— 合成一个「键盘也能后台」的能力位只会让模型以为它打进去了。
     pub background_input: bool,
     /// 能不能请求真正的系统鼠标键盘。false 时 `use_system_input` 一律拒绝。
     pub system_input: bool,
@@ -345,6 +389,7 @@ impl Capabilities {
             platform,
             methods: Vec::new(),
             app_level_accessibility: false,
+            background_pointer: false,
             background_input: false,
             system_input: false,
             screenshots: false,

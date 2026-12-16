@@ -70,7 +70,7 @@ pub const ACTION_CATALOG: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "click",
-        description: "在窗口坐标上点击。",
+        description: "在窗口坐标上点击。默认后台投递：不移动系统光标、不切换前台应用。",
         disruption: Disruption::SystemInput,
         app_scoped: true,
     },
@@ -113,6 +113,18 @@ pub const ACTION_CATALOG: &[ActionSpec] = &[
     ActionSpec {
         name: "set_value",
         description: "直接写元素的 Value，不模拟键盘。",
+        disruption: Disruption::Background,
+        app_scoped: true,
+    },
+    ActionSpec {
+        name: "focus",
+        description: "把输入焦点设到元素上。不激活应用、不动指针。",
+        disruption: Disruption::Background,
+        app_scoped: true,
+    },
+    ActionSpec {
+        name: "scroll_into_view",
+        description: "把元素滚进可见区域。不用指针滚动。",
         disruption: Disruption::Background,
         app_scoped: true,
     },

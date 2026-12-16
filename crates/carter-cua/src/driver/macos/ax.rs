@@ -393,18 +393,85 @@ pub fn tree(pid: i32, max_elements: usize, max_depth: u32) -> CuaResult<Value> {
     }))
 }
 
-/// 触发元素默认动作（`AXPress`）。**不移动指针。**
-pub fn invoke(pid: i32, index: usize, max_elements: usize, max_depth: u32) -> CuaResult<Value> {
+/// 元素支持的 AX 动作名白名单。
+///
+/// 模型只传短名，真正的 `AX<Something>` 字符串在这里定死 —— 让模型自由拼一个
+/// 动作名只是给了它一条把错误拼写变成「元素不支持」的路。
+fn ax_action(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "" | "press" => "AXPress",
+        "confirm" => "AXConfirm",
+        "cancel" => "AXCancel",
+        "show_menu" => "AXShowMenu",
+        "increment" => "AXIncrement",
+        "decrement" => "AXDecrement",
+        "pick" => "AXPick",
+        _ => return None,
+    })
+}
+
+/// 触发元素上的一个动作（默认 `AXPress`）。**不移动指针、不改变焦点。**
+pub fn invoke(
+    pid: i32,
+    index: usize,
+    action: &str,
+    max_elements: usize,
+    max_depth: u32,
+) -> CuaResult<Value> {
+    ensure_trusted()?;
+    let named = ax_action(action)
+        .ok_or_else(|| CuaError::invalid_args(format!("不认识的元素动作 `{action}`")))?;
+    let element = element_at(pid, index, max_elements, max_depth)?;
+    let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key(named)) };
+    match code {
+        0 => Ok(json!({ "dispatched": true, "action": named })),
+        AX_ERROR_ACTION_UNSUPPORTED => Err(CuaError::new(
+            ErrorCode::Native,
+            format!(
+                "元素 {index} 不支持 {named}（可能不是按钮，或该动作不适用于它）—— 改用 click，或换一个元素"
+            ),
+        )),
+        other => Err(ax_error(other, named)),
+    }
+}
+
+/// 把输入焦点设到元素上。
+///
+/// 这一步**不激活应用、不靠近窗口、不移动指针** —— 只是告诉目标应用「下次键盘
+/// 输入给这个控件」。它通常和 `set_value` 二选一：能写 `AXValue` 就不必先要焦点。
+pub fn focus(pid: i32, index: usize, max_elements: usize, max_depth: u32) -> CuaResult<Value> {
     ensure_trusted()?;
     let element = element_at(pid, index, max_elements, max_depth)?;
-    let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key("AXPress")) };
+    let yes = CFBoolean::new(true);
+    let value = std::ptr::from_ref(yes).cast::<c_void>();
+    let code = unsafe { AXUIElementSetAttributeValue(element.as_ptr(), key("AXFocused"), value) };
+    match code {
+        0 => Ok(json!({ "dispatched": true, "focused": index })),
+        AX_ERROR_ATTRIBUTE_UNSUPPORTED => Err(CuaError::new(
+            ErrorCode::Native,
+            format!("元素 {index} 不接受焦点（可能不是可聚焦控件）—— 改用 click"),
+        )),
+        other => Err(ax_error(other, "AXFocused")),
+    }
+}
+
+/// 把元素滚进可见区域（`AXScrollToVisible`）。元素在列表下方时的无指针做法。
+pub fn scroll_into_view(
+    pid: i32,
+    index: usize,
+    max_elements: usize,
+    max_depth: u32,
+) -> CuaResult<Value> {
+    ensure_trusted()?;
+    let element = element_at(pid, index, max_elements, max_depth)?;
+    let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key("AXScrollToVisible")) };
     match code {
         0 => Ok(json!({ "dispatched": true })),
         AX_ERROR_ACTION_UNSUPPORTED => Err(CuaError::new(
             ErrorCode::Native,
-            format!("元素 {index} 不支持按下（可能不是按钮）—— 改用 click"),
+            format!("元素 {index} 不支持滚动到可见 —— 改用 scroll"),
         )),
-        other => Err(ax_error(other, "AXPress")),
+        other => Err(ax_error(other, "AXScrollToVisible")),
     }
 }
 
@@ -510,5 +577,36 @@ mod tests {
         assert_eq!(state.kind, "accessibility");
         assert_eq!(state.name, "辅助功能");
         assert!(!state.hint.is_empty());
+    }
+
+    #[test]
+    fn ax_action_whitelist_accepts_short_names_only() {
+        assert_eq!(ax_action("press"), Some("AXPress"));
+        assert_eq!(ax_action(""), Some("AXPress"));
+        assert_eq!(ax_action("confirm"), Some("AXConfirm"));
+        assert_eq!(ax_action("show_menu"), Some("AXShowMenu"));
+        assert_eq!(ax_action("decrement"), Some("AXDecrement"));
+        // 已经带 AX 前缀的、或者干脆不认识的，一律拒绝 —— 让模型自己拼
+        // 动作名只会把拼写错误变成一条「元素不支持」的假报错。
+        assert_eq!(ax_action("AXPress"), None);
+        assert_eq!(ax_action("terminate"), None);
+    }
+
+    #[test]
+    fn schema_enum_matches_the_action_whitelist() {
+        let schema = crate::types::action_schema("invoke").expect("invoke");
+        let names: Vec<&str> = schema["properties"]["action"]["enum"]
+            .as_array()
+            .expect("invoke 要有 action 参数")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(!names.is_empty());
+        for name in names {
+            assert!(
+                ax_action(name).is_some(),
+                "schema 里列的 `{name}` 没有对应的 AX 动作"
+            );
+        }
     }
 }

@@ -14,6 +14,11 @@ export type CuaStatus = {
   /** 支持的动作名。 */
   methods: string[];
   app_level_accessibility: boolean;
+  /**
+   * 指针动作能不能在不动系统光标、不改焦点的前提下投递。
+   * macOS 上是 true（`CGEventPostToPid`），用户可以完全无感地让 agent 点东西。
+   */
+  background_pointer: boolean;
   system_input: boolean;
   /**
    * 系统级权限（macOS 的辅助功能 / 屏幕录制）。Windows 上是空表。

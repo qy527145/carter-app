@@ -40,6 +40,7 @@ use crate::types::{
     ActionSpec, Capabilities, CuaError, CuaResult, ErrorCode, PermissionState, Platform, Point,
     Rect, action_schema,
 };
+use input::Target;
 
 /// 这一版支持的动作。与 Windows 驱动保持同一张表 —— 上层按名字分发，
 /// 平台差异藏在实现里，而不是让模型记两套动作名。
@@ -59,6 +60,8 @@ const METHODS: &[&str] = &[
     "get_tree",
     "invoke",
     "set_value",
+    "focus",
+    "scroll_into_view",
     "release_inputs",
 ];
 
@@ -76,8 +79,11 @@ impl MacosDriver {
                 platform: Platform::Macos,
                 methods: METHODS.iter().map(|s| (*s).to_string()).collect(),
                 app_level_accessibility: true,
-                // 指针与键盘走 CGEvent，会真的接管用户的鼠标键盘；
-                // `invoke` / `set_value` 虽然是后台的，但不足以把整张表标成 true。
+                // 指针与键盘默认走 `CGEventPostToPid`：事件直接进目标进程，
+                // 光标不动、焦点不变、用户在别处打字不受影响。
+                background_pointer: true,
+                // 键盘仍然默认走系统流 —— 往后台窗口发键在标准 AppKit 应用里
+                // 基本不生效，硬说成后台只会让模型以为它打进去了。
                 background_input: false,
                 system_input: true,
                 screenshots: true,
@@ -220,8 +226,12 @@ impl CuaDriver for MacosDriver {
                 let app = app_arg(&args)?.to_string();
                 let pid = pid_from(&app)?;
                 let index = element_index(&args)?;
+                let action = args
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("press");
                 let (max_elements, max_depth) = self.traversal_for(&app);
-                ax::invoke(pid, index, max_elements, max_depth)
+                ax::invoke(pid, index, action, max_elements, max_depth)
             }
             "set_value" => {
                 let app = app_arg(&args)?.to_string();
@@ -233,6 +243,20 @@ impl CuaDriver for MacosDriver {
                     .ok_or_else(|| CuaError::invalid_args("缺少 value"))?;
                 let (max_elements, max_depth) = self.traversal_for(&app);
                 ax::set_value(pid, index, value, max_elements, max_depth)
+            }
+            "focus" => {
+                let app = app_arg(&args)?.to_string();
+                let pid = pid_from(&app)?;
+                let index = element_index(&args)?;
+                let (max_elements, max_depth) = self.traversal_for(&app);
+                ax::focus(pid, index, max_elements, max_depth)
+            }
+            "scroll_into_view" => {
+                let app = app_arg(&args)?.to_string();
+                let pid = pid_from(&app)?;
+                let index = element_index(&args)?;
+                let (max_elements, max_depth) = self.traversal_for(&app);
+                ax::scroll_into_view(pid, index, max_elements, max_depth)
             }
             "activate" => {
                 let pid = pid_from(app_arg(&args)?)?;
@@ -247,25 +271,38 @@ impl CuaDriver for MacosDriver {
             }
             "click" => {
                 let pid = pid_from(app_arg(&args)?)?;
-                let point = point_arg(pid, &args)?;
+                let (point, window) = aim(pid, &args)?;
+                let target = target_arg(&args, pid, Target::Pid(pid))?;
                 let count = args
                     .get("count")
                     .and_then(Value::as_u64)
                     .unwrap_or(1)
                     .clamp(1, 3) as u32;
                 let button = args.get("button").and_then(Value::as_str).unwrap_or("left");
-                input::click(point, button, count)?;
-                Ok(json!({ "dispatched": true, "x": point.x, "y": point.y }))
+                input::click(point, button, count, target, Some(window))?;
+                Ok(json!({
+                    "dispatched": true,
+                    "x": point.x,
+                    "y": point.y,
+                    "mode": mode_name(target),
+                }))
             }
             "move_mouse" => {
                 let pid = pid_from(app_arg(&args)?)?;
-                let point = point_arg(pid, &args)?;
-                input::move_mouse(point)?;
-                Ok(json!({ "dispatched": true, "x": point.x, "y": point.y }))
+                let (point, window) = aim(pid, &args)?;
+                let target = target_arg(&args, pid, Target::Pid(pid))?;
+                input::move_mouse(point, target, Some(window))?;
+                Ok(json!({
+                    "dispatched": true,
+                    "x": point.x,
+                    "y": point.y,
+                    "mode": mode_name(target),
+                }))
             }
             "drag" => {
                 let pid = pid_from(app_arg(&args)?)?;
-                let rect = main_window(&windows_for_pid(pid))?.rect;
+                let window = main_window(&windows_for_pid(pid))?;
+                let rect = window.rect;
                 let from = absolute(
                     rect,
                     rect.clamp(Point {
@@ -280,14 +317,16 @@ impl CuaDriver for MacosDriver {
                         y: int_arg(&args, "to_y")?,
                     }),
                 );
-                input::drag(from, to)?;
-                Ok(json!({ "dispatched": true }))
+                let target = target_arg(&args, pid, Target::Pid(pid))?;
+                input::drag(from, to, target, Some(window.id))?;
+                Ok(json!({ "dispatched": true, "mode": mode_name(target) }))
             }
             "scroll" => {
                 let pid = pid_from(app_arg(&args)?)?;
-                let point = point_arg(pid, &args)?;
-                input::scroll(point, int_arg(&args, "delta")?)?;
-                Ok(json!({ "dispatched": true }))
+                let (point, window) = aim(pid, &args)?;
+                let target = target_arg(&args, pid, Target::Pid(pid))?;
+                input::scroll(point, int_arg(&args, "delta")?, target, Some(window))?;
+                Ok(json!({ "dispatched": true, "mode": mode_name(target) }))
             }
             "type_text" => {
                 let pid = pid_from(app_arg(&args)?)?;
@@ -295,9 +334,18 @@ impl CuaDriver for MacosDriver {
                     .get("text")
                     .and_then(Value::as_str)
                     .ok_or_else(|| CuaError::invalid_args("缺少 text"))?;
-                ensure_frontmost(pid)?;
-                input::type_text(text)?;
-                Ok(json!({ "dispatched": true, "chars": text.chars().count() }))
+                // 键盘默认走系统流：往后台窗口发键在标准 AppKit 应用里不会生效，
+                // 与其静默失败，不如要求先 activate。要真在后台写字，用 set_value。
+                let target = target_arg(&args, pid, Target::System)?;
+                if matches!(target, Target::System) {
+                    ensure_frontmost(pid)?;
+                }
+                input::type_text(text, target)?;
+                Ok(json!({
+                    "dispatched": true,
+                    "chars": text.chars().count(),
+                    "mode": mode_name(target),
+                }))
             }
             "press_key" => {
                 let pid = pid_from(app_arg(&args)?)?;
@@ -310,9 +358,12 @@ impl CuaDriver for MacosDriver {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
-                ensure_frontmost(pid)?;
-                input::press_key(key, &mods)?;
-                Ok(json!({ "dispatched": true }))
+                let target = target_arg(&args, pid, Target::System)?;
+                if matches!(target, Target::System) {
+                    ensure_frontmost(pid)?;
+                }
+                input::press_key(key, &mods, target)?;
+                Ok(json!({ "dispatched": true, "mode": mode_name(target) }))
             }
             // 每个动作都是「按下 + 立刻释放」，跨调用没有保持住的键。
             "release_inputs" => Ok(json!({ "released": [] })),
@@ -566,11 +617,13 @@ fn int_arg(args: &Value, name: &str) -> CuaResult<i32> {
         .ok_or_else(|| CuaError::invalid_args(format!("缺少整数参数 {name}")))
 }
 
-/// 窗口相对坐标 → 屏幕绝对坐标，并夹在窗口里。
-fn point_arg(pid: i32, args: &Value) -> CuaResult<Point> {
+/// 窗口相对坐标 → 屏幕绝对坐标，并夹在窗口里。同时把窗口号带出来 ——
+/// 后台投递要靠它告诉目标应用「这个事件发生在哪个窗口上」。
+fn aim(pid: i32, args: &Value) -> CuaResult<(Point, u32)> {
     let x = int_arg(args, "x")?;
     let y = int_arg(args, "y")?;
-    let rect = main_window(&windows_for_pid(pid))?.rect;
+    let window = main_window(&windows_for_pid(pid))?;
+    let rect = window.rect;
     let point = if args
         .get("relative")
         .and_then(Value::as_bool)
@@ -580,7 +633,29 @@ fn point_arg(pid: i32, args: &Value) -> CuaResult<Point> {
     } else {
         Point { x, y }
     };
-    Ok(absolute(rect, rect.clamp(point)))
+    Ok((absolute(rect, rect.clamp(point)), window.id))
+}
+
+/// 解析 `mode`。指针动作默认 `background`（光标不动、焦点不变），键盘动作默认
+/// `system`（往后台窗口发键基本不生效，静默失败比要求激活更糟）。
+fn target_arg(args: &Value, pid: i32, default: Target) -> CuaResult<Target> {
+    // 只有**没传**才回落默认值。传了但不是两个合法字符串（`1`、`true`、`null`）
+    // 一律报错 —— 静默当成默认值会让模型以为它换到了 system，实际什么都没变。
+    match args.get("mode") {
+        None => Ok(default),
+        Some(Value::String(mode)) if mode == "background" => Ok(Target::Pid(pid)),
+        Some(Value::String(mode)) if mode == "system" => Ok(Target::System),
+        Some(other) => Err(CuaError::invalid_args(format!(
+            "mode 只能是 `background` / `system`，收到 {other}"
+        ))),
+    }
+}
+
+fn mode_name(target: Target) -> &'static str {
+    match target {
+        Target::System => "system",
+        Target::Pid(_) => "background",
+    }
 }
 
 fn absolute(rect: Rect, point: Point) -> Point {
@@ -672,5 +747,66 @@ mod tests {
                 spec.name
             );
         }
+    }
+
+    #[test]
+    fn pointer_actions_default_to_background_delivery() {
+        // 没写 mode 时用调用方给的默认值：指针给后台，键盘给系统流。
+        assert_eq!(
+            target_arg(&json!({}), 42, Target::Pid(42)).unwrap(),
+            Target::Pid(42)
+        );
+        assert_eq!(
+            target_arg(&json!({}), 42, Target::System).unwrap(),
+            Target::System
+        );
+        // 显式写的 mode 压过默认值，两个方向都要能翻。
+        assert_eq!(
+            target_arg(&json!({ "mode": "system" }), 42, Target::Pid(42)).unwrap(),
+            Target::System
+        );
+        assert_eq!(
+            target_arg(&json!({ "mode": "background" }), 42, Target::System).unwrap(),
+            Target::Pid(42)
+        );
+    }
+
+    #[test]
+    fn unknown_mode_is_rejected_instead_of_silently_falling_back() {
+        let err = target_arg(&json!({ "mode": "steal" }), 42, Target::System).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgs);
+        // 非字符串同样不接受：JSON 里 1 / true 都不该被当成「有 mode」。
+        let err = target_arg(&json!({ "mode": 1 }), 42, Target::System).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgs);
+    }
+
+    #[test]
+    fn mode_name_reports_what_actually_happened() {
+        assert_eq!(mode_name(Target::System), "system");
+        assert_eq!(mode_name(Target::Pid(7)), "background");
+    }
+
+    #[test]
+    fn pointer_actions_accept_a_mode_argument_in_the_schema() {
+        for action in ["click", "move_mouse", "drag", "scroll"] {
+            let schema = action_schema(action).expect(action);
+            let modes: Vec<&str> = schema["properties"]["mode"]["enum"]
+                .as_array()
+                .expect("指针动作要有 mode")
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            assert_eq!(modes, vec!["background", "system"], "{action}");
+        }
+        for action in ["type_text", "press_key"] {
+            let schema = action_schema(action).expect(action);
+            assert!(schema["properties"]["mode"].is_object(), "{action}");
+        }
+    }
+
+    #[test]
+    fn background_pointer_is_declared_on_macos() {
+        // 这条能力位决定 `mode` 的默认值是否真的能达到后台，不能只写注释。
+        assert!(MacosDriver::new().capabilities().background_pointer);
     }
 }

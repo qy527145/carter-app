@@ -21,6 +21,8 @@ pub struct Status {
     /// 支持的动作名。界面据此说明「这台机器能做到什么」。
     pub methods: Vec<String>,
     pub app_level_accessibility: bool,
+    /// 指针动作能不能在不动系统光标、不改焦点的前提下投递（macOS 上是 `CGEventPostToPid`）。
+    pub background_pointer: bool,
     pub system_input: bool,
     /// 系统级权限（macOS 的辅助功能 / 屏幕录制）。Windows 上是空表。
     /// 与授权表是两回事：授权表管「能不能操作这个程序」，这里管「系统让不让
@@ -83,6 +85,7 @@ pub fn status() -> Status {
         platform: format!("{:?}", caps.platform),
         methods: caps.methods,
         app_level_accessibility: caps.app_level_accessibility,
+        background_pointer: caps.background_pointer,
         system_input: caps.system_input,
         permissions: driver
             .permissions()
