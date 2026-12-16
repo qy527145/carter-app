@@ -796,6 +796,10 @@ const DICT: Record<string, readonly [string, string]> = {
   ],
   "assistant.empty.examples": ["可以这样交代", "Try something like"],
   "assistant.role": ["你的助理", "Your assistant"],
+  "assistant.renameTip": [
+    "点一下改名，回车保存，Esc 取消",
+    "Click to rename; Enter saves, Esc cancels",
+  ],
   "assistant.asks": ["{n} 件等你拍板", "{n} waiting on you"],
   "assistant.working": ["手上 {n} 件在做", "{n} in progress"],
   "assistant.queued": ["，{n} 件排队", ", {n} queued"],

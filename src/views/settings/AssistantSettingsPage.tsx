@@ -115,8 +115,8 @@ export function AssistantSettingsPage() {
             </div>
             <span className="text-[10px] text-dim">
               {tr(
-                "最多 12 个字，对话、侧栏、工作台都跟着改。",
-                "Up to 12 characters; the chat, sidebar and workbench all follow.",
+                "最多 12 个字。也可以直接点助理对话左上角的名字改。",
+                "Up to 12 characters. You can also click the name at the top left of the assistant chat.",
               )}
             </span>
           </div>

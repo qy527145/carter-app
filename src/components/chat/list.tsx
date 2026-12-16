@@ -8,6 +8,7 @@ import {
   Eraser,
   Megaphone,
   MessageSquare,
+  Pencil,
   Radar,
   RefreshCw,
   Settings2,
@@ -752,6 +753,30 @@ export function AssistantHeader() {
       .catch(toastError)
       .finally(() => setPausing(false));
   };
+  // 改名就地做：点名字变输入框，回车 / 失焦保存，Esc 撤销。名字旁边那一小块
+  // 本来就是「你是谁」，把改它的动作放在同一点上，比去设置页里找一个输入框顺。
+  const [renaming, setRenaming] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [savingName, setSavingName] = useState(false);
+  const nameCancelled = useRef(false);
+  const cancelRename = () => {
+    nameCancelled.current = true;
+    setRenaming(false);
+  };
+  const commitName = () => {
+    if (!renaming) return;
+    setRenaming(false);
+    if (nameCancelled.current) {
+      nameCancelled.current = false;
+      return;
+    }
+    const next = draftName.trim();
+    if (!a || !next || next === a.settings.name) return;
+    setSavingName(true);
+    saveAssistantSettings({ ...a.settings, name: next })
+      .catch(toastError)
+      .finally(() => setSavingName(false));
+  };
   return (
     <div className="flex h-11 shrink-0 items-center gap-3 border-b border-edge px-4">
       <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-tone-blue/10 text-tone-blue">
@@ -759,7 +784,41 @@ export function AssistantHeader() {
       </span>
       <div className="min-w-0 shrink-0">
         <div className="flex items-center gap-2">
-          <span className="text-[13px] font-semibold leading-tight text-ink">{name}</span>
+          {renaming ? (
+            <input
+              autoFocus
+              value={draftName}
+              maxLength={12}
+              disabled={savingName}
+              aria-label={t("assistant.role")}
+              onChange={(e) => setDraftName(e.target.value)}
+              onBlur={commitName}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+                if (e.key === "Escape") {
+                  cancelRename();
+                  e.currentTarget.blur();
+                }
+              }}
+              className="carter-field w-28 rounded-md border border-edge-strong bg-elevated px-1.5 py-0.5 text-[13px] font-semibold tracking-tight outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              title={t("assistant.renameTip")}
+              onClick={() => {
+                setDraftName(name);
+                setRenaming(true);
+              }}
+              className="group/name -mx-1 flex items-center gap-1 rounded-md px-1 py-0.5 hover:bg-ink/[0.045]"
+            >
+              <span className="text-[13px] font-semibold leading-tight text-ink">{name}</span>
+              <Pencil
+                size={10}
+                className="text-dim opacity-0 transition-opacity group-hover/name:opacity-100"
+              />
+            </button>
+          )}
           <span className="text-[10px] text-dim">{t("assistant.role")}</span>
           {/* 状态就是开关：不再是齿轮旁边一枚让人猜的暂停图标。 */}
           <DutyLamp paused={paused} busy={!a || pausing} onToggle={togglePaused} />
