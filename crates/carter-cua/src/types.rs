@@ -126,7 +126,7 @@ pub fn action_schema(action: &str) -> Option<serde_json::Value> {
     let mode = json!({
         "type": "string",
         "enum": ["background", "system"],
-        "description": "system（默认）：接管真实鼠标键盘，会移动光标并把目标应用提到前台，但点击一定落在你指的位置；background：不移动光标、不切换前台应用，代价是目标应用可能直接忽略这次操作"
+        "description": "system（默认）：接管真实鼠标键盘，会移动光标并把目标应用提到前台，但点击一定落在你指的位置；background：不移动光标、不切换前台应用，只把事件投递进目标进程 —— macOS 上对标准 AppKit 应用实测不生效，别把它当默认，只在 system 会打断用户且失败可接受时用"
     });
 
     Some(match action {

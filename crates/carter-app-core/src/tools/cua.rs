@@ -160,8 +160,8 @@ impl Tool for CuaTool {
             顺序是 activate → focus → type_text，或者干脆只用 set_value。\n\
          3. 只有控件树里根本没有目标（画布、游戏、Electron 自绘区域）时，才用坐标\n\
             click / drag / scroll。这些动作默认接管真实鼠标，并把目标应用提到前台；\n\
-            想不惊动用户就传 mode: \"background\"，但目标应用可能直接忽略，\n\
-            而且没有任何回执 —— 事后要靠 get_tree(show_diff) 确认真的生效了。\n\
+            传 mode: \"background\" 可以不动光标、不切前台，但实测在 macOS 的标准\n\
+            AppKit 应用里点了等于没点（事件进得了队列，应用不处理），而且没有回执。\n\
          \n\
          某个应用第一次操作前会被拒绝（APP_ACCESS_DENIED），那是默认拒绝，不是故障。"
     }

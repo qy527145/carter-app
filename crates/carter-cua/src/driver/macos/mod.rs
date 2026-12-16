@@ -80,9 +80,13 @@ impl MacosDriver {
                 platform: Platform::Macos,
                 methods: METHODS.iter().map(|s| (*s).to_string()).collect(),
                 app_level_accessibility: true,
-                // 指针与键盘默认走 `CGEventPostToPid`：事件直接进目标进程，
-                // 光标不动、焦点不变、用户在别处打字不受影响。
-                background_pointer: true,
+                // 实测结论：`CGEventPostToPid` 投递的鼠标事件在标准 AppKit 应用里
+                // 不生效。Finder 侧栏行上跑了对照组——目标在前台（frontmost=true）
+                // 和不在前台各点一次，`AXSelected` 都没翻转；同一坐标改用系统流立刻选中。
+                // 事件确实进了队列（dispatched=true），只是应用不处理。
+                // 所以这里不能再声称「后台指针可用」：能力位写成 true 等于让模型
+                // 以为有条稳的路，而那条路是死的。
+                background_pointer: false,
                 // 键盘仍然默认走系统流 —— 往后台窗口发键在标准 AppKit 应用里
                 // 基本不生效，硬说成后台只会让模型以为它打进去了。
                 background_input: false,
@@ -341,19 +345,19 @@ impl CuaDriver for MacosDriver {
                 }
                 let window = main_window(&windows_for_pid(pid))?;
                 let rect = window.rect;
-                let from = absolute(
+                let from = window_to_screen(
                     rect,
-                    rect.clamp(Point {
+                    Point {
                         x: int_arg(&args, "from_x")?,
                         y: int_arg(&args, "from_y")?,
-                    }),
+                    },
                 );
-                let to = absolute(
+                let to = window_to_screen(
                     rect,
-                    rect.clamp(Point {
+                    Point {
                         x: int_arg(&args, "to_x")?,
                         y: int_arg(&args, "to_y")?,
-                    }),
+                    },
                 );
                 if matches!(target, Target::System) {
                     // 两个端点都要确认：拖拽中途滑到别的窗口上一样会出事。
@@ -727,7 +731,7 @@ fn aim(pid: i32, args: &Value) -> CuaResult<(Point, WindowInfo)> {
     } else {
         Point { x, y }
     };
-    Ok((absolute(rect, rect.clamp(point)), window))
+    Ok((window_to_screen(rect, point), window))
 }
 
 /// 系统投递前确认：这个屏幕点上真正是目标应用。
@@ -791,10 +795,17 @@ fn mode_name(target: Target) -> &'static str {
     }
 }
 
-fn absolute(rect: Rect, point: Point) -> Point {
+/// 窗口内坐标 → 屏幕坐标。
+///
+/// **夹取必须在窗口内空间做，不能先夹屏幕空间再平移。** 之前写成
+/// `absolute(rect, rect.clamp(p))`，而 `Rect::clamp` 的边界是屏幕坐标：
+/// 窗口原点在 (193, 137) 时，窗口内的 x=110 会被当成「比窗口左边还靠左」夹到
+/// 193，再平移一次变成 386 —— 点就飘到行尾去了。窗口越靠右下，偏得越多。
+fn window_to_screen(rect: Rect, local: Point) -> Point {
+    let clamp = |v: i32, len: i32| if len <= 0 { 0 } else { v.clamp(0, len - 1) };
     Point {
-        x: rect.x + point.x,
-        y: rect.y + point.y,
+        x: rect.x + clamp(local.x, rect.width),
+        y: rect.y + clamp(local.y, rect.height),
     }
 }
 
@@ -811,6 +822,38 @@ pub fn actions() -> Vec<ActionSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_local_coordinates_survive_a_window_away_from_the_origin() {
+        // 实测漏过来的形状：窗口原点 (193, 137)，行中心在窗口内 (110, 164)。
+        // 旧写法把它夹到屏幕左边界再平移一次，落点变成 (386, 301) —— 行尾。
+        let rect = Rect::new(193, 137, 920, 436);
+        assert_eq!(
+            window_to_screen(rect, Point { x: 110, y: 164 }),
+            Point { x: 303, y: 301 }
+        );
+    }
+
+    #[test]
+    fn window_local_coordinates_are_clamped_inside_the_window() {
+        let rect = Rect::new(193, 137, 920, 436);
+        assert_eq!(
+            window_to_screen(rect, Point { x: -50, y: -50 }),
+            Point { x: 193, y: 137 }
+        );
+        assert_eq!(
+            window_to_screen(rect, Point { x: 5000, y: 5000 }),
+            Point { x: 1112, y: 572 }
+        );
+    }
+
+    #[test]
+    fn empty_window_does_not_produce_a_stray_click() {
+        assert_eq!(
+            window_to_screen(Rect::empty(), Point { x: 7, y: 7 }),
+            Point { x: 0, y: 0 }
+        );
+    }
 
     fn window(id: u32, pid: i32, x: i32, y: i32, w: i32, h: i32, layer: i32) -> WindowInfo {
         WindowInfo {
@@ -935,8 +978,10 @@ mod tests {
     }
 
     #[test]
-    fn background_pointer_is_declared_on_macos() {
-        // 这条能力位决定 `mode` 的默认值是否真的能达到后台，不能只写注释。
-        assert!(MacosDriver::new().capabilities().background_pointer);
+    fn background_pointer_is_not_claimed_on_macos() {
+        // 这条能力位决定模型会不会把 `mode: "background"` 当默认。Finder 上的
+        // 对照实验（前台 / 非前台各一次）都没让 `AXSelected` 翻转，同一坐标改用
+        // 系统流立刻选中 —— 后台指针在 AppKit 上不生效，别再把这个位写成 true。
+        assert!(!MacosDriver::new().capabilities().background_pointer);
     }
 }
