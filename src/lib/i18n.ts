@@ -1548,8 +1548,14 @@ const DICT: Record<string, readonly [string, string]> = {
   ],
   "changes.preview": ["预览 {path}", "Preview {path}"],
   "changes.intro": [
-    "输入框上方的变更条会汇总「到目前为止改了哪些文件」（可随时清空、重新统计）。这份清单来自对工作目录的文件系统监听，不是解析模型调用的参数 —— 所以 bash、脚本、子进程的写入都算在内。下面配置的是清单不看哪些文件；点开清单里的文件还能看到改动 diff。",
-    "The change bar above the composer summarizes which files have changed so far (clear and recount at any time). It comes from watching the working directory, not from parsing model calls — writes by bash, scripts and subprocesses all count. Below you configure which files it ignores; clicking a file shows its diff.",
+    "输入框上方的变更条会汇总「到目前为止改了哪些文件」（可随时清空、重新统计）。默认来自对工作目录的文件系统监听，不是解析模型调用的参数 —— 所以 bash、脚本、子进程的写入都算在内；也可以只统计文件工具改过的那些（见下方「统计范围」）。下面配置的是清单不看哪些文件；点开清单里的文件还能看到改动 diff。",
+    "The change bar above the composer summarizes which files have changed so far (clear and recount at any time). By default it comes from watching the working directory rather than parsing model calls — writes by bash, scripts and subprocesses all count; it can also be limited to files touched by the file tools (see Scope below). Below you configure which files it ignores; clicking a file shows its diff.",
+  ],
+  "changes.scope": ["统计范围", "Scope"],
+  "changes.toolsOnly": ["只统计文件工具改过的文件", "Only files touched by file tools"],
+  "changes.toolsOnlyHint": [
+    "打开后，变更条只列出 write_file / edit_file 成功操作过的文件，标「写入 / 修改」；bash、脚本、子进程的写入不再计入。子 agent 的调用不在对话轮次里，所以它们的写入也看不到。",
+    "When on, the bar only lists files successfully touched by write_file / edit_file, labelled written / edited; writes by bash, scripts and subprocesses no longer count. Subagent calls are not part of the turn, so their writes are not visible either.",
   ],
   "changes.extra": ["额外忽略规则", "Extra ignore rules"],
   "changes.extraHint": [

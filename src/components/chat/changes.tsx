@@ -1,8 +1,9 @@
 import { ChevronRight, Eraser, FileText, Pencil } from "lucide-react";
 import { useMemo, useState } from "react";
+import { type ChangedFile, changedSince } from "../../lib/changesView";
 import { useT } from "../../lib/i18n";
 import { clearChanges } from "../../lib/sessionOps";
-import type { Item, Turn } from "../../store";
+import type { Turn } from "../../store";
 import { FilePreviewModal } from "../FilePreview";
 import { Glyph } from "../toolcards/ToolCard";
 import { IconButton } from "../ui/Button";
@@ -13,112 +14,12 @@ import { Collapse } from "../ui/Panel";
 // ---------------------------------------------------------------------------
 
 /**
- * 一条「本轮动过这个文件」的记录。
- *
- * `kind` 只影响**来源标签**：`write` / `edit` 来自成功的 `write_file` / `edit_file`
- * 调用，`other` 表示只有文件系统监听看见了（`bash`、python、MCP、子进程…）。
- * 清单本身以监听为准，工具参数只补两件事：cwd 之外的写入，以及更具体的标签。
- */
-type ChangedFile = { path: string; kind: "write" | "edit" | "other"; count: number };
-
-/** 同一路径被多种方式改过时，标签取更强的那个。 */
-const KIND_RANK: Record<ChangedFile["kind"], number> = { other: 1, edit: 2, write: 3 };
-
-function argStr(args: unknown, key: string): string | null {
-  if (args && typeof args === "object" && key in args) {
-    const v = (args as Record<string, unknown>)[key];
-    if (typeof v === "string") return v;
-  }
-  return null;
-}
-
-/**
- * 路径对齐：工具参数可能是 `./a.txt`、绝对路径或 Windows 反斜杠，监听器给的是
- * 相对 cwd 的 `/` 分隔路径。两边不化成同一形状，同一个文件就会占两行。
- */
-function normalizePath(raw: string, cwd: string): string {
-  let p = raw.trim().replace(/\\/g, "/");
-  const root = cwd.replace(/\\/g, "/").replace(/\/+$/, "");
-  if (root && p.startsWith(`${root}/`)) p = p.slice(root.length + 1);
-  while (p.startsWith("./")) p = p.slice(2);
-  return p;
-}
-
-/**
- * 合并两种来源，得到这一轮真正动过的文件。
- *
- * 1. 文件系统监听（`watched`）是**权威集合** —— 不管谁写的都在里面；
- * 2. 成功的 `write_file` / `edit_file` 参数补 cwd 之外的写入，并给出具体标签。
- *
- * 同一个文件两边都有时只算一条：计数用工具调用次数，监听只补「没被工具报过」的。
- */
-function changedFiles(items: Item[], watched: string[], cwd: string): ChangedFile[] {
-  const byPath = new Map<string, ChangedFile>();
-  const add = (raw: string, kind: ChangedFile["kind"], count: number) => {
-    const path = normalizePath(raw, cwd);
-    if (!path) return;
-    const prev = byPath.get(path);
-    if (prev) {
-      prev.count += count;
-      // 先 write 再 edit 的文件仍标「写入」：同一条路径的语义不要来回跳。
-      if (KIND_RANK[kind] > KIND_RANK[prev.kind]) prev.kind = kind;
-    } else {
-      byPath.set(path, { path, kind, count });
-    }
-  };
-
-  for (const item of items) {
-    if (item.kind !== "tool") continue;
-    // 失败的调用没改到磁盘；还在跑（没有结果）的先不算，等结果回来再说。
-    if (!item.result?.ok) continue;
-    if (item.name !== "write_file" && item.name !== "edit_file") continue;
-    const path = argStr(item.args, "path") ?? argStr(item.args, "file_path");
-    if (path) add(path, item.name === "write_file" ? "write" : "edit", 1);
-  }
-
-  for (const path of watched) {
-    const key = normalizePath(path, cwd);
-    if (key && !byPath.has(key)) byPath.set(key, { path: key, kind: "other", count: 1 });
-  }
-  return [...byPath.values()];
-}
-
-/**
- * 统计起点（`since`）以来**一共**改了哪几个文件 —— 底栏变更条的内容。
- *
- * 不再按轮挂在每条回答末尾：长任务一轮接一轮地改，用户关心的是「到现在为止动过
- * 哪些」，而不是逐条回答往上翻着拼。同一个文件跨轮只算一行，计数累加。
- *
- * 实时那一轮的工具参数在 `turns` 里，监听结果在 `changedByTurn` 里（历史回看时
- * 靠它，事件不回放）。没有轮次号的助手轮（极端竞态）只在从头统计时算进去。
- */
-function changedSince(
-  turns: Turn[],
-  changedByTurn: Record<number, string[]>,
-  since: number,
-  skip: number,
-  cwd: string,
-): ChangedFile[] {
-  const counted = (turn: number | undefined) => (turn === undefined ? since === 0 : turn >= since);
-  // 起点那一轮的前 `skip` 条是清空之前就有的（生成中途点的清空），跳过。
-  let skipped = 0;
-  const items = turns.flatMap((t) => {
-    if (t.role !== "assistant" || !counted(t.turn)) return [];
-    if (t.turn !== since || skipped >= skip) return t.items;
-    const drop = Math.min(skip - skipped, t.items.length);
-    skipped += drop;
-    return t.items.slice(drop);
-  });
-  const watched = Object.entries(changedByTurn).flatMap(([k, v]) => (counted(Number(k)) ? v : []));
-  return changedFiles(items, watched, cwd);
-}
-
-/**
  * 底栏的变更条：与待办条同一级，默认折叠成一行（文件数 + 前几个路径）。
  *
  * 工具卡片已经在流里各画了一张，但十几次调用之后，这件事不该靠用户往上翻着数。
- * 清单主要来自后端轮首轮末的文件系统监听（见 core 的 `changes.rs`），而不是解析
- * 工具参数 —— 后者只用来补 cwd 之外的写入与「写入 / 修改」标签。
+ * 清单默认来自后端轮首轮末的文件系统监听（见 core 的 `changes.rs`），工具参数补
+ * cwd 之外的写入与「写入 / 修改」标签；设置里打开「只统计文件工具改过的」之后
+ * 就只剩工具参数这一路（见 `lib/changesView.ts` 的 `toolsOnly`）。
  *
  * 「清空」= 从下一轮起重新统计（磁盘上的文件不动）。主对话与侧边聊天各用一条。
  */
@@ -129,6 +30,7 @@ export function ChangesPanel({
   since,
   skip,
   cwd,
+  toolsOnly,
 }: {
   sessionId: string | null;
   turns: Turn[];
@@ -138,6 +40,8 @@ export function ChangesPanel({
   /** 起点那一轮里清空之前就有的 item 数（见 store 的 `changesSkip`）。 */
   skip: number;
   cwd: string;
+  /** 设置项：只列 `write_file` / `edit_file` 操作过的文件（见 `changesView.ts`）。 */
+  toolsOnly: boolean;
 }) {
   const t = useT();
   // 点开的是**现在磁盘上的内容**与「起点以来的 diff」，不是某一轮的历史快照。
@@ -145,8 +49,8 @@ export function ChangesPanel({
   // 默认折叠：长任务可能一次改几十上百个文件，整张清单常驻底栏会把输入框顶走。
   const [expanded, setExpanded] = useState(false);
   const files = useMemo(
-    () => changedSince(turns, changedByTurn, since, skip, cwd),
-    [turns, changedByTurn, since, skip, cwd],
+    () => changedSince(turns, changedByTurn, since, skip, cwd, toolsOnly),
+    [turns, changedByTurn, since, skip, cwd, toolsOnly],
   );
   if (!sessionId || files.length === 0) return null;
   const label: Record<ChangedFile["kind"], string> = {

@@ -25,6 +25,8 @@ import { Collapse } from "./ui/Panel";
 export function SidePanel() {
   const t = useT();
   const side = useStore((s) => s.side);
+  // 变更条只统计文件工具改过的 —— 与主对话读同一个设置项。
+  const changesToolsOnly = useStore((s) => s.settings?.changes_tools_only ?? false);
   const addSideUserTurn = useStore((s) => s.addSideUserTurn);
   const [text, setText] = useState("");
   const [inheritedOpen, setInheritedOpen] = useState(false);
@@ -144,6 +146,7 @@ export function SidePanel() {
         since={side.changesSince}
         skip={side.changesSkip}
         cwd={side.cwd}
+        toolsOnly={changesToolsOnly}
       />
 
       <div className="shrink-0 border-t border-edge p-2.5">

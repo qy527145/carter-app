@@ -58,6 +58,13 @@ export type AppSettings = {
    * 内置目录规则与 `.gitignore` 不在这里，它们始终生效。
    */
   changes_ignore: string[];
+  /**
+   * 变更条只统计 `write_file` / `edit_file` 动过的文件。默认关。
+   *
+   * 关着时清单以文件系统监听为准（bash、脚本、子进程的写入都算）；打开之后
+   * 只认工具参数。子 agent 的调用不在对话的轮次里，因此它们的写入看不到。
+   */
+  changes_tools_only: boolean;
   /** 全局昵称：加入新团队时预填的称呼。空 = 用 git 的 `user.name`。 */
   nickname: string;
   /** 从 GitHub 下载（连接器安装、更新）时允许走加速站。 */

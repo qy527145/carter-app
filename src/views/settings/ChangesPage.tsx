@@ -10,7 +10,7 @@
 
 import { useState } from "react";
 import { Button } from "../../components/ui/Button";
-import { Textarea } from "../../components/ui/Input";
+import { Switch, Textarea } from "../../components/ui/Input";
 import { Card, Section } from "../../components/ui/Panel";
 import { type AppSettings, changeRules, setAppSettings } from "../../lib/api";
 import { useT } from "../../lib/i18n";
@@ -62,6 +62,28 @@ export function ChangesPage() {
       <PageTitle id="changes" fallback="变更" className="mb-4" />
 
       <PageIntro>{t("changes.intro")}</PageIntro>
+
+      <Section title={t("changes.scope")}>
+        <Card>
+          <div className="flex items-start gap-3">
+            <div className="flex-1">
+              <div className="text-sm text-ink">{t("changes.toolsOnly")}</div>
+              <div className="mt-0.5 text-[11px] leading-relaxed text-dim">
+                {t("changes.toolsOnlyHint")}
+              </div>
+            </div>
+            <Switch
+              label={t("changes.toolsOnly")}
+              checked={settings.changes_tools_only ?? false}
+              onChange={(v) => {
+                const next: AppSettings = { ...settings, changes_tools_only: v };
+                setSettings(next);
+                setAppSettings(next).catch(toastError);
+              }}
+            />
+          </div>
+        </Card>
+      </Section>
 
       <Section title={t("changes.extra")}>
         <Card>

@@ -78,6 +78,16 @@ pub struct AppSettings {
     /// 不含 `/` 的按任意层级的名字匹配（`*.log`、`__generated__`）。后向
     /// 兼容：旧文件没有这个字段时就是空列表。
     pub changes_ignore: Vec<String>,
+    /// 变更条只统计 `write_file` / `edit_file` 动过的文件。默认关。
+    ///
+    /// 关着时清单以文件系统监听为准：bash、脚本、子进程的写入都算，代价是
+    /// 分不出「谁改的」，只能标成「变更」。打开之后只用工具参数 —— 那些调用
+    /// 明确说了是哪个文件、用哪个工具改的，标成「写入 / 修改」。适合工作目录里
+    /// 常有构建、格式化等无关写入、又不想逐条写忽略规则的时候。
+    ///
+    /// 边界：子 agent 的调用不在对话的 turn 里，所以它们的写入看不到 —— 界面上
+    /// 的设置项说明里写明了这一点。
+    pub changes_tools_only: bool,
     /// 全局昵称：第一次加入某个团队时预填的称呼（每个团队里仍可各自改）。
     ///
     /// 空 = 还没设过，加入时退回 git 的 `user.name`。存在应用设置而不是 git 配置里：
@@ -170,6 +180,7 @@ impl Default for AppSettings {
             skill_roots: Vec::new(),
             ignored_skills: Vec::new(),
             changes_ignore: Vec::new(),
+            changes_tools_only: false,
             nickname: String::new(),
             github_accel: true,
             http_proxy: String::new(),
@@ -423,6 +434,7 @@ mod tests {
             skill_roots: vec!["C:\\scans\\claude".into()],
             ignored_skills: vec!["pdf".into()],
             changes_ignore: vec!["*.snap".into()],
+            changes_tools_only: true,
             nickname: "徐侨".into(),
             github_accel: false,
             http_proxy: "http://127.0.0.1:7897".into(),
@@ -462,6 +474,7 @@ mod tests {
         assert_eq!(back.skill_roots, vec!["C:\\scans\\claude".to_string()]);
         assert!(back.skill_ignored("pdf"));
         assert_eq!(back.changes_ignore, vec!["*.snap".to_string()]);
+        assert!(back.changes_tools_only, "只统计文件工具这一项要能存回来");
         assert_eq!(back.nickname, "徐侨");
         assert!(!back.github_accel);
         assert_eq!(back.http_proxy, "http://127.0.0.1:7897");

@@ -394,6 +394,7 @@ function MainChangesPanel() {
   const since = useStore((s) => s.changesSince);
   const skip = useStore((s) => s.changesSkip);
   const cwd = useStore((s) => s.cwd);
+  const toolsOnly = useStore((s) => s.settings?.changes_tools_only ?? false);
   return (
     <ChangesPanel
       sessionId={sessionId}
@@ -402,6 +403,7 @@ function MainChangesPanel() {
       since={since}
       skip={skip}
       cwd={cwd}
+      toolsOnly={toolsOnly}
     />
   );
 }
