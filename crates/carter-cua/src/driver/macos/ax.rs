@@ -274,6 +274,9 @@ fn describe(element: Element, index: usize) -> Value {
     let identifier = attr_string(element, key("AXIdentifier")).unwrap_or_default();
     let enabled = attr_bool(element, key("AXEnabled")).unwrap_or(true);
     let focused = attr_bool(element, key("AXFocused")).unwrap_or(false);
+    // 选中态是「这次点击到底有没有生效」最直接的证据：列表点选、勾选框、
+    // 分段控件都靠它。少了这一项，验证动作是否生效只能靠截图比对。
+    let selected = attr_bool(element, key("AXSelected")).unwrap_or(false);
     let value = if value_bearing(&role_raw) {
         attr(element, key("AXValue")).and_then(|v| cf::value_string(v.as_ptr()))
     } else {
@@ -296,6 +299,7 @@ fn describe(element: Element, index: usize) -> Value {
         "identifier": identifier,
         "enabled": enabled,
         "focused": focused,
+        "selected": selected,
         "value": value,
         "rect": {
             "x": rect.x,
