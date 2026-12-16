@@ -810,6 +810,15 @@ const DICT: Record<string, readonly [string, string]> = {
   ],
   "assistant.newEpisode": ["开新一期", "New episode"],
   "assistant.settings": ["{name}的设置", "{name}'s settings"],
+  "assistant.pauseTip": [
+    "暂停{name}：观察照跑，不再接新活、不推送",
+    "Pause {name}: keeps watching, takes no new work, sends no pushes",
+  ],
+  "assistant.resumeTip": ["让{name}继续值守", "Put {name} back on duty"],
+  "assistant.openPanel": [
+    "打开{name}的总览：等你处理的、在盯什么、最近的记录",
+    "Open {name}'s overview: what needs you, what it watches, recent history",
+  ],
   "assistant.checkNow": ["立即检查观察源", "Check sources now"],
   "assistant.checkNowTip": [
     "把开着的观察源各跑一次，看有没有新事件",

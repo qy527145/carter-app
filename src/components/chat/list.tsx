@@ -8,12 +8,19 @@ import {
   Eraser,
   Megaphone,
   MessageSquare,
+  Pause,
+  Play,
   Radar,
   RefreshCw,
   Settings2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { getAssistantEpisode, newAssistantEpisode, sendAssistantBriefing } from "../../lib/api";
+import {
+  getAssistantEpisode,
+  newAssistantEpisode,
+  saveAssistantSettings,
+  sendAssistantBriefing,
+} from "../../lib/api";
 import { indexAt, sampleIndexes, stepBack, stepForward } from "../../lib/chatRail";
 import { fullTime } from "../../lib/format";
 import { useT } from "../../lib/i18n";
@@ -731,12 +738,22 @@ export function AssistantHeader() {
   const a = useStore((s) => s.assistant);
   const name = useSecretaryName();
   const tab = useStore((s) => s.assistantTab);
+  const setView = useStore((s) => s.setView);
   const [confirmNew, setConfirmNew] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const running =
     a?.tickets.filter((t) => ["working", "verifying", "rework"].includes(t.status)).length ?? 0;
   const queued = a?.tickets.filter((t) => t.status === "queued").length ?? 0;
   const asks = a?.escalations?.filter((e) => e.status === "open").length ?? 0;
+  const paused = a?.settings.paused ?? false;
+  const togglePaused = () => {
+    if (!a || pausing) return;
+    setPausing(true);
+    saveAssistantSettings({ ...a.settings, paused: !a.settings.paused })
+      .catch(toastError)
+      .finally(() => setPausing(false));
+  };
   return (
     <div className="flex h-11 shrink-0 items-center gap-3 border-b border-edge px-4">
       <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-tone-blue/10 text-tone-blue">
@@ -744,7 +761,16 @@ export function AssistantHeader() {
       </span>
       <div className="min-w-0 shrink-0">
         <div className="flex items-baseline gap-1.5">
-          <span className="text-[13px] font-semibold leading-tight text-ink">{name}</span>
+          {/* 名字就是总览的入口：助理面板页现在没有别的门，侧栏和药丸进来的都是
+              对话与工作台。点名字看「有没有事等我 / 它最近做了什么」。 */}
+          <button
+            type="button"
+            onClick={() => setView("assistant")}
+            title={t("assistant.openPanel", { name })}
+            className="carter-press -ml-1 rounded px-1 text-[13px] font-semibold leading-tight text-ink hover:bg-ink/[0.045]"
+          >
+            {name}
+          </button>
           <span className="text-[10px] text-dim">{t("assistant.role")}</span>
           {a?.settings.paused && (
             <span className="rounded bg-ink/[0.06] px-1 text-[10px] text-dim">
@@ -786,6 +812,18 @@ export function AssistantHeader() {
             <Eraser size={15} />
           </IconButton>
         )}
+        {/* 暂停放在这一条上：想让它停手时人就在对话里，不必再去找别的页面。
+            暂停后观察照跑，只是不再接新活、不推送。 */}
+        <IconButton
+          title={paused ? t("assistant.resumeTip", { name }) : t("assistant.pauseTip", { name })}
+          aria-label={
+            paused ? t("assistant.resumeTip", { name }) : t("assistant.pauseTip", { name })
+          }
+          disabled={!a || pausing}
+          onClick={togglePaused}
+        >
+          {paused ? <Play size={15} /> : <Pause size={15} />}
+        </IconButton>
         {/* 等消息是每天点得最多的一下：开着的观察源一起跑一次，不用先进设置。
             两栏都在这一条上，看工作台时也能顺手催一下。 */}
         <IconButton
