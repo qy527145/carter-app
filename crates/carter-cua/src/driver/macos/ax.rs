@@ -42,6 +42,14 @@ pub type Element = Ptr;
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> Element;
+    fn AXUIElementCreateSystemWide() -> Element;
+    fn AXUIElementCopyElementAtPosition(
+        application: Element,
+        x: f32,
+        y: f32,
+        element: *mut Ptr,
+    ) -> i32;
+    fn AXUIElementGetPid(element: Element, pid: *mut i32) -> i32;
     fn AXUIElementCopyAttributeValue(element: Element, attribute: Ptr, value: *mut Ptr) -> i32;
     fn AXUIElementSetAttributeValue(element: Element, attribute: Ptr, value: Ptr) -> i32;
     fn AXUIElementPerformAction(element: Element, action: Ptr) -> i32;
@@ -116,6 +124,36 @@ pub fn permission() -> PermissionState {
         name: "辅助功能".into(),
         granted: trusted(),
         hint: HINT.into(),
+    }
+}
+
+/// 屏幕上某个点真正属于哪个应用。
+///
+/// 这是「这次点击会不会打到别人家里」唯一可靠的判据。`CGWindowListCopyWindowInfo`
+/// 的顺序**不是**视觉堆叠顺序：程序坞有一张覆盖全屏的 layer 20 窗口，跨 Space 的
+/// 窗口也会一并列出，按矩形判断会得出「落点上最上层是程序坞」这种离谱结论。
+/// 无障碍点位命中走的是系统真正的命中测试，返回的就是事件会落到的那一层。
+///
+/// `None` 表示这个点上没有任何元素（桌面空白处），或者系统没能给出答案 ——
+/// 两种情况都不该拦着点击。
+pub fn pid_at(x: i32, y: i32) -> Option<i32> {
+    if !trusted() {
+        return None;
+    }
+    unsafe {
+        let system = Owned::new(AXUIElementCreateSystemWide())?;
+        let mut element: Ptr = std::ptr::null();
+        let code =
+            AXUIElementCopyElementAtPosition(system.as_ptr(), x as f32, y as f32, &mut element);
+        if code != 0 || element.is_null() {
+            return None;
+        }
+        let element = Owned::new(element)?;
+        let mut pid: i32 = 0;
+        if AXUIElementGetPid(element.as_ptr(), &mut pid) != 0 || pid <= 0 {
+            return None;
+        }
+        Some(pid)
     }
 }
 

@@ -716,36 +716,43 @@ fn aim(pid: i32, args: &Value) -> CuaResult<(Point, WindowInfo)> {
     Ok((absolute(rect, rect.clamp(point)), window))
 }
 
-/// 屏幕坐标上最上层的窗口。
+/// 系统投递前确认：这个屏幕点上真正是目标应用。
 ///
-/// `CGWindowListCopyWindowInfo` 的返回顺序就是前后顺序（最前面的排最前），所以第一个
-/// 命中点位的窗口，就是这次点击**真正会打到**的那一个。判断遮挡以它为准，不以
-/// `frontmostApplication` 为准 —— 激活返回 true 不等于窗口真的浮到最上面。
-fn topmost_at(windows: &[WindowInfo], point: Point) -> Option<&WindowInfo> {
-    windows.iter().find(|w| w.rect.contains(point))
-}
-
-/// 系统投递前确认：这个屏幕点上最上层的窗口确实属于目标应用。
-///
-/// 少了这一步，目标被别的窗口盖住时事件会静默落到盖住它的那个应用里，而调用方
-/// 只看到 `dispatched: true` —— 比直接报错难查得多。
+/// 判据用无障碍点位命中（`AXUIElementCopyElementAtPosition`），**不用**窗口列表：
+/// 实测 `CGWindowListCopyWindowInfo` 的顺序不是视觉堆叠顺序 —— 程序坞有一张覆盖
+/// 全屏的 layer 20 窗口会排在真窗口前面，跨 Space 的窗口也会一并列出，按矩形判断
+/// 会得出「落点上最上层是程序坞」这种结论。无障碍命中走的是系统真正的命中测试。
 fn ensure_hit(pid: i32, point: Point) -> CuaResult<()> {
-    let windows = all_windows();
-    let Some(top) = topmost_at(&windows, point) else {
-        // 点位不在任何窗口上（桌面空白处）：点到桌面是安全的，不拦。
+    // 没有辅助功能权限时连点击本身都发不出去，没必要在这里重复报同一个错。
+    if !ax::trusted() {
+        return Ok(());
+    }
+    let Some(owner) = ax::pid_at(point.x, point.y) else {
+        // 点上没有任何元素（桌面空白处）：点下去是安全的，不拦。
         return Ok(());
     };
-    if top.pid == pid {
+    if owner == pid {
         return Ok(());
     }
     Err(CuaError::new(
         ErrorCode::WindowChanged,
         format!(
-            "落点 ({}, {}) 最上层是「{}」(pid {})，不是目标应用 —— 点下去会打在它上面。\
+            "落点 ({}, {}) 属于「{}」(pid {})，不是目标应用 —— 点下去会打在它上面。\
              把目标窗口露出来，或改用 mode: \"background\"",
-            point.x, point.y, top.owner, top.pid
+            point.x,
+            point.y,
+            app_name(owner),
+            owner
         ),
     ))
+}
+
+/// pid → 给人看的应用名。拿不到就退回 pid。
+fn app_name(pid: i32) -> String {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .and_then(|app| app.localizedName().map(|name| name.to_string()))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| format!("pid {pid}"))
 }
 
 /// 解析 `mode`。指针动作默认 `background`（光标不动、焦点不变），键盘动作默认
@@ -917,33 +924,5 @@ mod tests {
     fn background_pointer_is_declared_on_macos() {
         // 这条能力位决定 `mode` 的默认值是否真的能达到后台，不能只写注释。
         assert!(MacosDriver::new().capabilities().background_pointer);
-    }
-
-    #[test]
-    fn topmost_hit_test_follows_the_front_to_back_order() {
-        // 列表顺序就是前后顺序：排在前面的先被命中，哪怕后面的面积更大。
-        // 这就是「会不会点到别人家里」的判定依据。
-        let windows = vec![
-            window(1, 7, 0, 0, 200, 200, 0),
-            window(2, 9, 100, 100, 500, 500, 0),
-        ];
-        let hit = topmost_at(&windows, Point { x: 120, y: 120 }).unwrap();
-        assert_eq!(hit.id, 1);
-        assert_eq!(hit.pid, 7);
-    }
-
-    #[test]
-    fn topmost_hit_test_returns_none_on_empty_desktop() {
-        let windows = vec![
-            window(1, 7, 0, 0, 100, 100, 0),
-            window(2, 9, 300, 300, 100, 100, 0),
-        ];
-        assert!(topmost_at(&windows, Point { x: 200, y: 200 }).is_none());
-        assert_eq!(
-            topmost_at(&windows, Point { x: 350, y: 350 }).unwrap().pid,
-            9
-        );
-        // 右边界是开区间：点恰好落在 x+w 上不算命中。
-        assert!(topmost_at(&windows, Point { x: 400, y: 350 }).is_none());
     }
 }
