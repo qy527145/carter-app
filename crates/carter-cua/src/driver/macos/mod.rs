@@ -281,39 +281,62 @@ impl CuaDriver for MacosDriver {
             }
             "click" => {
                 let pid = pid_from(app_arg(&args)?)?;
-                let (point, window) = aim(pid, &args)?;
                 let target = target_arg(&args, pid, Target::DEFAULT)?;
+                // 先提前台、再算坐标：激活可能挪动或重新排布窗口，先算就会用旧基准。
+                if matches!(target, Target::System) {
+                    bring_to_front(pid)?;
+                }
+                let (point, window) = aim(pid, &args)?;
+                if matches!(target, Target::System) {
+                    ensure_hit(pid, point)?;
+                }
                 let count = args
                     .get("count")
                     .and_then(Value::as_u64)
                     .unwrap_or(1)
                     .clamp(1, 3) as u32;
                 let button = args.get("button").and_then(Value::as_str).unwrap_or("left");
-                if matches!(target, Target::System) {
-                    bring_to_front(pid)?;
-                }
-                input::click(point, button, count, target, Some(window))?;
+                input::click(point, button, count, target, Some(window.id))?;
                 Ok(json!({
                     "dispatched": true,
                     "x": point.x,
                     "y": point.y,
                     "mode": mode_name(target),
+                    // 坐标基准一起交回去：窗口原点 + 窗口内坐标 = 屏幕落点。
+                    // 数字对不上时，一眼就能看出是窗口 rect 变了还是换算错了。
+                    "window": {
+                        "x": window.rect.x,
+                        "y": window.rect.y,
+                        "width": window.rect.width,
+                        "height": window.rect.height,
+                    },
+                    "inside": { "x": point.x - window.rect.x, "y": point.y - window.rect.y },
                 }))
             }
             "move_mouse" => {
                 let pid = pid_from(app_arg(&args)?)?;
-                let (point, window) = aim(pid, &args)?;
                 let target = target_arg(&args, pid, Target::DEFAULT)?;
-                input::move_mouse(point, target, Some(window))?;
+                let (point, window) = aim(pid, &args)?;
+                input::move_mouse(point, target, Some(window.id))?;
                 Ok(json!({
                     "dispatched": true,
                     "x": point.x,
                     "y": point.y,
                     "mode": mode_name(target),
+                    "window": {
+                        "x": window.rect.x,
+                        "y": window.rect.y,
+                        "width": window.rect.width,
+                        "height": window.rect.height,
+                    },
                 }))
             }
             "drag" => {
                 let pid = pid_from(app_arg(&args)?)?;
+                let target = target_arg(&args, pid, Target::DEFAULT)?;
+                if matches!(target, Target::System) {
+                    bring_to_front(pid)?;
+                }
                 let window = main_window(&windows_for_pid(pid))?;
                 let rect = window.rect;
                 let from = absolute(
@@ -330,22 +353,48 @@ impl CuaDriver for MacosDriver {
                         y: int_arg(&args, "to_y")?,
                     }),
                 );
-                let target = target_arg(&args, pid, Target::DEFAULT)?;
                 if matches!(target, Target::System) {
-                    bring_to_front(pid)?;
+                    // 两个端点都要确认：拖拽中途滑到别的窗口上一样会出事。
+                    ensure_hit(pid, from)?;
+                    ensure_hit(pid, to)?;
                 }
                 input::drag(from, to, target, Some(window.id))?;
-                Ok(json!({ "dispatched": true, "mode": mode_name(target) }))
+                Ok(json!({
+                    "dispatched": true,
+                    "mode": mode_name(target),
+                    "from": { "x": from.x, "y": from.y },
+                    "to": { "x": to.x, "y": to.y },
+                    "window": {
+                        "x": rect.x,
+                        "y": rect.y,
+                        "width": rect.width,
+                        "height": rect.height,
+                    },
+                }))
             }
             "scroll" => {
                 let pid = pid_from(app_arg(&args)?)?;
-                let (point, window) = aim(pid, &args)?;
                 let target = target_arg(&args, pid, Target::DEFAULT)?;
                 if matches!(target, Target::System) {
                     bring_to_front(pid)?;
                 }
-                input::scroll(point, int_arg(&args, "delta")?, target, Some(window))?;
-                Ok(json!({ "dispatched": true, "mode": mode_name(target) }))
+                let (point, window) = aim(pid, &args)?;
+                if matches!(target, Target::System) {
+                    ensure_hit(pid, point)?;
+                }
+                input::scroll(point, int_arg(&args, "delta")?, target, Some(window.id))?;
+                Ok(json!({
+                    "dispatched": true,
+                    "mode": mode_name(target),
+                    "x": point.x,
+                    "y": point.y,
+                    "window": {
+                        "x": window.rect.x,
+                        "y": window.rect.y,
+                        "width": window.rect.width,
+                        "height": window.rect.height,
+                    },
+                }))
             }
             "type_text" => {
                 let pid = pid_from(app_arg(&args)?)?;
@@ -648,9 +697,9 @@ fn int_arg(args: &Value, name: &str) -> CuaResult<i32> {
         .ok_or_else(|| CuaError::invalid_args(format!("缺少整数参数 {name}")))
 }
 
-/// 窗口相对坐标 → 屏幕绝对坐标，并夹在窗口里。同时把窗口号带出来 ——
-/// 后台投递要靠它告诉目标应用「这个事件发生在哪个窗口上」。
-fn aim(pid: i32, args: &Value) -> CuaResult<(Point, u32)> {
+/// 窗口相对坐标 → 屏幕绝对坐标，并夹在窗口里。窗口本身一并带出来 ——
+/// 调用方要拿它的 id 做后台投递的标记，拿它的 rect 做落点诊断。
+fn aim(pid: i32, args: &Value) -> CuaResult<(Point, WindowInfo)> {
     let x = int_arg(args, "x")?;
     let y = int_arg(args, "y")?;
     let window = main_window(&windows_for_pid(pid))?;
@@ -664,7 +713,39 @@ fn aim(pid: i32, args: &Value) -> CuaResult<(Point, u32)> {
     } else {
         Point { x, y }
     };
-    Ok((absolute(rect, rect.clamp(point)), window.id))
+    Ok((absolute(rect, rect.clamp(point)), window))
+}
+
+/// 屏幕坐标上最上层的窗口。
+///
+/// `CGWindowListCopyWindowInfo` 的返回顺序就是前后顺序（最前面的排最前），所以第一个
+/// 命中点位的窗口，就是这次点击**真正会打到**的那一个。判断遮挡以它为准，不以
+/// `frontmostApplication` 为准 —— 激活返回 true 不等于窗口真的浮到最上面。
+fn topmost_at(windows: &[WindowInfo], point: Point) -> Option<&WindowInfo> {
+    windows.iter().find(|w| w.rect.contains(point))
+}
+
+/// 系统投递前确认：这个屏幕点上最上层的窗口确实属于目标应用。
+///
+/// 少了这一步，目标被别的窗口盖住时事件会静默落到盖住它的那个应用里，而调用方
+/// 只看到 `dispatched: true` —— 比直接报错难查得多。
+fn ensure_hit(pid: i32, point: Point) -> CuaResult<()> {
+    let windows = all_windows();
+    let Some(top) = topmost_at(&windows, point) else {
+        // 点位不在任何窗口上（桌面空白处）：点到桌面是安全的，不拦。
+        return Ok(());
+    };
+    if top.pid == pid {
+        return Ok(());
+    }
+    Err(CuaError::new(
+        ErrorCode::WindowChanged,
+        format!(
+            "落点 ({}, {}) 最上层是「{}」(pid {})，不是目标应用 —— 点下去会打在它上面。\
+             把目标窗口露出来，或改用 mode: \"background\"",
+            point.x, point.y, top.owner, top.pid
+        ),
+    ))
 }
 
 /// 解析 `mode`。指针动作默认 `background`（光标不动、焦点不变），键盘动作默认
@@ -836,5 +917,33 @@ mod tests {
     fn background_pointer_is_declared_on_macos() {
         // 这条能力位决定 `mode` 的默认值是否真的能达到后台，不能只写注释。
         assert!(MacosDriver::new().capabilities().background_pointer);
+    }
+
+    #[test]
+    fn topmost_hit_test_follows_the_front_to_back_order() {
+        // 列表顺序就是前后顺序：排在前面的先被命中，哪怕后面的面积更大。
+        // 这就是「会不会点到别人家里」的判定依据。
+        let windows = vec![
+            window(1, 7, 0, 0, 200, 200, 0),
+            window(2, 9, 100, 100, 500, 500, 0),
+        ];
+        let hit = topmost_at(&windows, Point { x: 120, y: 120 }).unwrap();
+        assert_eq!(hit.id, 1);
+        assert_eq!(hit.pid, 7);
+    }
+
+    #[test]
+    fn topmost_hit_test_returns_none_on_empty_desktop() {
+        let windows = vec![
+            window(1, 7, 0, 0, 100, 100, 0),
+            window(2, 9, 300, 300, 100, 100, 0),
+        ];
+        assert!(topmost_at(&windows, Point { x: 200, y: 200 }).is_none());
+        assert_eq!(
+            topmost_at(&windows, Point { x: 350, y: 350 }).unwrap().pid,
+            9
+        );
+        // 右边界是开区间：点恰好落在 x+w 上不算命中。
+        assert!(topmost_at(&windows, Point { x: 400, y: 350 }).is_none());
     }
 }
