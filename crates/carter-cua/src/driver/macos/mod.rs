@@ -250,7 +250,16 @@ impl CuaDriver for MacosDriver {
                 let pid = pid_from(&app)?;
                 let index = element_index(&args)?;
                 let (max_elements, max_depth) = self.traversal_for(&app);
-                ax::focus(pid, index, max_elements, max_depth)
+                let mut out = ax::focus(pid, index, max_elements, max_depth)?;
+                // `focus` 刻意不激活应用。但键盘输入只在前台应用里才落地，所以把
+                // 这个事实一并交回去 —— 否则模型会把「focus 成功」读成「可以打字了」。
+                if let Value::Object(m) = &mut out {
+                    m.insert(
+                        "frontmost".into(),
+                        Value::Bool(frontmost_pid() == Some(pid)),
+                    );
+                }
+                Ok(out)
             }
             "scroll_into_view" => {
                 let app = app_arg(&args)?.to_string();
@@ -344,11 +353,12 @@ impl CuaDriver for MacosDriver {
                     .get("text")
                     .and_then(Value::as_str)
                     .ok_or_else(|| CuaError::invalid_args("缺少 text"))?;
-                // 键盘默认走系统流：往后台窗口发键在标准 AppKit 应用里不会生效，
-                // 与其静默失败，不如要求先 activate。要真在后台写字，用 set_value。
+                // 键盘默认走系统流：往后台窗口发键在标准 AppKit 应用里不会生效。
+                // 目标不在前台就把它提上来 —— 与指针动作同一条规矩：系统模式的意思是
+                // 「这次允许抢焦点」，不是「拒绝服务」。真在后台写字用 set_value。
                 let target = target_arg(&args, pid, Target::DEFAULT)?;
                 if matches!(target, Target::System) {
-                    ensure_frontmost(pid)?;
+                    bring_to_front(pid)?;
                 }
                 input::type_text(text, target)?;
                 Ok(json!({
@@ -370,7 +380,7 @@ impl CuaDriver for MacosDriver {
                     .unwrap_or_default();
                 let target = target_arg(&args, pid, Target::DEFAULT)?;
                 if matches!(target, Target::System) {
-                    ensure_frontmost(pid)?;
+                    bring_to_front(pid)?;
                 }
                 input::press_key(key, &mods, target)?;
                 Ok(json!({ "dispatched": true, "mode": mode_name(target) }))

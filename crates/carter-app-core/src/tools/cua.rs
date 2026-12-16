@@ -155,6 +155,9 @@ impl Tool for CuaTool {
             前者不挪鼠标、不抢焦点，而且一定生效；后者会真的接管用户的键盘鼠标。\n\
             invoke 默认按 AXPress，别的动作（confirm / show_menu / increment 等）\n\
             用 action 参数指定。\n\
+            focus 只决定输入落到哪个控件，**不会**把应用提到前台——它的返回里有\n\
+            frontmost 字段，为 false 说明这时打字还落不下去。真要往具体控件里写字，\n\
+            顺序是 activate → focus → type_text，或者干脆只用 set_value。\n\
          3. 只有控件树里根本没有目标（画布、游戏、Electron 自绘区域）时，才用坐标\n\
             click / drag / scroll。这些动作默认接管真实鼠标，并把目标应用提到前台；\n\
             想不惊动用户就传 mode: \"background\"，但目标应用可能直接忽略，\n\
