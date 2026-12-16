@@ -407,17 +407,72 @@ fn walk(root: Owned, max_elements: usize, max_depth: u32) -> Vec<Owned> {
     out
 }
 
-fn element_at(pid: i32, index: usize, max_elements: usize, max_depth: u32) -> CuaResult<Owned> {
+/// 契约层交过来的元素身份：这一代那个下标上本该是什么控件。
+#[derive(Clone, Debug)]
+pub struct Expect {
+    pub role: String,
+    pub rect: Rect,
+}
+
+fn matches(element: Element, expect: &Expect) -> bool {
+    let role = attr_string(element, key("AXRole")).unwrap_or_default();
+    role_name(&role) == expect.role && rect_of(element) == expect.rect
+}
+
+/// 按下标取元素，并对一下身份。
+///
+/// 返回的第二个值表示「序号漂了，是按身份找回来的」。序号只是遍历下标：两次
+/// 遍历之间目标窗口多或少一个零散元素（进度条、正在消失的提示），后面整段就
+/// 平移。实测按「列表视图」落到了「前进」，两次偏移一次 1、一次 2。
+///
+/// 所以这里不迷信下标：对得上就用；对不上就按 role + rect 在整个新遍历里找回
+/// 那个控件；仍然找不到才报错。**绝不在一个对不上的元素上执行动作** —— 静默
+/// 打到隔壁控件，比点偏坐标危险得多。
+fn element_at(
+    pid: i32,
+    index: usize,
+    expect: Option<&Expect>,
+    max_elements: usize,
+    max_depth: u32,
+) -> CuaResult<(Owned, bool)> {
     let app = app_element(pid)?;
-    walk(app, max_elements, max_depth)
-        .into_iter()
-        .nth(index)
-        .ok_or_else(|| {
-            CuaError::new(
-                ErrorCode::ElementStale,
-                format!("序号 {index} 超出本次遍历范围 —— 重新 get_tree"),
-            )
-        })
+    let elements = walk(app, max_elements, max_depth);
+    let direct_ok = match expect {
+        None => index < elements.len(),
+        Some(want) => elements
+            .get(index)
+            .is_some_and(|element| matches(element.as_ptr(), want)),
+    };
+    if direct_ok {
+        return elements
+            .into_iter()
+            .nth(index)
+            .map(|e| (e, false))
+            .ok_or_else(|| {
+                CuaError::new(
+                    ErrorCode::ElementStale,
+                    format!("序号 {index} 超出本次遍历范围 —— 重新 get_tree"),
+                )
+            });
+    }
+    if let Some(want) = expect {
+        for element in elements {
+            if matches(element.as_ptr(), want) {
+                return Ok((element, true));
+            }
+        }
+        return Err(CuaError::new(
+            ErrorCode::ElementStale,
+            format!(
+                "序号 {index} 上已经不是原来那个元素，按 role={} rect={:?} 也没找回目标 —— 界面变化太大，重新 get_tree",
+                want.role, want.rect
+            ),
+        ));
+    }
+    Err(CuaError::new(
+        ErrorCode::ElementStale,
+        format!("序号 {index} 超出本次遍历范围 —— 重新 get_tree"),
+    ))
 }
 
 /// 读一整个应用的无障碍树。
@@ -476,6 +531,7 @@ pub fn invoke(
     pid: i32,
     index: usize,
     action: &str,
+    expect: Option<&Expect>,
     max_elements: usize,
     max_depth: u32,
 ) -> CuaResult<Value> {
@@ -483,7 +539,7 @@ pub fn invoke(
     // 先解析动作再走树：动作名拼错时不该先白遍历一遍。
     let step = ax_step(action)
         .ok_or_else(|| CuaError::invalid_args(format!("不认识的元素动作 `{action}`")))?;
-    let element = element_at(pid, index, max_elements, max_depth)?;
+    let (element, relocated) = element_at(pid, index, expect, max_elements, max_depth)?;
     match step {
         AxStep::Selected(flag) => set_selected(pid, &element, index, flag, max_elements, max_depth),
         AxStep::Perform(named) => {
@@ -492,6 +548,7 @@ pub fn invoke(
                 0 => Ok(json!({
                     "dispatched": true,
                     "action": named,
+                    "relocated": relocated,
                     "element": brief(element.as_ptr()),
                 })),
                 AX_ERROR_ACTION_UNSUPPORTED => Err(CuaError::new(
@@ -651,14 +708,20 @@ fn set_selected(
 ///
 /// 这一步**不激活应用、不靠近窗口、不移动指针** —— 只是告诉目标应用「下次键盘
 /// 输入给这个控件」。它通常和 `set_value` 二选一：能写 `AXValue` 就不必先要焦点。
-pub fn focus(pid: i32, index: usize, max_elements: usize, max_depth: u32) -> CuaResult<Value> {
+pub fn focus(
+    pid: i32,
+    index: usize,
+    expect: Option<&Expect>,
+    max_elements: usize,
+    max_depth: u32,
+) -> CuaResult<Value> {
     ensure_trusted()?;
-    let element = element_at(pid, index, max_elements, max_depth)?;
+    let (element, relocated) = element_at(pid, index, expect, max_elements, max_depth)?;
     let yes = CFBoolean::new(true);
     let value = std::ptr::from_ref(yes).cast::<c_void>();
     let code = unsafe { AXUIElementSetAttributeValue(element.as_ptr(), key("AXFocused"), value) };
     match code {
-        0 => Ok(json!({ "dispatched": true, "focused": index })),
+        0 => Ok(json!({ "dispatched": true, "focused": index, "relocated": relocated })),
         AX_ERROR_ATTRIBUTE_UNSUPPORTED => Err(CuaError::new(
             ErrorCode::Native,
             format!("元素 {index} 不接受焦点（可能不是可聚焦控件）—— 改用 click"),
@@ -671,14 +734,15 @@ pub fn focus(pid: i32, index: usize, max_elements: usize, max_depth: u32) -> Cua
 pub fn scroll_into_view(
     pid: i32,
     index: usize,
+    expect: Option<&Expect>,
     max_elements: usize,
     max_depth: u32,
 ) -> CuaResult<Value> {
     ensure_trusted()?;
-    let element = element_at(pid, index, max_elements, max_depth)?;
+    let (element, relocated) = element_at(pid, index, expect, max_elements, max_depth)?;
     let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key("AXScrollToVisible")) };
     match code {
-        0 => Ok(json!({ "dispatched": true })),
+        0 => Ok(json!({ "dispatched": true, "relocated": relocated })),
         AX_ERROR_ACTION_UNSUPPORTED => Err(CuaError::new(
             ErrorCode::Native,
             format!("元素 {index} 不支持滚动到可见 —— 改用 scroll"),
@@ -692,11 +756,12 @@ pub fn set_value(
     pid: i32,
     index: usize,
     value: &str,
+    expect: Option<&Expect>,
     max_elements: usize,
     max_depth: u32,
 ) -> CuaResult<Value> {
     ensure_trusted()?;
-    let element = element_at(pid, index, max_elements, max_depth)?;
+    let (element, relocated) = element_at(pid, index, expect, max_elements, max_depth)?;
     let cf_value = CFString::from_str(value);
     let code = unsafe {
         AXUIElementSetAttributeValue(
@@ -706,7 +771,7 @@ pub fn set_value(
         )
     };
     match code {
-        0 => Ok(json!({ "dispatched": true })),
+        0 => Ok(json!({ "dispatched": true, "relocated": relocated })),
         AX_ERROR_ATTRIBUTE_UNSUPPORTED => Err(CuaError::new(
             ErrorCode::Native,
             format!("元素 {index} 不支持写 Value（可能不是输入框）—— 改用 type_text"),

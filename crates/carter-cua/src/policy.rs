@@ -46,6 +46,37 @@ impl Admission {
     }
 }
 
+/// 一个元素在这棵树里的身份。序号会漂，role + 矩形不会。
+#[derive(Clone, Debug)]
+struct Shape {
+    role: String,
+    rect: [i32; 4],
+}
+
+impl Shape {
+    fn of(element: &Value) -> Option<Self> {
+        let role = element.get("role").and_then(Value::as_str)?.to_string();
+        let rect = element.get("rect")?;
+        let n = |key: &str| rect.get(key).and_then(Value::as_i64).map(|v| v as i32);
+        Some(Self {
+            role,
+            rect: [n("x")?, n("y")?, n("width")?, n("height")?],
+        })
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "role": self.role,
+            "rect": {
+                "x": self.rect[0],
+                "y": self.rect[1],
+                "width": self.rect[2],
+                "height": self.rect[3],
+            },
+        })
+    }
+}
+
 /// 用到时才问：第一次碰某个程序时，把「允许吗」交给宿主弹给用户。
 ///
 /// 为什么要这一层：预先在设置里逐个勾选，用户根本不知道模型会碰哪个窗口。
@@ -64,6 +95,13 @@ pub struct Cua {
     /// 每个应用上次读到的树。`show_diff` 拿它当基线，也靠它判断能不能沿用
     /// 上一代的元素 id。
     trees: Mutex<HashMap<String, TreeState>>,
+    /// 每个应用上一次树里每个元素的身份（role + rect）。
+    ///
+    /// 序号只是遍历下标。两次遍历之间界面多一个少一个元素，整段下标就平移，
+    /// 动作会静默落到隔壁控件上 —— 实测见过按「列表视图」结果是「前进」。
+    /// 截断的树不参与差分（`trees` 会被移除），但身份表必须一直留着，
+    /// 所以单独存一份，只放 role 和 rect，体积可以忽略。
+    shapes: Mutex<HashMap<String, Vec<Option<Shape>>>>,
     admission: Admission,
     /// 没有它就只能靠设置页预批；有它就在第一次用时问。
     gate: Option<Arc<dyn ConsentGate>>,
@@ -79,6 +117,7 @@ impl Cua {
             grants: Mutex::new(grants),
             snapshots: Mutex::new(Snapshots::new()),
             trees: Mutex::new(HashMap::new()),
+            shapes: Mutex::new(HashMap::new()),
             admission,
             gate: None,
             auto_approve: false,
@@ -242,6 +281,19 @@ impl Cua {
             if let Value::Object(m) = &mut args {
                 m.insert("element".into(), Value::from(id.index as u64));
             }
+            // 把这一代那个位置上元素的身份一起交给驱动。序号只是下标，驱动重走
+            // 一遍时界面可能已经多了或少了元素；带着 role + rect，它才能发现
+            // 对不上，并按身份把目标找回来，而不是照序号点下去。
+            let expect = self.shapes.lock().ok().and_then(|s| {
+                s.get(app)
+                    .and_then(|list| list.get(id.index).cloned())
+                    .flatten()
+            });
+            if let Some(expect) = expect
+                && let Value::Object(m) = &mut args
+            {
+                m.insert("expect".into(), expect.to_json());
+            }
         }
 
         // `get_tree` 的两个遍历参数在这里定死默认值：差分要靠参数完全一致才能
@@ -365,6 +417,11 @@ impl Cua {
                 .begin(app),
         };
         stamp_ids(&mut elements, generation);
+
+        // 身份表每一代都刷新，且**不受截断影响**：差分基线可以丢，身份不能丢。
+        if let Ok(mut shapes) = self.shapes.lock() {
+            shapes.insert(app.to_string(), elements.iter().map(Shape::of).collect());
+        }
 
         let diff = if show_diff {
             reusable

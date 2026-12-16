@@ -112,6 +112,34 @@ async fn approved_app_reaches_the_driver() {
 }
 
 #[tokio::test]
+async fn element_actions_carry_the_element_identity_to_the_driver() {
+    let driver = Arc::new(FakeDriver::new());
+    driver.set_tree(vec![json!({
+        "index": 0,
+        "role": "button",
+        "name": "列表视图",
+        "rect": { "x": 899, "y": 191, "width": 41, "height": 36 },
+    })]);
+    let c = cua(driver.clone(), Admission::image_capable());
+    c.grant("0x1", Grant::Allow).unwrap();
+
+    let tree = c.run("get_tree", json!({ "app": "0x1" })).await.unwrap();
+    let id = tree["elements"][0]["id"].as_str().unwrap().to_string();
+
+    c.run("invoke", json!({ "app": "0x1", "element": id }))
+        .await
+        .unwrap();
+
+    // 序号只是下标：驱动重走一遍时界面可能已经变了。role + rect 一起带过去，
+    // 它才有办法发现对不上、并把真正的目标找回来。
+    let calls = driver.take_calls();
+    let (_, args) = calls.last().expect("invoke 应该到过驱动");
+    assert_eq!(args["expect"]["role"], json!("button"));
+    assert_eq!(args["expect"]["rect"]["x"], json!(899));
+    assert_eq!(args["expect"]["rect"]["width"], json!(41));
+}
+
+#[tokio::test]
 async fn element_ids_carry_a_generation_and_stale_ones_are_refused() {
     let driver = Arc::new(FakeDriver::new());
     let c = cua(driver.clone(), Admission::image_capable());

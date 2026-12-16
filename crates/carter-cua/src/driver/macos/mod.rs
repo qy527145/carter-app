@@ -241,7 +241,14 @@ impl CuaDriver for MacosDriver {
                     .or_else(|| args.get("action").and_then(Value::as_str))
                     .unwrap_or("press");
                 let (max_elements, max_depth) = self.traversal_for(&app);
-                ax::invoke(pid, index, action, max_elements, max_depth)
+                ax::invoke(
+                    pid,
+                    index,
+                    action,
+                    expect_arg(&args).as_ref(),
+                    max_elements,
+                    max_depth,
+                )
             }
             "set_value" => {
                 let app = app_arg(&args)?.to_string();
@@ -252,14 +259,27 @@ impl CuaDriver for MacosDriver {
                     .and_then(Value::as_str)
                     .ok_or_else(|| CuaError::invalid_args("缺少 value"))?;
                 let (max_elements, max_depth) = self.traversal_for(&app);
-                ax::set_value(pid, index, value, max_elements, max_depth)
+                ax::set_value(
+                    pid,
+                    index,
+                    value,
+                    expect_arg(&args).as_ref(),
+                    max_elements,
+                    max_depth,
+                )
             }
             "focus" => {
                 let app = app_arg(&args)?.to_string();
                 let pid = pid_from(&app)?;
                 let index = element_index(&args)?;
                 let (max_elements, max_depth) = self.traversal_for(&app);
-                let mut out = ax::focus(pid, index, max_elements, max_depth)?;
+                let mut out = ax::focus(
+                    pid,
+                    index,
+                    expect_arg(&args).as_ref(),
+                    max_elements,
+                    max_depth,
+                )?;
                 // `focus` 刻意不激活应用。但键盘输入只在前台应用里才落地，所以把
                 // 这个事实一并交回去 —— 否则模型会把「focus 成功」读成「可以打字了」。
                 if let Value::Object(m) = &mut out {
@@ -275,7 +295,13 @@ impl CuaDriver for MacosDriver {
                 let pid = pid_from(&app)?;
                 let index = element_index(&args)?;
                 let (max_elements, max_depth) = self.traversal_for(&app);
-                ax::scroll_into_view(pid, index, max_elements, max_depth)
+                ax::scroll_into_view(
+                    pid,
+                    index,
+                    expect_arg(&args).as_ref(),
+                    max_elements,
+                    max_depth,
+                )
             }
             "activate" => {
                 let pid = pid_from(app_arg(&args)?)?;
@@ -463,6 +489,22 @@ impl CuaDriver for MacosDriver {
 // ---------------------------------------------------------------------------
 // 应用与窗口
 // ---------------------------------------------------------------------------
+
+/// 契约层随元素下标一起交过来的身份（role + rect）。
+///
+/// 序号是遍历下标，两次遍历之间界面增减一个元素，整段下标就平移 —— 动作会
+/// 静默落到隔壁控件上（实测：按「列表视图」结果是「前进」）。有了身份，驱动
+/// 才能在重走之后发现对不上，并把它找回来。
+fn expect_arg(args: &Value) -> Option<ax::Expect> {
+    let expect = args.get("expect")?;
+    let role = expect.get("role")?.as_str()?.to_string();
+    let rect = expect.get("rect")?;
+    let n = |key: &str| rect.get(key).and_then(Value::as_i64).map(|v| v as i32);
+    Some(ax::Expect {
+        role,
+        rect: Rect::new(n("x")?, n("y")?, n("width")?, n("height")?),
+    })
+}
 
 /// 应用 id 是 pid 的十进制字符串。用数字而不是 bundle id 当 id，是因为同一个
 /// 应用可以被启动多份（尤其是浏览器与 Electron 工具），只有 pid 分得开。
