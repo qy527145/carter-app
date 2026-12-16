@@ -26,10 +26,45 @@ unsafe extern "C" {
     pub fn CFDictionaryGetTypeID() -> usize;
     pub fn CFArrayGetCount(array: Ptr) -> isize;
     pub fn CFArrayGetValueAtIndex(array: Ptr, index: isize) -> Ptr;
+    pub fn CFArrayCreate(
+        allocator: Ptr,
+        values: *const Ptr,
+        num_values: isize,
+        call_backs: *const ArrayCallBacks,
+    ) -> Ptr;
     pub fn CFDictionaryGetValue(dict: Ptr, key: Ptr) -> Ptr;
     fn CFNumberGetValue(number: Ptr, the_type: i32, value_ptr: *mut c_void) -> u8;
     fn CFBooleanGetValue(boolean: Ptr) -> u8;
 }
+
+/// `CFArrayCallBacks`（CFArray.h）。
+///
+/// 只需要 retain / release 两项 —— 那正是 `kCFTypeArrayCallBacks` 的行为。
+/// 自己写一份，就不用为一个导出数据符号做 `extern static`。
+#[repr(C)]
+pub struct ArrayCallBacks {
+    version: isize,
+    retain: Option<unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void>,
+    release: Option<unsafe extern "C" fn(*const c_void, *const c_void)>,
+    copy_description: Option<unsafe extern "C" fn(*const c_void) -> *const c_void>,
+    equal: Option<unsafe extern "C" fn(*const c_void, *const c_void) -> u8>,
+}
+
+unsafe extern "C" fn array_retain(_alloc: *const c_void, value: *const c_void) -> *const c_void {
+    unsafe { CFRetain(value) }
+}
+
+unsafe extern "C" fn array_release(_alloc: *const c_void, value: *const c_void) {
+    unsafe { CFRelease(value) };
+}
+
+static ARRAY_CALLBACKS: ArrayCallBacks = ArrayCallBacks {
+    version: 0,
+    retain: Some(array_retain),
+    release: Some(array_release),
+    copy_description: None,
+    equal: None,
+};
 
 /// 持有 +1 引用的 CF 对象。所有 `Copy*` 规则的返回值都该包一层，
 /// 否则每次读树都会漏一个对象 —— 几百个元素乘上每轮调用，泄漏很快就有感知。
@@ -132,6 +167,22 @@ pub fn array_items(array: Ptr) -> Vec<Ptr> {
     (0..count)
         .map(|i| unsafe { CFArrayGetValueAtIndex(array, i) })
         .collect()
+}
+
+/// 用一组 CF 对象造一个 CFArray（+1 引用，调用方负责释放）。
+///
+/// AX 的 `AXSelectedRows` 这类属性要的是一个数组，而 CoreFoundation 没有
+/// 「从裸指针造数组」的安全入口，只能过 `CFArrayCreate`。
+pub fn array_of(items: &[Ptr]) -> Option<Owned> {
+    let array = unsafe {
+        CFArrayCreate(
+            std::ptr::null(),
+            items.as_ptr(),
+            items.len() as isize,
+            &raw const ARRAY_CALLBACKS,
+        )
+    };
+    Owned::new(array)
 }
 
 /// 字典取值。AX 的字典很少，但 `CGWindowListCopyWindowInfo` 返回的就是字典数组。

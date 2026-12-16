@@ -502,18 +502,70 @@ pub fn invoke(
     }
 }
 
-fn set_selected(element: &Owned, index: usize, flag: bool) -> CuaResult<Value> {
+/// 写一个布尔属性，返回 AX 错误码。
+fn write_bool(element: Element, name: Ptr, flag: bool) -> i32 {
     let value = CFBoolean::new(flag);
     let raw = std::ptr::from_ref(value).cast::<c_void>();
-    let code = unsafe { AXUIElementSetAttributeValue(element.as_ptr(), key("AXSelected"), raw) };
-    match code {
-        0 => Ok(json!({ "dispatched": true, "selected": flag })),
-        AX_ERROR_ATTRIBUTE_UNSUPPORTED => Err(CuaError::new(
-            ErrorCode::Native,
-            format!("元素 {index} 不接受 AXSelected（不是可选中的行或单元格）—— 改用 click"),
-        )),
-        other => Err(ax_error(other, "AXSelected")),
+    unsafe { AXUIElementSetAttributeValue(element, name, raw) }
+}
+
+fn read_selected(element: Element) -> Option<bool> {
+    attr_bool(element, key("AXSelected"))
+}
+
+/// 选中/取消选中。
+///
+/// 不能只写元素自己的 `AXSelected` 就报成功 —— **实测过**：Finder 的大纲行
+/// 写 `AXSelected` 返回 0（成功），读回来还是 `false`。所以这里三枪连打，每一枪
+/// 都读回来验证，最后仍然没变就报错，绝不能回一个假的 `selected: true`。
+///
+/// 三枪的顺序按代价排：
+/// 1. 元素自己的 `AXSelected`；
+/// 2. 它下面 cell 的 `AXSelected`（有些表格把状态挂在 cell 上）；
+/// 3. 往上找能接受 `AXSelectedRows` 的容器 —— 大纲和表格的选中权威在容器上。
+fn set_selected(element: &Owned, index: usize, flag: bool) -> CuaResult<Value> {
+    let at = element.as_ptr();
+
+    let _ = write_bool(at, key("AXSelected"), flag);
+    if read_selected(at) == Some(flag) {
+        return Ok(json!({ "dispatched": true, "selected": flag, "via": "AXSelected" }));
     }
+
+    for cell in attr_array(at, key("AXChildren")) {
+        let _ = write_bool(cell.as_ptr(), key("AXSelected"), flag);
+        if read_selected(at) == Some(flag) {
+            return Ok(json!({ "dispatched": true, "selected": flag, "via": "cell" }));
+        }
+    }
+
+    let rows: Vec<cf::Ptr> = if flag { vec![at] } else { Vec::new() };
+    let Some(rows) = cf::array_of(&rows) else {
+        return Err(CuaError::new(
+            ErrorCode::Internal,
+            "建不出 AXSelectedRows 数组",
+        ));
+    };
+    let mut parent = attr_array(at, key("AXParent")).into_iter().next();
+    for _ in 0..6 {
+        let Some(node) = parent else { break };
+        let code = unsafe {
+            AXUIElementSetAttributeValue(node.as_ptr(), key("AXSelectedRows"), rows.as_ptr())
+        };
+        if code == 0 && read_selected(at) == Some(flag) {
+            return Ok(json!({ "dispatched": true, "selected": flag, "via": "AXSelectedRows" }));
+        }
+        parent = attr_array(node.as_ptr(), key("AXParent"))
+            .into_iter()
+            .next();
+    }
+
+    Err(CuaError::new(
+        ErrorCode::Native,
+        format!(
+            "元素 {index} 的选中状态写不进去：试过自己的 AXSelected、子 cell、以及上溯 6 层父容器的 AXSelectedRows，读回来仍是 selected={:?} —— 改用 click",
+            read_selected(at)
+        ),
+    ))
 }
 
 /// 把输入焦点设到元素上。
