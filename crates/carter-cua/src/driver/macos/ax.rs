@@ -452,6 +452,25 @@ fn ax_action(name: &str) -> Option<&'static str> {
     })
 }
 
+/// 元素操作分两类：能 `AXUIElementPerformAction` 的，和只能写属性的。
+enum AxStep {
+    Perform(&'static str),
+    /// 写 `AXSelected`。
+    ///
+    /// 选中**不是**动作。Finder 的大纲行（`AXOutline` / `subrole=outline_row`）
+    /// 明确不实现 `AXPress`，但 `AXSelected` 是可写的 —— 这是这类控件唯一的
+    /// 选中入口。把它当成「又一个动作名」会得到一条「元素不支持」的假报错。
+    Selected(bool),
+}
+
+fn ax_step(name: &str) -> Option<AxStep> {
+    Some(match name {
+        "select" => AxStep::Selected(true),
+        "deselect" => AxStep::Selected(false),
+        other => AxStep::Perform(ax_action(other)?),
+    })
+}
+
 /// 触发元素上的一个动作（默认 `AXPress`）。**不移动指针、不改变焦点。**
 pub fn invoke(
     pid: i32,
@@ -461,19 +480,39 @@ pub fn invoke(
     max_depth: u32,
 ) -> CuaResult<Value> {
     ensure_trusted()?;
-    let named = ax_action(action)
+    // 先解析动作再走树：动作名拼错时不该先白遍历一遍。
+    let step = ax_step(action)
         .ok_or_else(|| CuaError::invalid_args(format!("不认识的元素动作 `{action}`")))?;
     let element = element_at(pid, index, max_elements, max_depth)?;
-    let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key(named)) };
+    match step {
+        AxStep::Selected(flag) => set_selected(&element, index, flag),
+        AxStep::Perform(named) => {
+            let code = unsafe { AXUIElementPerformAction(element.as_ptr(), key(named)) };
+            match code {
+                0 => Ok(json!({ "dispatched": true, "action": named })),
+                AX_ERROR_ACTION_UNSUPPORTED => Err(CuaError::new(
+                    ErrorCode::Native,
+                    format!(
+                        "元素 {index} 不支持 {named}（可能不是按钮，或该动作不适用于它）—— 改用 click，或换一个元素"
+                    ),
+                )),
+                other => Err(ax_error(other, named)),
+            }
+        }
+    }
+}
+
+fn set_selected(element: &Owned, index: usize, flag: bool) -> CuaResult<Value> {
+    let value = CFBoolean::new(flag);
+    let raw = std::ptr::from_ref(value).cast::<c_void>();
+    let code = unsafe { AXUIElementSetAttributeValue(element.as_ptr(), key("AXSelected"), raw) };
     match code {
-        0 => Ok(json!({ "dispatched": true, "action": named })),
-        AX_ERROR_ACTION_UNSUPPORTED => Err(CuaError::new(
+        0 => Ok(json!({ "dispatched": true, "selected": flag })),
+        AX_ERROR_ATTRIBUTE_UNSUPPORTED => Err(CuaError::new(
             ErrorCode::Native,
-            format!(
-                "元素 {index} 不支持 {named}（可能不是按钮，或该动作不适用于它）—— 改用 click，或换一个元素"
-            ),
+            format!("元素 {index} 不接受 AXSelected（不是可选中的行或单元格）—— 改用 click"),
         )),
-        other => Err(ax_error(other, named)),
+        other => Err(ax_error(other, "AXSelected")),
     }
 }
 
@@ -632,6 +671,18 @@ mod tests {
         // 动作名只会把拼写错误变成一条「元素不支持」的假报错。
         assert_eq!(ax_action("AXPress"), None);
         assert_eq!(ax_action("terminate"), None);
+        // 选中不是动作，不该出现在动作表里。
+        assert_eq!(ax_action("select"), None);
+    }
+
+    #[test]
+    fn selection_is_a_property_not_an_action() {
+        // Finder 的大纲行不实现 AXPress，只认 AXSelected。把它编进动作表会得到
+        // 「元素不支持 press」这种假报错 —— 实测已经踩过一次。
+        assert!(matches!(ax_step("select"), Some(AxStep::Selected(true))));
+        assert!(matches!(ax_step("deselect"), Some(AxStep::Selected(false))));
+        assert!(matches!(ax_step("press"), Some(AxStep::Perform("AXPress"))));
+        assert!(ax_step("AXSelected").is_none());
     }
 
     #[test]
@@ -646,7 +697,7 @@ mod tests {
         assert!(!names.is_empty());
         for name in names {
             assert!(
-                ax_action(name).is_some(),
+                ax_step(name).is_some(),
                 "schema 里列的 `{name}` 没有对应的 AX 动作"
             );
         }
