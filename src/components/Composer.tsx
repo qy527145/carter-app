@@ -21,6 +21,7 @@ import {
   ListOrdered,
   LoaderCircle,
   Phone,
+  Search,
   Send,
   Sparkles,
   Square,
@@ -46,6 +47,7 @@ import { useT } from "../lib/i18n";
 import { activeLocale } from "../lib/i18nContext";
 import { isImeComposing } from "../lib/ime";
 import { displayName, modelTitle, useModelCatalog } from "../lib/modelLabel";
+import { matchModels } from "../lib/modelSearch";
 import { contextSummary, formatContext, parseContexts } from "../lib/promptContext";
 import { formatQuote, stripQuoteTags } from "../lib/quote";
 import * as ops from "../lib/sessionOps";
@@ -56,6 +58,7 @@ import { type QueuedPrompt, useStore } from "../store";
 import { ContextChips } from "./ContextChip";
 import { ContextPanel } from "./ContextPanel";
 import { CallOverlay } from "./call/CallOverlay";
+import { Input } from "./ui/Input";
 import { QuoteBlock } from "./ui/Quote";
 
 // ---------------------------------------------------------------------------
@@ -1235,62 +1238,151 @@ ${t("composer.clickToSwitchModel")}`
           {/* 只负责「点别处关掉」的全屏遮罩，不参与定位。它在 DOM 上先于菜单，
               所以菜单（z-50 > z-40）盖在它上面，点击仍然落得到菜单项。 */}
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <ModelMenu groups={groups} current={modelRef} onPick={pick} />
+          <ModelMenu
+            groups={groups}
+            current={modelRef}
+            onPick={pick}
+            onClose={() => setOpen(false)}
+          />
         </>
       )}
     </div>
   );
 }
 
+/**
+ * 对话里的模型菜单。
+ *
+ * 渠道一多，这个菜单就变成一条得滚很久的长卷 —— 所以顶上固定一个搜索框：
+ * 输入即过滤，↑↓ 选、Enter 确认、Esc 关掉。匹配规则和「设置 › 模型」页共用
+ * `matchModels`，两处搜「图片」得到的是同一批模型。
+ *
+ * 打开时把光标停在当前模型上，换的不是「随便一个」时也少按几下。
+ */
 function ModelMenu({
   groups,
   current,
   onPick,
+  onClose,
 }: {
   groups: [string, ModelRow[]][];
   current: string;
   onPick: (ref: string) => void;
+  onClose: () => void;
 }) {
   const t = useT();
-  const ref = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  // 打开时的默认高亮 = 当前模型在整张表里的位置（找不到就从头开始）。
+  const [active, setActive] = useState(() => {
+    const i = groups.flatMap(([, list]) => list).findIndex((m) => m.reference === current);
+    return Math.max(i, 0);
+  });
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // 过滤后重新编号：键盘要在一个连续的下标上走，渲染还得按渠道分组。
+  const shown = useMemo(() => {
+    let i = 0;
+    return groups
+      .map(([provider, list]) => ({
+        provider,
+        rows: matchModels(list, query).map((m) => ({ m, idx: i++ })),
+      }))
+      .filter((g) => g.rows.length > 0);
+  }, [groups, query]);
+
+  const flat = useMemo(() => shown.flatMap((g) => g.rows.map((r) => r.m)), [shown]);
+
+  // 用键盘走到屏幕外的项时把它带进视野；`nearest` 保证鼠标悬停不会触发滚动。
+  useEffect(() => {
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-model-idx="${active}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
+  function pick(target?: ModelRow) {
+    const m = target ?? flat[active];
+    if (m) onPick(m.reference);
+  }
+
   return (
     <div
-      ref={ref}
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-full left-0 z-50 mb-2 max-h-80 w-72 overflow-y-auto rounded-lg bg-card py-1 shadow-lift"
+      className="absolute bottom-full left-0 z-50 mb-2 w-72 overflow-hidden rounded-lg bg-card shadow-lift"
     >
-      {groups.length === 0 && (
-        <div className="px-3 py-2 text-xs text-dim">{t("composer.noModels")}</div>
-      )}
-      {groups.map(([provider, list]) => (
-        <div key={provider}>
-          <div className="px-3 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wider text-dim">
-            {provider}
-          </div>
-          {list.map((m) => (
-            <button
-              key={m.reference}
-              onClick={() => onPick(m.reference)}
-              title={`${m.reference}
-实际请求：${m.api_name}${
-                m.meta
-                  ? `
-元数据：${m.meta}`
-                  : ""
-              }`}
-              className={`flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors hover:bg-ink/5 ${
-                m.reference === current ? "text-ink" : "text-dim"
-              }`}
-            >
-              <span className="w-3 shrink-0">{m.reference === current ? "✓" : ""}</span>
-              {/* 显示目录展示名（「Claude Opus 5.5」），块名放右边 —— 块名是
-                  配置里的身份，展示名是认得出这是哪个模型的那个名字。 */}
-              <span className="min-w-0 flex-1 truncate text-xs">{m.label ?? m.name}</span>
-              <span className="mono shrink-0 text-[10px] text-dim">{m.name}</span>
-            </button>
-          ))}
+      <div className="border-b border-edge p-1.5">
+        <div className="relative">
+          <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-dim" />
+          <Input
+            autoFocus
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              // 换一批结果就从第一条重新开始 —— 否则高亮可能落在已经不在列表里的位置上。
+              setActive(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActive((i) => Math.min(i + 1, flat.length - 1));
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActive((i) => Math.max(i - 1, 0));
+              } else if (e.key === "Enter") {
+                // 输入法选词的那一下回车不是「确认」，否则打英文会把半截词选走。
+                if (isImeComposing(e)) return;
+                e.preventDefault();
+                pick();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                onClose();
+              }
+            }}
+            placeholder={t("composer.searchModel")}
+            aria-label={t("composer.searchModel")}
+            className="py-1 pl-7 text-xs"
+          />
         </div>
-      ))}
+      </div>
+
+      <div ref={listRef} className="max-h-72 overflow-y-auto py-1">
+        {groups.length === 0 && (
+          <div className="px-3 py-2 text-xs text-dim">{t("composer.noModels")}</div>
+        )}
+        {groups.length > 0 && flat.length === 0 && (
+          <div className="px-3 py-3 text-xs text-dim">{t("composer.noMatchModel")}</div>
+        )}
+        {shown.map(({ provider, rows }) => (
+          <div key={provider}>
+            <div className="px-3 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wider text-dim">
+              {provider}
+            </div>
+            {rows.map(({ m, idx }) => (
+              <button
+                key={m.reference}
+                data-model-idx={idx}
+                onClick={() => pick(m)}
+                onMouseEnter={() => setActive(idx)}
+                title={`${m.reference}
+实际请求：${m.api_name}${
+                  m.meta
+                    ? `
+元数据：${m.meta}`
+                    : ""
+                }`}
+                className={`flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors ${
+                  idx === active ? "bg-ink/5" : ""
+                } ${m.reference === current ? "text-ink" : "text-dim"}`}
+              >
+                <span className="w-3 shrink-0">{m.reference === current ? "✓" : ""}</span>
+                {/* 显示目录展示名（「Claude Opus 5.5」），块名放右边 —— 块名是
+                    配置里的身份，展示名是认得出这是哪个模型的那个名字。 */}
+                <span className="min-w-0 flex-1 truncate text-xs">{m.label ?? m.name}</span>
+                <span className="mono shrink-0 text-[10px] text-dim">{m.name}</span>
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

@@ -640,6 +640,11 @@ const DICT: Record<string, readonly [string, string]> = {
   "composer.compacting": ["压缩中", "Compacting"],
   "composer.clickToSwitchModel": ["点击切换模型", "Click to switch model"],
   "composer.pickModel": ["选择模型", "Choose model"],
+  "composer.searchModel": [
+    "搜模型：名称、引用、能力…",
+    "Search models: name, reference, capability…",
+  ],
+  "composer.noMatchModel": ["没有匹配的模型，试试别的词。", "No model matches — try another word."],
   "composer.noModels": [
     "没有可用的模型，先去「设置 → 渠道」配一个。",
     "No models available — add one under Settings → Providers.",
