@@ -1832,7 +1832,6 @@ const DICT: Record<string, readonly [string, string]> = {
     "搜模型：引用、名称、能力…",
     "Search models: reference, name, capability…",
   ],
-  "models.searchScope": ["引用 / 名称 / 能力", "reference / name / capability"],
   "models.searchCount": ["{n} / {total}", "{n} / {total}"],
   "models.noMatch": ["没有匹配「{q}」的模型。", "No model matches “{q}”."],
   "models.clearSearch": ["清空搜索", "Clear search"],

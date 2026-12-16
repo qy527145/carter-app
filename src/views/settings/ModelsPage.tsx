@@ -71,7 +71,7 @@ function RoleTag({
       ? "bg-tone-blue-soft text-tone-blue"
       : "bg-tone-violet-soft text-tone-violet"
     : "text-dim hover:bg-ink/5 hover:text-ink";
-  const cls = `inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${look}`;
+  const cls = `inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[10px] font-medium ${look}`;
   const inner = (
     <>
       <Icon size={10} className="icon-optical shrink-0" />
@@ -500,11 +500,7 @@ function ModelList({
               <X size={12} />
             </IconButton>
           </span>
-        ) : (
-          <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-dim">
-            {t("models.searchScope")}
-          </span>
-        )}
+        ) : null}
       </div>
 
       {shown.length === 0 ? (
