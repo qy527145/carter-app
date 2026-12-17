@@ -650,6 +650,183 @@ mod live_commands {
         );
         assert!(matches!(queued.front(), Some(Command::Compact)));
     }
+
+    /// 生成中渠道改名：标签当场换成新渠道名（实际请求名不变），按新名字重新解析
+    /// 挂到下一个轮次边界 —— 这一轮接着用手上的 provider，不被打断。
+    #[test]
+    pub(super) fn a_provider_rename_mid_turn_renames_the_label_and_waits_for_the_boundary() {
+        let mut ctx = live_ctx();
+        ctx.model.key = "old/sonnet".into();
+        ctx.model.provider = "old".into();
+        ctx.model.api_name = "claude-sonnet".into();
+        let mut events = ctx.shell.subscribe();
+        let mut queued = VecDeque::new();
+        let (mut goal, mut changes) = (None, None);
+
+        let stop = handle_live_command(
+            Command::ProviderRenamed {
+                from: "old".into(),
+                to: "new".into(),
+            },
+            &ctx,
+            &mut queued,
+            &mut goal,
+            &mut changes,
+            0,
+        );
+        assert!(!stop, "渠道改名不是停下这一轮");
+        assert!(
+            queued.is_empty(),
+            "不排进轮末队列：/goal 连着跑多轮时排队要等整串结束，挂起切换每轮开头就会取走"
+        );
+        assert_eq!(
+            take_pending_model(&ctx).as_deref(),
+            Some("new/sonnet"),
+            "按新渠道名挂到下一个轮次边界"
+        );
+        let mut got = None;
+        while let Ok(ev) = events.try_recv() {
+            if let AppEvent::Session {
+                event: SessionEvent::ModelChanged { model, model_ref },
+                ..
+            } = ev
+            {
+                got = Some((model, model_ref));
+            }
+        }
+        assert_eq!(
+            got,
+            Some(("claude-sonnet".to_string(), "new/sonnet".to_string())),
+            "标签当场换成新引用，实际请求名不变"
+        );
+    }
+
+    /// 生成中已经挂着一个换模型（选的是旧渠道下的另一个模型）：渠道改名时它的
+    /// 名字也要跟着改 —— 否则到边界时旧渠道已经不在配置里，那次切换只会报找不到渠道。
+    #[test]
+    pub(super) fn a_provider_rename_mid_turn_renames_an_already_pending_switch() {
+        let mut ctx = live_ctx();
+        ctx.model.key = "old/sonnet".into();
+        ctx.model.provider = "old".into();
+        let mut queued = VecDeque::new();
+        let (mut goal, mut changes) = (None, None);
+        handle_live_command(
+            Command::SetModel {
+                model: "old/opus".into(),
+            },
+            &ctx,
+            &mut queued,
+            &mut goal,
+            &mut changes,
+            0,
+        );
+        handle_live_command(
+            Command::ProviderRenamed {
+                from: "old".into(),
+                to: "new".into(),
+            },
+            &ctx,
+            &mut queued,
+            &mut goal,
+            &mut changes,
+            0,
+        );
+        assert_eq!(take_pending_model(&ctx).as_deref(), Some("new/opus"));
+    }
+
+    /// 别的渠道改名，这条会话不动。
+    #[test]
+    pub(super) fn a_provider_rename_for_another_channel_leaves_the_session_alone() {
+        let ctx = live_ctx();
+        let mut queued = VecDeque::new();
+        let (mut goal, mut changes) = (None, None);
+        handle_live_command(
+            Command::ProviderRenamed {
+                from: "other".into(),
+                to: "renamed".into(),
+            },
+            &ctx,
+            &mut queued,
+            &mut goal,
+            &mut changes,
+            0,
+        );
+        assert_eq!(take_pending_model(&ctx), None);
+    }
+}
+
+/// 渠道改名会改写开着的会话句柄上的模型引用（见 `session::follow_provider_rename`）。
+#[cfg(test)]
+mod provider_rename {
+    use super::*;
+
+    fn info(key: &str, provider: &str) -> ModelInfo {
+        ModelInfo {
+            key: key.into(),
+            provider: provider.into(),
+            api_name: key
+                .split_once('/')
+                .map(|(_, m)| m.to_string())
+                .unwrap_or_else(|| key.into()),
+            context_window: 100_000,
+            max_output_tokens: 8_000,
+            tokenizer: "cl100k".into(),
+            capabilities: vec![],
+            pricing: carter::registry::Pricing {
+                input: 0.0,
+                output: 0.0,
+                cache_write: None,
+                cache_read: None,
+            },
+            default_reasoning: None,
+        }
+    }
+
+    /// 改渠道名要**立刻**改掉开着的会话句柄上的模型引用：
+    ///
+    /// * 界面标签靠会话自己报的引用 —— 不改就一直写着旧渠道名；
+    /// * `/btw` 按父会话句柄上的引用去新配置里解析 —— 不改就报找不到渠道。
+    ///
+    /// 重新解析交给会话任务（`Command::ProviderRenamed`），句柄先换。
+    #[test]
+    pub(super) fn renaming_a_provider_rewrites_open_handles_immediately() {
+        let shell = AppShell::new(Config::default());
+        let dir = std::env::temp_dir();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let handle = SessionHandle::new(
+            "rename-live".into(),
+            dir.clone(),
+            info("old/sonnet", "old"),
+            None,
+            tx,
+        );
+        shell.sessions.insert(handle.id.clone(), handle.clone());
+
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let other = SessionHandle::new(
+            "rename-other".into(),
+            dir,
+            info("other/opus", "other"),
+            None,
+            tx2,
+        );
+        shell.sessions.insert(other.id.clone(), other.clone());
+
+        crate::session::follow_provider_rename(&shell, "old", "new");
+
+        let m = handle.model.load_full();
+        assert_eq!(m.key, "new/sonnet");
+        assert_eq!(m.provider, "new");
+        assert_eq!(m.api_name, "sonnet", "模型本身不变");
+        match rx.try_recv() {
+            Ok(Command::ProviderRenamed { from, to }) => {
+                assert_eq!((from.as_str(), to.as_str()), ("old", "new"));
+            }
+            _ => panic!("会话任务应当收到 ProviderRenamed"),
+        }
+        assert!(rx2.try_recv().is_err(), "别的渠道的会话不该被动");
+        assert_eq!(other.model.load().key, "other/opus");
+    }
 }
 
 #[cfg(test)]
@@ -870,6 +1047,7 @@ mod live_turn {
             last_message_at: None,
             changes: None,
             changes_turn: 0,
+            model_unsaved: false,
             overhead: 0,
             breakdown: None,
             reported: Arc::default(),
@@ -1211,6 +1389,120 @@ mod live_turn {
         assert!(!ok, "被中断的调用不能标成成功");
         assert!(content.contains("中断") || !content.is_empty());
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 还没说过话的新会话换模型 / 渠道改名：不先往会话文件里写 `SessionMeta` ——
+    /// 惰性 Recorder 会因此把文件建出来，一条空会话就出现在侧栏里。
+    /// 第一条消息落盘后由 `flush_model` 补写，文件最后那份 `SessionMeta` 是新模型。
+    #[test]
+    pub(super) fn a_model_change_before_the_first_message_waits_for_the_file_to_exist() {
+        let (
+            Fixture {
+                mut runner, dir, ..
+            },
+            _env,
+        ) = fixture("unsent-model");
+        let path = dir.join("unsent.jsonl");
+        let header = carter::session::Record::new(carter::session::RecordKind::SessionMeta(
+            runner.meta.clone(),
+        ));
+        let mut thread = Thread::new_empty();
+        thread.set_recorder(Arc::new(carter::session::Recorder::deferred(
+            &path, &header,
+        )));
+        runner.thread = thread;
+        runner.ctx.model.key = "new/sonnet".into();
+        runner.ctx.model.provider = "new".into();
+
+        runner.persist_model();
+        assert!(!path.exists(), "一句没发的新会话不该因为换模型落到盘上");
+
+        runner.thread.append_user("第一句话");
+        runner.flush_model();
+        assert!(path.exists(), "第一条消息落盘后文件才建出来");
+        assert_eq!(
+            crate::transcript::model_ref(&path).as_deref(),
+            Some("new/sonnet"),
+            "欠着的那条 SessionMeta 要补在文件里"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 空闲时收到渠道改名：按新名字重新解析出 provider（`provider` 字段也换到新渠道，
+    /// 起标题、代理、抓包查的都是它），模型本身与连接信息不变，并通知界面换标签。
+    #[test]
+    pub(super) fn following_a_provider_rename_rebinds_an_idle_session_to_the_new_name() {
+        let (
+            Fixture {
+                mut runner,
+                handle,
+                mut events,
+                dir,
+                ..
+            },
+            _env,
+        ) = fixture("provider-rename");
+        // 隔离模型缓存目录：`catalog::read_cache` 缺缓存时会写一份内置快照。
+        let prev = std::env::var_os("CARTER_HOME");
+        let home = dir.join("carter-home");
+        std::fs::create_dir_all(&home).unwrap();
+        // SAFETY: `fixture` 返回的 `EnvHome` 攥着 `paths::ENV_LOCK`，别的测试进不来。
+        unsafe { std::env::set_var("CARTER_HOME", &home) };
+
+        let mut config = Config::default();
+        let mut models = std::collections::HashMap::new();
+        models.insert(
+            "m".to_string(),
+            carter::config::ModelEntry {
+                meta: "local/m".into(),
+                api_name: Some("m-upstream".into()),
+                default_reasoning: None,
+            },
+        );
+        config.providers.insert(
+            "new".into(),
+            carter::config::ProviderConfig {
+                kind: "openai_chat".into(),
+                api_key: Some("sk-test".into()),
+                base_url: Some("http://127.0.0.1:9/v1".into()),
+                models,
+                ..Default::default()
+            },
+        );
+        runner.ctx.shell.config.store(Arc::new(config));
+        runner.ctx.model = ModelInfo {
+            key: "old/m".into(),
+            provider: "old".into(),
+            api_name: "m".into(),
+            ..runner.ctx.model.clone()
+        };
+        handle.model.store(Arc::new(runner.ctx.model.clone()));
+
+        runner.follow_provider_rename("old", "new");
+        match prev {
+            Some(v) => unsafe { std::env::set_var("CARTER_HOME", v) },
+            None => unsafe { std::env::remove_var("CARTER_HOME") },
+        }
+
+        assert_eq!(runner.ctx.model.key, "new/m");
+        assert_eq!(
+            runner.ctx.model.provider, "new",
+            "provider 查配置要认新渠道"
+        );
+        assert_eq!(runner.ctx.model.api_name, "m-upstream");
+        assert_eq!(handle.model.load().key, "new/m");
+        let mut got = None;
+        while let Ok(ev) = events.try_recv() {
+            if let AppEvent::Session {
+                event: SessionEvent::ModelChanged { model_ref, .. },
+                ..
+            } = ev
+            {
+                got = Some(model_ref);
+            }
+        }
+        assert_eq!(got.as_deref(), Some("new/m"), "界面标签要跟着换");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -654,23 +654,77 @@ pub fn save_provider_reload(
     let mut doc = load_doc()?;
     save_provider(&mut doc, d)?;
     apply(shell, &doc)?;
-    // 定时任务存的也是 `渠道/模型`，不跟着改的话到点就开不出会话。
-    // 配置已经写成功了，这一步失败只记一笔，不回滚。
+    // 配置已经写成功了，下面这些跟着改名的引用失败只记一笔，不回滚。
     if let Some(old) = d.rename_from.as_deref().filter(|o| *o != d.name) {
-        for mut s in shell.schedules.list() {
-            if let Some(next) = s
-                .model
-                .as_deref()
-                .and_then(|r| renamed_ref(r, old, &d.name))
-            {
-                s.model = Some(next);
-                if let Err(e) = shell.schedules.upsert(s) {
-                    tracing::warn!("渠道改名后更新定时任务失败：{e}");
-                }
+        follow_rename(shell, old, &d.name);
+    }
+    provider_detail(&d.name)
+}
+
+/// 渠道改名之后，配置文件之外存着 `渠道/模型` 引用的地方一起改。
+///
+/// `[agent]` 里的主模型、副模型在 [`rename_provider`] 里已经随文档改过；这里是另外
+/// 几份各自落盘的，不跟着改的话改完名字它们就指向一个不存在的渠道：
+///
+/// * 开着的会话 —— 对话中途改名，标签不更新、`/btw` 打不开（见 `session::follow_provider_rename`）；
+/// * 定时任务 —— 到点开不出会话；
+/// * 场景模型（`settings.json`）与助理的工单执行 / 评估模型 —— 回落链会悄悄跳过它们，
+///   用户在设置页选好的模型就这么不生效了，也没有任何提示。
+fn follow_rename(shell: &crate::shell::AppShell, old: &str, new: &str) {
+    crate::session::follow_provider_rename(shell, old, new);
+
+    for mut s in shell.schedules.list() {
+        if let Some(next) = s.model.as_deref().and_then(|r| renamed_ref(r, old, new)) {
+            s.model = Some(next);
+            if let Err(e) = shell.schedules.upsert(s) {
+                tracing::warn!("渠道改名后更新定时任务失败：{e}");
             }
         }
     }
-    provider_detail(&d.name)
+
+    let mut app = crate::app_settings::AppSettings::load();
+    if rename_refs(app.scene_models.values_mut(), old, new) {
+        match app.save() {
+            // 界面上的设置是整份覆盖写回的：不让它重拉，下一次改主题就把这里改好的绑定盖回去。
+            Ok(()) => shell.emit(crate::protocol::AppEvent::SettingsChanged),
+            Err(e) => tracing::warn!("渠道改名后更新场景模型失败：{e}"),
+        }
+    }
+
+    let touched = shell.assistant.read(|s| {
+        [&s.settings.work_model, &s.settings.eval_model]
+            .into_iter()
+            .flatten()
+            .any(|r| renamed_ref(r, old, new).is_some())
+    });
+    if touched {
+        let saved = shell.assistant.with(|s| {
+            let settings = &mut s.settings;
+            rename_refs(
+                [&mut settings.work_model, &mut settings.eval_model]
+                    .into_iter()
+                    .flatten(),
+                old,
+                new,
+            );
+        });
+        match saved {
+            Ok(()) => shell.emit(crate::protocol::AppEvent::AssistantChanged),
+            Err(e) => tracing::warn!("渠道改名后更新助理模型失败：{e}"),
+        }
+    }
+}
+
+/// 就地把一组引用里属于 `old` 渠道的改成 `new`。返回有没有改到。
+fn rename_refs<'a>(refs: impl IntoIterator<Item = &'a mut String>, old: &str, new: &str) -> bool {
+    let mut changed = false;
+    for r in refs {
+        if let Some(next) = renamed_ref(r, old, new) {
+            *r = next;
+            changed = true;
+        }
+    }
+    changed
 }
 
 pub fn remove_provider_reload(shell: &crate::shell::AppShell, name: &str) -> Result<(), String> {
@@ -1480,6 +1534,94 @@ whatever = true
         unsafe { std::env::remove_var("CARTER_HOME") };
         let _ = std::fs::remove_dir_all(dir);
         out
+    }
+
+    /// 渠道改名会连带改 `settings.json` / `assistant.json` / `schedules.json`，
+    /// 这几份都住在 `CARTER_APP_HOME` 下 —— 不放临时目录的话会碰用户真实的数据。
+    fn with_temp_homes<T>(tag: &str, f: impl FnOnce() -> T) -> T {
+        let _guard = crate::paths::ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let root =
+            std::env::temp_dir().join(format!("carter-app-homes-{tag}-{}", std::process::id()));
+        let home = root.join("carter");
+        let app = root.join("app");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&app).unwrap();
+        let prev_home = std::env::var_os("CARTER_HOME");
+        let prev_app = std::env::var_os("CARTER_APP_HOME");
+        // SAFETY: 与其它改进程级环境变量的测试共用 `paths::ENV_LOCK`。
+        unsafe {
+            std::env::set_var("CARTER_HOME", &home);
+            std::env::set_var("CARTER_APP_HOME", &app);
+        }
+        let out = f();
+        match prev_home {
+            Some(v) => unsafe { std::env::set_var("CARTER_HOME", v) },
+            None => unsafe { std::env::remove_var("CARTER_HOME") },
+        }
+        match prev_app {
+            Some(v) => unsafe { std::env::set_var("CARTER_APP_HOME", v) },
+            None => unsafe { std::env::remove_var("CARTER_APP_HOME") },
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        out
+    }
+
+    /// 改渠道名之后，配置文件之外存着 `渠道/模型` 引用的地方要一起改：
+    /// 场景模型（`settings.json`）、助理的工单执行 / 评估模型、定时任务。
+    /// 不改的话它们悄悄指向一个已经不存在的渠道 —— 回落链跳过、到点开不出会话。
+    #[test]
+    fn renaming_a_provider_follows_refs_outside_the_config_file() {
+        with_temp_homes("rename-follow", || {
+            let shell = crate::shell::AppShell::new(carter::config::Config::default());
+
+            let mut app = crate::app_settings::AppSettings::default();
+            app.scene_models.insert("title".into(), "ws/haiku".into());
+            app.scene_models
+                .insert("compact".into(), "other/opus".into());
+            app.save().unwrap();
+
+            shell
+                .assistant
+                .with(|s| {
+                    s.settings.work_model = Some("ws/opus".into());
+                    s.settings.eval_model = Some("other/opus".into());
+                })
+                .unwrap();
+
+            let sched = crate::schedules::Schedule::new(
+                "晨报",
+                "总结一下",
+                crate::schedules::ScheduleKind::Interval { every_minutes: 60 },
+                ".",
+                Some("ws/haiku".into()),
+            )
+            .unwrap();
+            shell.schedules.upsert(sched).unwrap();
+
+            follow_rename(&shell, "ws", "relay");
+
+            let app = crate::app_settings::AppSettings::load();
+            assert_eq!(
+                app.scene_models.get("title").map(String::as_str),
+                Some("relay/haiku")
+            );
+            assert_eq!(
+                app.scene_models.get("compact").map(String::as_str),
+                Some("other/opus"),
+                "别的渠道的引用不动"
+            );
+            let (work, eval) = shell
+                .assistant
+                .read(|s| (s.settings.work_model.clone(), s.settings.eval_model.clone()));
+            assert_eq!(work.as_deref(), Some("relay/opus"));
+            assert_eq!(eval.as_deref(), Some("other/opus"));
+            let rows = shell.schedules.list();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].model.as_deref(), Some("relay/haiku"));
+        });
     }
 
     /// 首次启动（没有 config.toml）：建一个空的起步渠道，什么都不替用户猜；

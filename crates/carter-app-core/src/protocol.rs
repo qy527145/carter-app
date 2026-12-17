@@ -103,6 +103,12 @@ pub enum Command {
     RetryReply { turn: u32 },
     /// 切换本会话使用的模型（`provider/model` 形式）。
     SetModel { model: String },
+    /// 渠道改了名（设置页保存渠道时）：模型引用里的渠道名跟着换，模型本身不变。
+    ///
+    /// 后端内部发的（见 `session::follow_provider_rename`），前端不发，所以 `types.ts`
+    /// 里没有对应项 —— 与 `Record` 一样。不复用 `SetModel`：那条会弹「模型已切换」
+    /// 「这一轮结束后切换」，而用户只是改了个名字，对话本身什么都没换。
+    ProviderRenamed { from: String, to: String },
     /// 回答 `ask_user_question` 提的问题。
     ///
     /// `answers` 与问题一一对应，每项是该问题选中的标签（或自由输入）。

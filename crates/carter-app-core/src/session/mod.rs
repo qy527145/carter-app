@@ -516,6 +516,7 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
         last_message_at: last_written,
         changes: None,
         changes_turn: 0,
+        model_unsaved: false,
         overhead: 0,
         breakdown: None,
         reported: Arc::default(),
@@ -550,6 +551,36 @@ pub fn start_session(shell: Arc<AppShell>, opts: SessionOptions) -> carter::Resu
         agent_progress: Vec::new(),
         usage,
     })
+}
+
+/// 渠道改了名：开着的会话跟着换名，对话不断、不重开。
+///
+/// 每条会话的模型引用（`渠道/模型`）是开会话时解析好记在句柄与会话任务手里的，配置
+/// 热重载碰不到它们 —— 不跟着改的话，改完名字：
+///
+/// * 输入框下面那个「当前模型」还写着旧渠道名（界面认的是会话自己报的引用）；
+/// * `/btw` 打不开：侧边聊天按父会话**句柄上**的引用去新配置里解析，旧渠道已经没了；
+/// * 下一次换模型、起标题、压缩……凡是拿 `model.provider` 去查配置的地方都查空。
+///
+/// 两步：句柄上那份**当场**改名（侧边聊天、接回会话读的就是它，不必等会话任务轮到
+/// 这条命令）；再通知会话任务按新名字重新解析，并发 `model_changed` 让界面换标签。
+/// 正在跑一轮的会话不打断，标签当场换，按新名字解析挂到下一个轮次边界。
+pub fn follow_provider_rename(shell: &AppShell, from: &str, to: &str) {
+    for entry in shell.sessions.iter() {
+        let handle = entry.value();
+        let current = handle.model.load_full();
+        let Some(next) = crate::config_edit::renamed_ref(&current.key, from, to) else {
+            continue;
+        };
+        let mut renamed = (*current).clone();
+        renamed.key = next;
+        renamed.provider = to.to_string();
+        handle.model.store(Arc::new(renamed));
+        handle.send(Command::ProviderRenamed {
+            from: from.to_string(),
+            to: to.to_string(),
+        });
+    }
 }
 
 /// 侧边聊天（`/btw`）要一个精简版会话，见 [`crate::side`]。
@@ -628,6 +659,7 @@ pub(crate) fn start_side(w: SideWiring, id: String, parent_id: String) -> Arc<Se
         last_message_at: None,
         changes: None,
         changes_turn: 0,
+        model_unsaved: false,
         overhead: 0,
         breakdown: None,
         reported: Arc::default(),

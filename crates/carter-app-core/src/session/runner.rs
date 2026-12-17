@@ -67,16 +67,35 @@ pub(super) struct Runner {
     /// 必须在轮首记下来：`carter::agent::run_turn` 一进去就把 `thread.user_turns`
     /// 加一，轮末再去读就成了**下一轮**的号 —— 历史回看时清单会挂错回答。
     pub(super) changes_turn: u32,
+    /// 换过模型（或渠道改过名），但还没写进会话文件 —— 这条新会话还没说过话，
+    /// 写了就会把它落成一个文件（见 [`Runner::persist_model`]）。第一条消息落盘后补写。
+    pub(super) model_unsaved: bool,
 }
 
 impl Runner {
     /// 把「当前模型」写进会话文件：追加一条复写的 `SessionMeta`（见
-    /// `transcript::model_ref` 的说明）。侧边会话没有 recorder、新会话文件也还没
-    /// 建出来 —— 两种情况都什么都不写，界面那份照样立刻更新。
+    /// `transcript::model_ref` 的说明）。侧边会话没有 recorder，什么都不写；界面那份
+    /// 照样立刻更新（`model_changed` 事件）。
+    ///
+    /// **还没说过话的新会话先不写**：carter 的 Recorder 是惰性建文件的，第一条记录才把
+    /// 文件建出来。这时追加一条 `SessionMeta`，一条空会话就落了盘、出现在侧栏里 ——
+    /// 而侧栏的约定是「一句没发的新对话不列」。先记下，第一条消息落盘后由
+    /// [`Runner::flush_model`] 补上（文件头里那份还是开会话时的旧模型，后写的这条覆盖它）。
     pub(super) fn persist_model(&mut self) {
         self.meta.model = self.ctx.model.key.clone();
+        if self.thread.messages.is_empty() && !self.ctx.resumed {
+            self.model_unsaved = true;
+            return;
+        }
         if let Some(rec) = self.thread.recorder() {
             rec.record(carter::session::RecordKind::SessionMeta(self.meta.clone()));
+        }
+    }
+
+    /// 补写 [`Runner::persist_model`] 欠下的那一条。在往历史里追加消息之后调用。
+    pub(super) fn flush_model(&mut self) {
+        if std::mem::take(&mut self.model_unsaved) {
+            self.persist_model();
         }
     }
 
@@ -86,9 +105,14 @@ impl Runner {
     /// [`Runner::apply_pending_model`]）共用这一份 —— 两条路各写一遍，迟早有一条
     /// 忘了落盘，或者忘了告诉界面。
     pub(super) fn install_model(&mut self, resolved: carter::provider::resolve::ResolvedProvider) {
-        self.ctx.model = resolved.model;
         self.ctx.provider = resolved.provider;
         self.ctx.unsupported_server_tools = resolved.unsupported_server_tools;
+        self.adopt_model(resolved.model);
+    }
+
+    /// 只换「这条会话用的是哪个模型」这份身份，provider 不动 —— 换的部分见 [`Runner::install_model`]。
+    fn adopt_model(&mut self, model: ModelInfo) {
+        self.ctx.model = model;
         // 句柄上那份是「这条会话现在用什么」的公共真相：换模型的命令认它（同值就
         // 不重复切），侧边聊天按它继承，接回会话时界面也读它。
         self.ctx
@@ -124,6 +148,37 @@ impl Runner {
         match switch_model(&self.ctx, &target) {
             Ok(resolved) => self.install_model(resolved),
             Err(e) => self.error(&format!("切换模型失败：{e}")),
+        }
+    }
+
+    /// 渠道改了名（空闲时收到）：引用里的渠道名跟着换，对话本身什么都不变。
+    ///
+    /// 按新名字**重新解析**，而不是只改 `key`：`model.provider` 是去 `[providers.*]`
+    /// 里查东西的键 —— 起标题用哪种写法关思考、走哪条代理、抓包按哪套协议解，查的
+    /// 都是它。只改引用，这些查的就是一个已经不存在的渠道。
+    ///
+    /// 生成中收到的先只换标签并挂起（见 `note_provider_renamed`），到下一个轮次边界由
+    /// [`Runner::apply_pending_model`] 按新名字重新解析 —— 这一轮接着用手上的
+    /// provider：改名不改地址与密钥，它发出去的请求与改名之前一模一样。
+    pub(super) fn follow_provider_rename(&mut self, from: &str, to: &str) {
+        self.ctx.refresh();
+        let Some(next) = crate::config_edit::renamed_ref(&self.ctx.model.key, from, to) else {
+            return;
+        };
+        match switch_model(&self.ctx, &next) {
+            Ok(resolved) => self.install_model(resolved),
+            // 同一次保存里把这个模型也删掉了：名字照样认下来（界面、侧边聊天看的都是它），
+            // 手上那个 provider 接着用 —— 它的地址与密钥还是改名之前那份。
+            Err(e) => {
+                tracing::warn!(
+                    session = %self.ctx.handle.id,
+                    "渠道改名后按新名字解析 `{next}` 失败，沿用原来的连接：{e}"
+                );
+                let mut model = self.ctx.model.clone();
+                model.key = next;
+                model.provider = to.to_string();
+                self.adopt_model(model);
+            }
         }
     }
 
@@ -341,6 +396,7 @@ impl Runner {
                     Err(e) => self.error(&format!("切换模型失败：{e}")),
                 }
             }
+            Command::ProviderRenamed { from, to } => self.follow_provider_rename(&from, &to),
             // 排队中的消息真正轮到它时走到这里。`interject` 在这里没有意义
             // （已经没有正在跑的轮次可以打断了），直接当普通消息处理。
             Command::SendPrompt { text, id, .. } => self.submit(text, id).await,
@@ -523,6 +579,7 @@ impl Runner {
     pub(super) fn record_only(&mut self, text: String, report: Option<crate::timeline::ReportTag>) {
         self.settle_history();
         self.thread.append_user(text.clone());
+        self.flush_model();
         let turn = self.thread.user_turns;
         self.thread.user_turns = turn.saturating_add(1);
         self.ctx.handle.publish_history(&self.thread.messages);
@@ -777,6 +834,8 @@ impl Runner {
         self.settle_history();
         let turn_start = self.thread.messages.len();
         self.thread.append_user(text.clone());
+        // 会话文件刚被第一条消息建出来：开口之前换过的模型（或改过名的渠道）现在补写。
+        self.flush_model();
         // 标题在这一刻并行去生成，**不挡这一轮**（见 [`Runner::spawn_title`]）。
         // 放在 append 之后：carter 的 Recorder 是惰性建文件的，第一条消息落盘
         // 才让会话文件存在，而写标题要往那个文件里追加。

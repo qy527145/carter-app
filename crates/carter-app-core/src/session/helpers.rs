@@ -220,6 +220,46 @@ pub(super) fn take_pending_model(ctx: &SessionCtx) -> Option<String> {
         .take()
 }
 
+/// 渠道改了名：标签当场换成新名字，真正按新名字重新解析挂到**下一个轮次边界**
+/// （复用挂起切换那一格，见 [`note_pending_model`] / `Runner::apply_pending_model`）。
+///
+/// 为什么不当场换：一轮正跑着时 `run_turn` 攥着这份 provider，中途换不进去；而改名
+/// 不改地址与密钥，手上这份发出去的请求与改名之前一模一样，等到边界再换不损失什么。
+/// 走挂起切换那一格而不是排进 `queued`：`/goal` 自动继续是在一条命令里连着跑很多轮，
+/// 排队的命令要等整串跑完才轮得到，挂起切换则在**每一轮**开头都会被取走。
+///
+/// 已经挂着一个切换（生成中选过别的模型）时只改它的名字：它指着旧渠道的话，到边界
+/// 时旧渠道已经不在配置里，那次切换只会报「找不到渠道」。
+pub(super) fn note_provider_renamed(ctx: &SessionCtx, from: &str, to: &str) {
+    let mut slot = ctx.pending_model.lock().unwrap_or_else(|e| e.into_inner());
+    let target = match slot.as_deref() {
+        Some(p) => crate::config_edit::renamed_ref(p, from, to),
+        None => crate::config_edit::renamed_ref(&ctx.model.key, from, to),
+    };
+    let Some(target) = target else {
+        return;
+    };
+    *slot = Some(target.clone());
+    drop(slot);
+    // 实际请求名不变（改名不动模型）；挂着的是别的模型时先用块名顶上，与
+    // `note_pending_model` 同一个写法，换过去那一刻会再发一条带 `api_name` 的。
+    let model = if target.split_once('/').map(|(_, m)| m)
+        == ctx.model.key.split_once('/').map(|(_, m)| m)
+    {
+        ctx.model.api_name.clone()
+    } else {
+        ref_name(&target)
+    };
+    emit(
+        &ctx.shell,
+        &ctx.handle.id,
+        SessionEvent::ModelChanged {
+            model,
+            model_ref: target,
+        },
+    );
+}
+
 /// 一轮**正在跑**时到达的命令：立刻生效的当场处理，其余进 `queued` 等这一轮跑完。
 ///
 /// 读命令通道的地方有三个（等模型首字、读流、跑工具），它们都在 `run_one_turn`
@@ -337,6 +377,8 @@ pub(super) fn handle_live_command(
         // 生成中换模型：不打断这一轮，也不排到轮末等整条任务跑完 —— 记下来，
         // 这一轮结束、下一条消息之前换过去（见 `note_pending_model`）。
         Command::SetModel { model } => note_pending_model(ctx, model),
+        // 渠道改名：标签当场换，按新名字解析挂到下一个轮次边界（见 `note_provider_renamed`）。
+        Command::ProviderRenamed { from, to } => note_provider_renamed(ctx, &from, &to),
         other => queued.push_back(other),
     }
     false
