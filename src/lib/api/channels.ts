@@ -149,6 +149,26 @@ export function listModels(): Promise<ModelRow[]> {
   return invoke<ModelRow[]>("list_models");
 }
 
+/** 模型连通性测试结果。镜像 `carter-app-core` 的 `ModelProbe`。 */
+export type ModelProbe = {
+  ok: boolean;
+  /** 从发出请求到响应流结束的毫秒数（解析模型失败时为 0）。 */
+  latency_ms: number;
+  /** 模型回复的正文；没有正文时为 `null`。 */
+  reply: string | null;
+  /** 失败原因；成功时为 `null`。 */
+  error: string | null;
+};
+
+/**
+ * 给某个模型发一条最小的对话请求，看它此刻能不能用。
+ *
+ * 每次调用都是真实请求（会计费、会走渠道的代理与密钥），结果不缓存。
+ */
+export function testModel(modelRef: string): Promise<ModelProbe> {
+  return invoke<ModelProbe>("test_model", { modelRef });
+}
+
 /**
  * 设副模型（辅助场景默认指向它）。传 `null` 清除。
  */

@@ -195,6 +195,20 @@ pub(crate) async fn list_models(
         .map_err(|e| format!("读取模型列表中断：{e}"))
 }
 
+/// 测一个模型此刻能不能用：发一条最小请求，返回是否成功、耗时与回复 / 错误。
+///
+/// 不做结果缓存 —— 这条就是用来确认「此刻」的：换了 key、改了地址、上游恢复没有，
+/// 每次都重测。
+#[tauri::command]
+pub(crate) async fn test_model(
+    shell: State<'_, Arc<AppShell>>,
+    model_ref: String,
+) -> Result<carter_app_core::ModelProbe, String> {
+    let config = shell.config.load_full();
+    let cache_json = catalog::read_cache()?;
+    Ok(carter_app_core::model_probe::probe(&config, &cache_json, &model_ref).await)
+}
+
 /// 设主模型（`agent.model`）。
 ///
 /// **必须是 `async fn`**：热重载里有 `tokio::spawn`（模型目录补全），同步命令所在的

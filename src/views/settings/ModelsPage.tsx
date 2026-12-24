@@ -13,7 +13,19 @@
 // 3. **每张卡片上的两个角色标记**：既是状态也是开关，选中的填色 —— 它们右对齐，
 //    所以滚动时能顺着同一列扫出「哪一张是主」，不必读每一行的字。
 
-import { CircleAlert, Download, Pencil, Plus, Search, Star, X, Zap } from "lucide-react";
+import {
+  CheckCircle2,
+  CircleAlert,
+  Download,
+  FlaskConical,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Star,
+  X,
+  Zap,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Input, Segmented, Switch } from "../../components/ui/Input";
@@ -23,6 +35,7 @@ import {
   getCompaction,
   getMaxOutputTokens,
   listModels,
+  type ModelProbe,
   type ModelRow,
   refreshModelCatalog,
   sendCommand,
@@ -30,6 +43,7 @@ import {
   setDefaultModel,
   setFastModel,
   setMaxOutputTokens,
+  testModel,
 } from "../../lib/api";
 import { capabilityLabel, fmtPrice, fmtTokens } from "../../lib/format";
 import { useT } from "../../lib/i18n";
@@ -99,6 +113,10 @@ function RoleTag({
   );
 }
 
+function fmtLatency(ms: number): string {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
 function ModelCard({
   m,
   flash,
@@ -114,6 +132,19 @@ function ModelCard({
   onEdit: () => void;
 }) {
   const t = useT();
+  // 连通性测试：`null` = 还没测过（或正在测），`probing` 时按钮转圈并禁用。
+  const [probe, setProbe] = useState<ModelProbe | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  function test() {
+    setProbing(true);
+    setProbe(null);
+    testModel(m.reference)
+      .then(setProbe)
+      .catch((e) => setProbe({ ok: false, latency_ms: 0, reply: null, error: String(e) }))
+      .finally(() => setProbing(false));
+  }
+
   // 主模型比副模型重要：两个都占时左边那条给主。
   const edge = m.is_default
     ? "border-l-[3px] border-l-tone-blue"
@@ -145,6 +176,20 @@ function ModelCard({
           title={m.is_fast ? t("models.clearFastTip") : t("models.setFastTip")}
         />
         <Badge>{m.protocol}</Badge>
+        <button
+          type="button"
+          onClick={test}
+          disabled={probing}
+          title={t("models.testTip")}
+          className="carter-press inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[10px] font-medium text-dim hover:bg-ink/5 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {probing ? (
+            <Loader2 size={10} className="shrink-0 animate-spin" />
+          ) : (
+            <FlaskConical size={10} className="icon-optical shrink-0" />
+          )}
+          {probing ? t("models.testing") : t("models.test")}
+        </button>
         <IconButton title={t("models.editTip")} onClick={onEdit}>
           <Pencil size={12} />
         </IconButton>
@@ -184,6 +229,41 @@ function ModelCard({
               ))}
             </span>
           )}
+        </div>
+      )}
+
+      {probe && (
+        <div
+          className={`mt-2 flex items-start gap-1.5 rounded-md border px-2 py-1.5 text-[11px] leading-relaxed ${
+            probe.ok
+              ? "border-tone-green/30 bg-tone-green-soft"
+              : "border-[var(--warn-border)] bg-[var(--warn-bg)]"
+          }`}
+        >
+          {probe.ok ? (
+            <CheckCircle2 size={12} className="icon-optical shrink-0 text-tone-green" />
+          ) : (
+            <CircleAlert size={12} className="icon-optical shrink-0 text-tone-orange" />
+          )}
+          <span className="min-w-0 break-words">
+            {probe.ok ? (
+              <>
+                <span className="text-tone-green">
+                  {probe.reply
+                    ? t("models.testOk", { time: fmtLatency(probe.latency_ms) })
+                    : t("models.testEmptyReply")}
+                </span>
+                {probe.reply && (
+                  <span className="text-dim">
+                    {" · "}
+                    {t("models.testReply", { reply: probe.reply })}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="text-tone-orange">{probe.error ?? t("models.testFailed")}</span>
+            )}
+          </span>
         </div>
       )}
     </div>

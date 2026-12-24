@@ -415,6 +415,7 @@ pub fn run() {
             save_model,
             delete_model,
             list_models,
+            test_model,
             set_default_model,
             set_fast_model,
             scene_models,

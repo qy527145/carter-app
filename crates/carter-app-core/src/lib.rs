@@ -16,6 +16,7 @@
 //! * [`skills`] —— 技能：列举 / 查看 / 启停 / 新建 / 删除。
 //! * [`catalog`] —— 全部模型引用摊平成一张带元数据的表；models.dev 缓存的读取 / 刷新。
 //! * [`models_sync`] —— 渠道用了目录里没有的模型时，只补那几家服务商的条目。
+//! * [`model_probe`] —— 模型连通性测试：发一条最小对话请求，看这条渠道此刻能不能用。
 //! * [`templates`] —— 渠道模板（官方服务商的 kind / base_url / 目录 id）。
 //! * [`upstream_models`] —— 从上游 `/v1/models` 拉模型清单并对到目录元数据上。
 //! * [`input`] —— 输入框里的斜杠命令与 `@文件` 引用。
@@ -49,6 +50,7 @@ pub mod inspect;
 pub mod markup;
 pub mod memory;
 pub mod memory_suggest;
+pub mod model_probe;
 pub mod models_sync;
 pub mod net;
 pub mod ocr;
@@ -91,6 +93,7 @@ pub use changes::{FileDiff, RevertOutcome, TurnFiles};
 pub use config_edit::{McpDraft, ModelDraft, ProviderDetail, ProviderDraft};
 pub use connectors::{AuthState, CliState, ConnectorRow, SkillState};
 pub use input::{CommandRow, FileKind};
+pub use model_probe::ModelProbe;
 pub use preview::FilePreview;
 pub use protocol::{AppEvent, Command, GoalView, SessionEvent, TodoView, ToolUsageView, UsageView};
 pub use schedules::{Schedule, ScheduleKind, ScheduleStore};
