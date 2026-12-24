@@ -332,7 +332,13 @@ pub async fn run_supervise(shell: &Arc<AppShell>) {
     if shell.assistant.is_supervising() {
         return;
     }
-    let Some(n) = shell.assistant.read(|s| supervise::due(s, now_ms(), false)) else {
+    let now = now_ms();
+    // 上一轮因为模型失败（欠费、断网）而在退避中：这一拍先不跑。
+    // 不退避的话，事件被放回队列后每一拍都会重发一遍，值守会话很快就堆满。
+    if now < shell.assistant.supervisor_retry_at() {
+        return;
+    }
+    let Some(n) = shell.assistant.read(|s| supervise::due(s, now, false)) else {
         return;
     };
     if !shell.assistant.claim_supervisor() {
@@ -380,14 +386,76 @@ pub async fn run_supervise(shell: &Arc<AppShell>) {
 }
 
 pub(super) async fn on_supervisor_idle(shell: &Arc<AppShell>) {
+    // 先取走标记：这一轮是不是失败收场，以及最后的错误信息。
+    let failed = shell.assistant.take_turn_failed(supervise::SESSION_ID);
+    let error = shell.assistant.take_error(supervise::SESSION_ID);
     let batch = std::mem::take(&mut *shell.assistant.batch.lock().unwrap());
     if batch.is_empty() {
         shell.assistant.release_supervisor();
         return;
     }
-    supervise::settle(shell, &batch, true);
+    if failed {
+        // 模型这一轮没跑起来（欠费、断网、模型被删）：事件原样放回，不消耗判断次数，
+        // 整条值守按连续失败次数退避。**不要**走 `settle` —— 那会把这些事件当成
+        // 「值守看过了但没处理」，第二次就误降级成请示。
+        supervise::requeue_unhandled(shell, &batch);
+        let (consecutive, wait) = shell.assistant.note_supervisor_failure(now_ms());
+        notify_supervisor_failure(
+            shell,
+            error.as_deref().unwrap_or("模型这一轮没有跑起来"),
+            consecutive,
+            wait,
+        );
+        shell.assistant.release_supervisor();
+        changed(shell);
+        return;
+    }
+    if shell.assistant.note_supervisor_ok() > 0 {
+        tracing::info!("助理：值守已恢复");
+    }
+    supervise::settle(shell, &batch);
     shell.assistant.release_supervisor();
     changed(shell);
     // 队列里还有积压就接着跑下一批（`due` 会再检查节奏）。
     run_supervise(shell).await;
+}
+
+/// 值守轮失败时告诉用户一声。同一段连续失败只在**第一次**发通知，后面的靠日志 ——
+/// 每拍都发一条只是把同一个错误刷屏。
+fn notify_supervisor_failure(shell: &Arc<AppShell>, error: &str, consecutive: u32, wait: u64) {
+    let seconds = (wait / 1000).max(1);
+    tracing::warn!(
+        error,
+        consecutive,
+        retry_in_secs = seconds,
+        "助理：值守轮失败，放慢重试"
+    );
+    if consecutive != 1 {
+        return;
+    }
+    let name = shell
+        .assistant
+        .read(|s| s.settings.display_name().to_string());
+    let item = super::super::feed::FeedItem::new(
+        super::super::feed::FeedKind::Alert,
+        super::super::feed::FeedActor::System,
+        "值守暂停：模型请求失败",
+    )
+    .body(format!(
+        "这一批事件没能处理：{error}\n\n\
+         {seconds} 秒后自动重试；连续失败会逐步放慢（最长 30 分钟一次），恢复后自动继续。\n\n\
+         如果是模型欠费或渠道出了问题，去「设置 → 模型」充值或换一个 —— 换完会立刻重试。"
+    ))
+    .tone("warn");
+    feed(shell, item);
+    let quiet = shell
+        .assistant
+        .read(|s| supervise::quiet(now_ms(), s.settings.supervisor.quiet_hours));
+    if !quiet {
+        shell.emit(AppEvent::AssistantAlert {
+            ticket_id: String::new(),
+            title: format!("{name}的值守暂停了"),
+            body: clip(error, 160),
+        });
+    }
 }

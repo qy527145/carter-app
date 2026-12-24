@@ -41,6 +41,24 @@ pub const SESSION_TITLE: &str = "值守记录";
 /// 不设上限的话，一句「继续」能把工单永远吊在 `Working` 上。
 pub const UNREPORTED_NUDGES: u32 = 2;
 
+/// 值守会话最多留几轮历史。
+///
+/// 它是常驻会话，每一批事件都自带全部上下文（见 [`digest`]）—— 历史只用来在
+/// 「值守记录」里回看最近几批。不封顶的话，模型一失败、值守又按拍重试，
+/// 一天就能把会话堆到几千条，上下文直接爆掉。
+pub const HISTORY_TURNS: u32 = 12;
+
+/// 值守轮连续失败后的重试节奏：30 秒、1 分钟、2 分钟、5 分钟、10 分钟，
+/// 之后一直是 30 分钟。
+///
+/// 失败通常不是「这一批事件难判断」，而是模型欠费 / 断网 / 模型被删 —— 都是
+/// 短时间内不会自己好的事。按拍（8 秒）重试只会把同一条错误和同一条消息刷满历史。
+pub fn failure_backoff(consecutive: u32) -> u64 {
+    const STEPS: [u64; 6] = [30_000, 60_000, 120_000, 300_000, 600_000, 1_800_000];
+    let i = (consecutive.saturating_sub(1) as usize).min(STEPS.len() - 1);
+    STEPS[i]
+}
+
 /// 值守没接手时，运行时替它送进工单的话。不是责备，是把「结束」的定义说清楚。
 const CONTINUE: &str = "\
 上一轮结束了，但没有调用 assistant_report 汇报结局 —— 没有汇报就不算结束。\
@@ -362,9 +380,25 @@ pub fn segment_for(_shell: &AppShell, state: &State) -> String {
     s
 }
 
+/// 这一轮模型根本没跑起来（欠费、断网、模型被删）：事件原样放回队列，不消耗判断次数。
+///
+/// 与 [`settle`] 的分工：那边是「值守跑过了、但没处理掉这条事件」，算一次尝试；
+/// 这边是「值守压根没机会判断」，同一条事件不该因为上游故障被降级成请示。
+pub fn requeue_unhandled(shell: &Arc<AppShell>, batch: &[Event]) {
+    let _ = shell.assistant.with(|s| {
+        for ev in batch {
+            s.enqueue_supervision(ev.clone());
+        }
+    });
+}
+
 /// 收尾：把这一轮没处理掉的事件重新排队，超限的转成请示。
-pub fn settle(shell: &Arc<AppShell>, batch: &[Event], handled: bool) {
-    let now = now_ms();
+///
+/// 只有「值守这一轮跑成了」才会走到这里（模型失败的路径见 [`requeue_unhandled`]），
+/// 所以每一条没在台账里留下痕迹的事件都算**一次真正的尝试**：第二次仍然没动它，
+/// 就说明值守判断不了，转成请示交给人。曾经这里给第一次没处理的事件无限次免费
+/// 重试，同一条事件可以永远占着值守、每拍往会话里塞一条消息。
+pub fn settle(shell: &Arc<AppShell>, batch: &[Event]) {
     let mut retry = Vec::new();
     let mut fallback = Vec::new();
     for ev in batch {
@@ -383,19 +417,13 @@ pub fn settle(shell: &Arc<AppShell>, batch: &[Event], handled: bool) {
                 }
             }
         }
-        if ev.attempts >= 1 || !handled {
-            let mut e = ev.clone();
-            e.attempts += 1;
-            // 重排队之后重新计窗口：否则 `due` 会按旧时间立刻再跑一轮，形成空转。
-            e.at = now_ms();
-            if e.attempts >= 2 {
-                fallback.push(e);
-            } else {
-                retry.push(e);
-            }
+        let mut e = ev.clone();
+        e.attempts += 1;
+        // 重排队之后重新计窗口：否则 `due` 会按旧时间立刻再跑一轮，形成空转。
+        e.at = now_ms();
+        if e.attempts >= 2 {
+            fallback.push(e);
         } else {
-            let mut e = ev.clone();
-            e.at = now_ms();
             retry.push(e);
         }
     }
@@ -410,7 +438,6 @@ pub fn settle(shell: &Arc<AppShell>, batch: &[Event], handled: bool) {
     for ev in fallback {
         let _ = escalation_fallback(shell, &ev);
     }
-    let _ = now;
 }
 
 /// 未汇报事件这一轮该怎么办。
@@ -647,6 +674,15 @@ mod tests {
                 .push(Event::new(&format!("t{i}"), Kind::Blocked));
         }
         assert_eq!(due(&s, now_ms(), false), Some(8), "积满一批就跑");
+    }
+
+    #[test]
+    fn consecutive_failures_back_off_and_level_out() {
+        assert_eq!(failure_backoff(1), 30_000);
+        assert_eq!(failure_backoff(2), 60_000);
+        assert!(failure_backoff(3) > failure_backoff(2));
+        assert_eq!(failure_backoff(6), 30 * 60_000);
+        assert_eq!(failure_backoff(99), 30 * 60_000, "封顶之后不再加长");
     }
 
     #[test]

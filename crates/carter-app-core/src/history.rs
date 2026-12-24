@@ -431,6 +431,41 @@ pub fn truncate_before_turn(thread: &mut Thread, turn: u32) -> Result<(), String
     Ok(())
 }
 
+/// 只留最后 `keep` 轮用户输入，轮次号从 0 重数。返回丢掉的前缀有几轮
+/// （调用方据此重排用户原文 / 变更清单 / 时刻记录）；没超上限时返回 `None`。
+///
+/// 值守记录这类**常驻**会话用它封顶：每一批事件都自带全部上下文，历史只用来在
+/// 界面上回看最近几批。不封顶的话，一次模型故障就能把会话堆到几千条 —— 而那时
+/// 自动压缩同样用不了模型，上下文只会越积越大。
+pub fn keep_last_turns(thread: &mut Thread, keep: u32) -> Option<u32> {
+    let local = crate::view::user_turn_count(&thread.messages);
+    if local <= keep {
+        return None;
+    }
+    // 找的是本地第 `local - keep` 轮的开头；对外回报的前缀轮数要用**全局**号：
+    // 线程被压缩过时本地轮数小于 `user_turns`，拿本地差去重排用户原文 / 时刻记录
+    // 会整段错位。
+    let local_cut = local - keep;
+    let cut = thread.user_turns.saturating_sub(keep);
+    let mut seen = 0u32;
+    let mut at = None;
+    for (i, msg) in thread.messages.iter().enumerate() {
+        if !crate::view::is_turn_start(msg) {
+            continue;
+        }
+        if seen == local_cut {
+            at = Some(i);
+            break;
+        }
+        seen += 1;
+    }
+    let at = at?;
+    thread.messages.drain(..at);
+    thread.user_turns = keep;
+    record_snapshot(thread, "trim");
+    Some(cut)
+}
+
 /// 重试：把历史回退到第 `turn` 轮**之前**，返回那一轮用户输入的正文。
 ///
 /// ## 返回的是「已经展开过的」原文
@@ -998,6 +1033,53 @@ mod tests {
         ]);
         truncate_before_turn(&mut t, 6).unwrap();
         assert_eq!(t.messages.len(), 2);
+    }
+
+    /// 常驻会话的历史封顶：只留最后几轮，轮次号从 0 重数，返回丢掉的前缀数。
+    #[test]
+    fn keeping_the_last_turns_drops_the_prefix_and_renumbers() {
+        let mut t = thread(vec![
+            user("一"),
+            assistant("答一"),
+            user("二"),
+            assistant("答二"),
+            user("三"),
+            assistant("答三"),
+            user("四"),
+            assistant("答四"),
+        ]);
+        t.user_turns = 4;
+        assert_eq!(keep_last_turns(&mut t, 2), Some(2));
+        assert_eq!(t.user_turns, 2);
+        assert_eq!(t.messages.len(), 4);
+        assert_eq!(t.messages[0].concat_text(), "三");
+        assert_eq!(
+            keep_last_turns(&mut t, 2),
+            None,
+            "已经在上限以内：什么都不动"
+        );
+    }
+
+    /// 压缩过的线程本地轮数小于全局轮数：回报的前缀必须按全局算，
+    /// 否则用户原文 / 时刻记录重排会整段错位。
+    #[test]
+    fn keeping_the_last_turns_reports_the_global_prefix() {
+        let mut t = thread(vec![
+            user("原始任务"),
+            assistant("【历史摘要·L3】…"),
+            user("第 8 轮"),
+            assistant("a"),
+            user("第 9 轮"),
+            assistant("b"),
+            user("第 10 轮"),
+            assistant("c"),
+        ]);
+        t.user_turns = 10;
+        // 本地 4 轮（首轮 + 摘要 + 三轮），留 2 轮 → 丢掉本地前 2 轮；
+        // 但全局上丢掉的是 8 轮。
+        assert_eq!(keep_last_turns(&mut t, 2), Some(8));
+        assert_eq!(t.user_turns, 2);
+        assert_eq!(t.messages[0].concat_text(), "第 9 轮");
     }
 
     fn user(text: &str) -> WireMessage {

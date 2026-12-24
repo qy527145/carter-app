@@ -1424,6 +1424,12 @@ pub struct AssistantStore {
     pub feed: Arc<feed::Feed>,
     /// 值守那一轮正在跑（同一时刻只跑一批）。
     supervising: std::sync::atomic::AtomicBool,
+    /// 值守轮连续失败次数。模型欠费、断网时用它把重试放慢 —— 否则每一拍
+    /// （8 秒）都会重发一次同一批事件，消息在值守会话里无限累积。
+    /// 不落盘：重启后重新从 0 数，反正第一次失败就会再退避。
+    supervise_failures: std::sync::atomic::AtomicU32,
+    /// 值守允许重试的时刻（epoch 毫秒）。0 = 不等。
+    supervise_retry_at: std::sync::atomic::AtomicU64,
     /// 选题那一轮正在跑。与值守分开：两者互不等待，但各自同一时刻只跑一个。
     pushing: std::sync::atomic::AtomicBool,
     /// 当前这一批事件。值守轮结束时按它判断哪些处理掉了。
@@ -1442,6 +1448,11 @@ pub struct AssistantStore {
     user_open: Mutex<std::collections::HashSet<String>>,
     /// 执行会话这一轮报过的错（`Idle` 来的时候用它判失败）。
     errors: Mutex<HashMap<String, String>>,
+    /// 上一轮是不是以失败收场（`TurnEnded.failed`）。`Idle` 时由收尾方取走。
+    ///
+    /// 与 `errors` 分开：轮末的自动压缩、记忆建议也会报错，那些不是「这一轮模型没跑起来」。
+    /// 值守据此决定「事件放回队列、稍后重试」，不能把压缩失败也算进去。
+    turn_failed: Mutex<std::collections::HashSet<String>>,
     /// 正在轮询 / 评估的来源。同一个来源同一时刻只跑一份 —— 原型里「一个 Thread
     /// 同时只有一个 Eval」。
     busy: Mutex<std::collections::HashSet<String>>,
@@ -1499,11 +1510,14 @@ impl AssistantStore {
             read_only,
             inner: Mutex::new(state),
             supervising: std::sync::atomic::AtomicBool::new(false),
+            supervise_failures: std::sync::atomic::AtomicU32::new(0),
+            supervise_retry_at: std::sync::atomic::AtomicU64::new(0),
             pushing: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::default(),
             workers: Mutex::default(),
             user_open: Mutex::default(),
             errors: Mutex::default(),
+            turn_failed: Mutex::default(),
             busy: Mutex::default(),
             triggers: trigger::TriggerTable::default(),
         })
@@ -1626,6 +1640,21 @@ impl AssistantStore {
         self.errors.lock().unwrap().remove(session_id)
     }
 
+    /// 记下这一轮是不是失败收场（`TurnEnded`）。同一会话只留最近那一轮。
+    pub(crate) fn note_turn_failed(&self, session_id: &str, failed: bool) {
+        let mut set = self.turn_failed.lock().unwrap();
+        if failed {
+            set.insert(session_id.to_string());
+        } else {
+            set.remove(session_id);
+        }
+    }
+
+    /// 取走「上一轮失败了」这个标记。取过就清，不会拖到下一轮。
+    pub(crate) fn take_turn_failed(&self, session_id: &str) -> bool {
+        self.turn_failed.lock().unwrap().remove(session_id)
+    }
+
     /// 占住一个来源。返回 `false` = 它已经在跑了。
     pub(crate) fn claim(&self, source_id: &str) -> bool {
         self.busy.lock().unwrap().insert(source_id.to_string())
@@ -1658,6 +1687,42 @@ impl AssistantStore {
 
     pub fn is_supervising(&self) -> bool {
         self.supervising.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// 值守下一次允许重试的时刻（epoch 毫秒）。0 = 现在就可以。
+    pub(crate) fn supervisor_retry_at(&self) -> u64 {
+        self.supervise_retry_at
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// 记一次值守轮失败：连续失败越多，下一次重试等得越久。
+    /// 返回（连续失败次数，距下次重试的毫秒数）。
+    pub(crate) fn note_supervisor_failure(&self, now: u64) -> (u32, u64) {
+        let n = self
+            .supervise_failures
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let wait = supervise::failure_backoff(n);
+        self.supervise_retry_at.store(
+            now.saturating_add(wait),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        (n, wait)
+    }
+
+    /// 值守这一轮跑成了：清掉退避。返回之前连续失败了几次（0 = 本来就没在退避）。
+    pub(crate) fn note_supervisor_ok(&self) -> u32 {
+        self.supervise_retry_at
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        self.supervise_failures
+            .swap(0, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// 设置里换了模型 / 改了配置：立刻解除退避，下一拍就按新配置再试。
+    ///
+    /// 用户点完「换模型」后还要等满 30 分钟的退避才生效，看起来就是没换成功。
+    pub(crate) fn clear_supervisor_backoff(&self) {
+        self.note_supervisor_ok();
     }
 
     /// 占住选题那一轮。返回 `false` = 上一轮还没结束（检索可能很慢，别叠着跑）。

@@ -832,6 +832,10 @@ impl Runner {
         // **必须在追加这条用户消息之前补上** —— 补在它之后，普通用户消息就会
         // 插在 tool_use 与 tool_result 中间，那仍然是一份非法历史。
         self.settle_history();
+        // 值守记录是常驻会话：每次都先把旧历史裁到上限，再发这一批。
+        // 放在 append 之前 —— 模型这一次请求看到的就是裁剪后的历史，不必先为几千条
+        // 旧消息付一次请求（那次请求可能因为压缩同样用不了模型而直接失败）。
+        self.trim_roaming_history();
         let turn_start = self.thread.messages.len();
         self.thread.append_user(text.clone());
         // 会话文件刚被第一条消息建出来：开口之前换过的模型（或改过名的渠道）现在补写。

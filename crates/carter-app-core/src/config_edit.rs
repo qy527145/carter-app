@@ -531,11 +531,44 @@ pub fn remove_mcp_server(doc: &mut DocumentMut, name: &str) -> Result<(), String
 /// 又是 `panic = "abort"`，用户看到的就是「改完模型应用闪退」。真漏了也不会
 /// 崩（见 `models_sync::spawn_for_models_sync` 的兜底），但那次补全就悄悄没跑。
 fn apply(shell: &crate::shell::AppShell, doc: &DocumentMut) -> Result<(), String> {
+    let before = model_refs(shell);
     let config = write_and_reload(doc)?;
+    let changed = before != model_refs_of(&config);
     shell.config.store(std::sync::Arc::new(config));
     crate::models_sync::spawn_for_models_sync(shell);
     shell.emit(crate::protocol::AppEvent::ConfigChanged);
+    if changed {
+        follow_scene_models(shell);
+    }
     Ok(())
+}
+
+/// 主模型 / 副模型的引用。只有这两个真的变了才去动常驻会话 —— 改超时、改 MCP
+/// 之类的配置不该把助理对话手动选的模型重置回场景模型。
+fn model_refs(shell: &crate::shell::AppShell) -> (String, Option<String>) {
+    let config = shell.config.load_full();
+    model_refs_of(&config)
+}
+
+fn model_refs_of(config: &carter::config::Config) -> (String, Option<String>) {
+    (
+        config.agent.model.clone(),
+        config
+            .agent
+            .fast_model
+            .clone()
+            .filter(|r| !r.trim().is_empty()),
+    )
+}
+
+/// 主模型 / 副模型变了之后，让常驻的助理会话（助理对话、值守、选题）跟着换。
+///
+/// 这些会话的模型在开会话时解析好、记在句柄上，配置热重载碰不到 —— 不同步的话，
+/// 用户改了副模型，值守会一直拿旧模型调接口（见 `scene_models::switch_assistant_chat`）。
+/// 顺带解除值守的失败退避：换模型通常就是为了让它恢复。
+fn follow_scene_models(shell: &crate::shell::AppShell) {
+    let app = crate::app_settings::AppSettings::load();
+    crate::scene_models::switch_assistant_chat(shell, &app);
 }
 
 /// 写回一份调用方改过的文档（`carter_settings` 工具的 `config_set` 走这里）。
@@ -553,10 +586,15 @@ pub fn apply_doc(shell: &crate::shell::AppShell, doc: &DocumentMut) -> Result<()
 /// 内存里原来那份 —— 一份能用的配置不能被一次手滑换掉。这种情况下文件本身仍是
 /// 坏的，界面上会立刻显示错误，用户/模型照着改回来再调一次。
 pub fn reload_config(shell: &crate::shell::AppShell) -> Result<(), String> {
+    let before = model_refs(shell);
     let config = carter::config::Config::load().map_err(|e| format!("配置读不回来：{e}"))?;
+    let changed = before != model_refs_of(&config);
     shell.config.store(std::sync::Arc::new(config));
     crate::models_sync::spawn_for_models_sync(shell);
     shell.emit(crate::protocol::AppEvent::ConfigChanged);
+    if changed {
+        follow_scene_models(shell);
+    }
     Ok(())
 }
 

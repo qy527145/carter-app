@@ -1126,6 +1126,30 @@ fn remap_at(path: &Path, remap: &crate::history::TurnRemap) -> Result<(), String
     write_stored(path, &Stored { turns, since })
 }
 
+/// 轮次号整体前移 `cut`：小于 `cut` 的丢掉，其余按 `turn - cut` 重排。
+///
+/// 与 [`remap`] 的区别是这里不需要「首条保留 + 摘要」的映射，只是单纯的截头
+/// （见 `history::keep_last_turns`）。
+pub fn shift(session_id: &str, cut: u32) -> Result<(), String> {
+    shift_at(&file_for(session_id), cut)
+}
+
+fn shift_at(path: &Path, cut: u32) -> Result<(), String> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let Ok(stored) = serde_json::from_str::<Stored>(&raw) else {
+        return Ok(());
+    };
+    let turns = stored
+        .turns
+        .into_iter()
+        .filter_map(|(turn, t)| turn.checked_sub(cut).map(|n| (n, t)))
+        .collect();
+    let since = stored.since.saturating_sub(cut);
+    write_stored(path, &Stored { turns, since })
+}
+
 /// fork 出来的新会话继承变更记录。`keep_before` = 只留轮次号小于它的那些。
 ///
 /// 不复制的话，新会话里那些保留下来的历史回答会**一个文件清单都没有** ——

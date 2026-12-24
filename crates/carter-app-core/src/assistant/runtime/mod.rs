@@ -630,6 +630,11 @@ async fn watch(shell: Arc<AppShell>) {
                 SessionEvent::Error { message } => {
                     shell.assistant.note_error(&session_id, &message)
                 }
+                // 这一轮是不是失败收场。收尾时要用它区分「模型没跑起来」与
+                // 「跑起来了但没处理事件」—— 前者不该消耗值守的判断次数。
+                SessionEvent::TurnEnded { failed, .. } => {
+                    shell.assistant.note_turn_failed(&session_id, failed)
+                }
                 SessionEvent::Idle if session_id == super::CHAT_SESSION_ID => {
                     // 助理对话这一轮跑完了：它可能刚用配置工具改了观察源或规则。
                     // 它不属于任何工单，不走 `on_idle` 的收尾。

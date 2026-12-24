@@ -76,10 +76,13 @@ pub fn model_ref(path: &Path) -> Option<String> {
 /// 也与前端 `store/helpers.ts::SUMMARY_PREFIX` 对应。
 const SUMMARY_PREFIX: &str = "【历史摘要·";
 
+/// 这一档快照是「只留最近的几轮」：开头的旧历史整段丢掉，而不是从末尾截。
+const TRIM_TIER: &str = "trim";
+
 /// 这条快照是「压缩」（换掉中段、保留原话）还是「截断」（真的删）。
 ///
 /// carter 的摘要压缩只产出 `L2` / `L3`；其余 tier 都是应用自己写的截断
-/// （`history.rs` 的 `fork` / `retry`、助理换期的 `episode`、carter 的 `gc`）。
+/// （`history.rs` 的 `fork` / `retry` / `trim`、助理换期的 `episode`、carter 的 `gc`）。
 fn is_compaction(tier: &str) -> bool {
     matches!(tier, "L2" | "L3")
 }
@@ -128,6 +131,11 @@ pub fn replay(path: &Path) -> Vec<WireMessage> {
                     if let Some(summary) = summary_of(&messages) {
                         display.push(summary);
                     }
+                } else if tier == TRIM_TIER {
+                    // 常驻会话主动裁掉旧记录（见 `history::keep_last_turns`）：旧的
+                    // 前段是真的不要了，界面与模型都只留快照里这些 —— 这里不能按
+                    // 「截尾」处理，那种算法删的是末尾而不是开头。
+                    display = messages.clone();
                 } else if messages.len() <= model.len() {
                     // 从模型自身截尾：把界面末尾对应的那几条也删掉。
                     let removed = model.len() - messages.len();
@@ -281,6 +289,42 @@ mod tests {
             "压缩不该删掉原话，只该在压缩点插一条摘要"
         );
         assert_eq!(turn_count(&all), 3);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// `trim` 是**裁头**（常驻会话只留最近几轮），不是截尾：界面也要从头跟着删，
+    /// 不能按「快照比模型短多少」去删末尾。
+    #[test]
+    fn a_trim_drops_the_old_head_on_the_display_too() {
+        let path = temp("trim");
+        let rec = Recorder::open(&path).unwrap();
+        rec.record(RecordKind::Message(user("第一问")));
+        rec.record(RecordKind::Message(assistant("第一答")));
+        rec.record(RecordKind::Message(user("第二问")));
+        rec.record(RecordKind::Message(assistant("第二答")));
+        rec.record(RecordKind::Message(user("第三问")));
+        rec.record(RecordKind::Message(assistant("第三答")));
+        rec.record(RecordKind::Compacted {
+            tier: "trim".into(),
+            messages: vec![
+                user("第二问"),
+                assistant("第二答"),
+                user("第三问"),
+                assistant("第三答"),
+            ],
+        });
+
+        let all = replay(&path);
+        let texts: Vec<String> = all
+            .iter()
+            .filter_map(|m| text_of(m).map(str::to_string))
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["第二问", "第二答", "第三问", "第三答"],
+            "裁掉的必须是开头那段，末尾的问答要留着"
+        );
+        assert_eq!(turn_count(&all), 2);
         let _ = std::fs::remove_file(path);
     }
 

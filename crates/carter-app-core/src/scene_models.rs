@@ -356,19 +356,39 @@ pub fn set_scene(
     Ok(app)
 }
 
-/// 助理对话是常驻的：它的模型变了就当场让正在跑的那条换过去，
-/// 否则要等到下次重启应用才生效，而用户没有别的办法让它重开。
-pub fn switch_assistant_chat(shell: &Arc<AppShell>, app: &AppSettings) {
-    let Some(handle) = shell.session(crate::assistant::CHAT_SESSION_ID) else {
-        return;
-    };
+/// 助理这一族常驻会话的模型变了，就当场让正在跑的那几条换过去。
+///
+/// 包括：
+/// * 助理对话（`assistant`）；
+/// * 值守记录（`assistant-supervisor`）—— 不跟着换的话，用户改完副模型，值守还在
+///   拿旧模型发请求，账单照跑、新模型一次都用不上；
+/// * 选题轮（`assistant-push`）。
+///
+/// 这三条都用 [`Scene::AssistantChat`] 的模型（见 `ensure_supervisor` / `ensure_push`），
+/// 但模型是开会话时解析好记在句柄上的，配置热重载碰不到它。不在这里同步，就得等
+/// 应用重启 —— 而用户没有别的办法让这几条常驻会话重开。
+pub fn switch_assistant_chat(shell: &AppShell, app: &AppSettings) {
     let config = shell.config.load_full();
     let Some(target) = resolve_ref(Scene::AssistantChat, &config, app, Some(shell)) else {
         return;
     };
-    if handle.model.load().key != target {
-        handle.send(Command::SetModel { model: target });
+    for id in [
+        crate::assistant::CHAT_SESSION_ID,
+        crate::assistant::supervise::SESSION_ID,
+        crate::assistant::push::SESSION_ID,
+    ] {
+        let Some(handle) = shell.session(id) else {
+            continue;
+        };
+        if handle.model.load().key != target {
+            handle.send(Command::SetModel {
+                model: target.clone(),
+            });
+        }
     }
+    // 换了模型就立刻解除值守的退避：用户刚换完还要等满 30 分钟才生效，看起来
+    // 就是「换了没用」。
+    shell.assistant.clear_supervisor_backoff();
 }
 
 /// 不依附于某条会话的场景（助理对话、工单执行、工单评估）该用的引用。

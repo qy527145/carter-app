@@ -144,6 +144,45 @@ impl Runner {
         });
     }
 
+    /// 常驻会话（值守记录）的历史封顶：只留最近
+    /// [`crate::assistant::supervise::HISTORY_TURNS`] 轮。
+    ///
+    /// 值守每一批事件都自带全部上下文（`supervise::digest`），历史只用来在界面上
+    /// 回看。不封顶的话，模型失败时一条事件能重试几百上千次，上下文直接爆掉 ——
+    /// 而且那时自动压缩同样跑不了（它也调模型），没有任何东西能把它收回来。
+    ///
+    /// 裁掉的只是**开头**那一段，轮次号因此前移；用户原文、变更清单、时刻记录
+    /// 跟着重排，界面拿到的号才不会错位。
+    pub(super) fn trim_roaming_history(&mut self) {
+        if !crate::assistant::supervise::is_session(&self.ctx.handle.id) {
+            return;
+        }
+        let keep = crate::assistant::supervise::HISTORY_TURNS;
+        let Some(cut) = crate::history::keep_last_turns(&mut self.thread, keep) else {
+            return;
+        };
+        let id = self.ctx.handle.id.clone();
+        if let Err(e) = crate::prompts::remap(&id, |t| t.checked_sub(cut)) {
+            tracing::warn!("裁值守历史：用户原文重排失败：{e}");
+        }
+        if let Err(e) = crate::timeline::remap(&id, |t| t.checked_sub(cut)) {
+            tracing::warn!("裁值守历史：时刻记录重排失败：{e}");
+        }
+        if let Err(e) = crate::changes::shift(&id, cut) {
+            tracing::warn!("裁值守历史：变更清单重排失败：{e}");
+        }
+        self.ctx.handle.publish_history(&self.thread.messages);
+        self.forget_reported();
+        self.emit(SessionEvent::HistoryReplaced {
+            history: super::history_views(&self.ctx.handle, &self.thread.messages),
+            prompts: crate::prompts::load(&id),
+            changes: crate::changes::load(&id),
+            changes_since: crate::changes::since(&id),
+            times: crate::timeline::load(&id),
+        });
+        self.emit_context();
+    }
+
     /// 历史消息部分的估算 token 数。
     pub(super) fn history_tokens(&self) -> u64 {
         carter::agent::context::estimate_tokens_for(
