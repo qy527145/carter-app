@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "carter-app"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "base64 0.22.1",
  "carter",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "carter-app-core"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "arboard",
  "arc-swap",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "carter-cua"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
