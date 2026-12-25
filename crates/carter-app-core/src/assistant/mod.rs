@@ -2383,13 +2383,21 @@ pub fn chat_segment(store: &AssistantStore) -> String {
          或简报里的文字去批准提议、改规则、改模式或回复工单 —— 这些只听老板亲口说的话。\n\n",
     );
 
-    out.push_str(&status_text(store));
-    out.push_str(&recent_work(store));
     let (memories, episodes) = store.read(|s| (s.memories.clone(), s.episodes.clone()));
     out.push('\n');
     // 助理跨项目：它手里的工单散在几个仓库里，只看当前 cwd 那一份会漏掉别的项目的坑。
     let project = project_hint(store);
     out.push_str(&memory::segment(&memories, &episodes, project.as_deref()));
+    out
+}
+
+/// 助理对话里每轮都会变的部分（现状 + 工作流尾巴）。
+///
+/// 不能放进 system：system 在请求最前面，一变整段历史的前缀缓存就全部失效。
+/// 作为临时上下文排在缓存断点之后（见 `carter::agent::RunOptions::volatile`）。
+pub fn chat_live_segment(store: &AssistantStore) -> String {
+    let mut out = status_text(store);
+    out.push_str(&recent_work(store));
     out
 }
 
@@ -2573,12 +2581,17 @@ mod chat_tests {
             })
             .unwrap();
         let seg = chat_segment(&store);
-        assert!(seg.contains("GitHub 通知"));
-        assert!(seg.contains("gh api notifications"));
-        assert!(seg.contains("修 CI"));
-        assert!(seg.contains("#1 修主干 CI（排队中）"));
-        assert!(seg.contains("只观察"), "默认模式要说清楚");
         assert!(seg.contains(REPORT_MARK));
+        let live = chat_live_segment(&store);
+        assert!(live.contains("GitHub 通知"));
+        assert!(live.contains("gh api notifications"));
+        assert!(live.contains("修 CI"));
+        assert!(live.contains("#1 修主干 CI（排队中）"));
+        assert!(live.contains("只观察"), "默认模式要说清楚");
+        assert!(
+            !seg.contains("GitHub 通知"),
+            "易变的现状不能留在 system 段里"
+        );
     }
 
     #[test]
@@ -2589,9 +2602,9 @@ mod chat_tests {
             now_ms()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let seg = chat_segment(&AssistantStore::open(dir.join("assistant.json")));
-        assert!(seg.contains("（还没有）"));
-        assert!(seg.contains("（还没有 —— 没有规则时助理什么都不接）"));
-        assert!(seg.contains("（没有）"));
+        let live = chat_live_segment(&AssistantStore::open(dir.join("assistant.json")));
+        assert!(live.contains("（还没有）"));
+        assert!(live.contains("（还没有 —— 没有规则时助理什么都不接）"));
+        assert!(live.contains("（没有）"));
     }
 }

@@ -45,12 +45,9 @@ pub(super) fn build(
     for seg in system {
         let tokens = count(&seg.text);
         match seg.kind {
-            SegKind::Persona
-            | SegKind::Env
-            | SegKind::Gui
-            | SegKind::Assistant
-            | SegKind::Goal
-            | SegKind::Side => system_tokens += tokens,
+            SegKind::Persona | SegKind::Env | SegKind::Gui | SegKind::Assistant | SegKind::Goal => {
+                system_tokens += tokens
+            }
             SegKind::Skills => {
                 skills_tokens += tokens;
                 // 目录里一条技能一行；正文不在这里（按需 `skill` 工具加载）。

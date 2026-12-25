@@ -269,17 +269,6 @@ impl Runner {
         match &self.fixed_system {
             Some(s) => {
                 let mut s = s.clone();
-                // 侧边会话：主对话的最新状态（含进行中的那一轮）每轮现取。
-                // 放在最后 —— 它是最「当下」的东西，也是每轮都会变的那段。
-                if let Some(parent) = self.ctx.handle.parent_id.as_deref() {
-                    match crate::side::parent_context(&self.ctx.shell, parent) {
-                        Some(c) => s.push(SystemSeg::new(SegKind::Side, c)),
-                        None => s.push(SystemSeg::new(
-                            SegKind::Side,
-                            "## 主对话\n\n（主对话已经关闭，看不到了。）",
-                        )),
-                    }
-                }
                 // 记忆每轮现取：侧边会话挂着不关的这段时间里，用户可能在别处纠正过、
                 // 派过工单。固定提示是创建时算的，记忆不能跟着一起冻住。
                 let memories = self.ctx.shell.assistant.read(|st| st.memories.clone());
@@ -321,15 +310,37 @@ impl Runner {
                         crate::assistant::supervise::segment_for(&self.ctx.shell, &snap),
                     ));
                 }
-                // 目标段接在最后：它是最「当下」的指令，而且（将来 carter 打开
-                // cache 断点后）末段正是断点位置 —— 所以它必须是稳定的，
-                // 见 `goal.rs` 模块头。
+                // 目标段接在最后：它是最「当下」的指令，也是缓存断点的位置 ——
+                // 所以它必须是稳定的，见 `goal.rs` 模块头。
                 if let Some(seg) = self.goal.as_ref().and_then(goal::system_segment) {
                     s.push(SystemSeg::new(SegKind::Goal, seg));
                 }
                 s
             }
         }
+    }
+
+    /// 这一轮每轮都会变、不能进 system 的上下文。
+    ///
+    /// system 在请求最前面，一变整段历史的前缀缓存就全部失效。这些内容交给 carter
+    /// 排在缓存断点之后（`RunOptions::volatile`），变化只影响尾巴自己。
+    pub(super) fn turn_volatile(&self) -> Vec<String> {
+        if self.fixed_system.is_some() {
+            // 侧边会话：主对话的最新状态（含进行中的那一轮）每轮现取。
+            let Some(parent) = self.ctx.handle.parent_id.as_deref() else {
+                return Vec::new();
+            };
+            return vec![match crate::side::parent_context(&self.ctx.shell, parent) {
+                Some(c) => c,
+                None => "## 主对话\n\n（主对话已经关闭，看不到了。）".to_string(),
+            }];
+        }
+        if self.ctx.handle.id == crate::assistant::CHAT_SESSION_ID {
+            return vec![crate::assistant::chat_live_segment(
+                &self.ctx.shell.assistant,
+            )];
+        }
+        Vec::new()
     }
 
     /// 这一轮的工具表（工具开关、MCP、子 agent 都在这里装配）。
@@ -583,6 +594,7 @@ impl Runner {
                 session_id: self.ctx.handle.id.clone(),
                 live: self.live(),
             })),
+            volatile: self.turn_volatile(),
         };
 
         // `thread.turns` 在 carter 里是「整个会话累计的模型调用次数」，每轮清零让它

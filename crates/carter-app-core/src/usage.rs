@@ -169,8 +169,10 @@ struct Entry {
 }
 
 impl Entry {
+    /// 总 token 数。思考 token 已经含在 `output` 里（Anthropic 的 `output_tokens`、
+    /// OpenAI 的 `completion_tokens` 都是这个口径），再加一遍会把思考算两次。
     fn tokens(&self) -> u64 {
-        self.input + self.output + self.thinking + self.read + self.write
+        self.input + self.output + self.read + self.write
     }
 }
 
@@ -428,6 +430,19 @@ mod tests {
             write: 0,
             cost,
         }
+    }
+
+    /// 思考 token 含在 output 里，不能再加一遍。
+    #[test]
+    fn thinking_tokens_are_not_counted_twice() {
+        let mut e = entry(0, "m", "s", 0.0);
+        e.output = 10;
+        e.thinking = 7;
+        assert_eq!(
+            e.tokens(),
+            110,
+            "input 100 + output 10，thinking 7 已含在 output 里"
+        );
     }
 
     /// 明细账按天补齐、按模型聚合；窗口之外的旧账不算。

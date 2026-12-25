@@ -727,8 +727,6 @@ pub(crate) enum SegKind {
     Memory,
     /// 长任务目标。
     Goal,
-    /// 侧边聊天带上的主对话最新状态。
-    Side,
 }
 
 /// 系统提示的一段：文本 + 来源。
