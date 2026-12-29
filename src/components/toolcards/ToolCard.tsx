@@ -279,6 +279,8 @@ function tail(p: string, n = 2): string {
 
 function BashCard({ item }: { item: ToolItem }) {
   const command = str(item.args, "command") ?? "";
+  // 模型用一句话说明这条命令在干嘛（工具 schema 里的必填参数），折叠时当标题用。
+  const description = str(item.args, "description")?.trim() || null;
   const r = item.result;
   const parsed = r ? bashBody(r.content) : null;
   const live = !r ? (item.liveOutput ?? "") : "";
@@ -304,8 +306,9 @@ function BashCard({ item }: { item: ToolItem }) {
       icon={<Terminal size={11} />}
       title="bash"
       status={<Status item={item} />}
-      // 折叠时命令压成一行跟在标题后（CSS 截断），展开后在正文里完整显示。
-      subtitle={command.replace(/\s+/g, " ").trim()}
+      // 折叠时优先显示模型给的一句话说明（没有就退回命令），压成一行、CSS 截断；
+      // 展开后命令在正文里完整显示。
+      subtitle={(description ?? command).replace(/\s+/g, " ").trim()}
       subtitleOnlyCollapsed
       // 正在跑的命令要有自己的出口。之前只有输入框上的「停止」——
       // 一条跑偏的 `brew install` 会顺带掐掉模型已经想好的后续步骤。
@@ -345,6 +348,7 @@ function BashCard({ item }: { item: ToolItem }) {
       {/* 输入、输出各占一段、中间一条分隔线：合在一起的话，长命令折行后
           和输出的第一行挨着，分不清哪里是命令哪里是结果。 */}
       <Section label={tr("输入", "Input")}>
+        {description && <div className="mb-1.5 text-[11px] text-dim">{description}</div>}
         <div className="mono flex gap-2 text-[11px]">
           <span className="shrink-0 select-none text-dim">$</span>
           <span className="min-w-0 whitespace-pre-wrap break-all text-ink">{command}</span>
