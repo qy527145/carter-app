@@ -296,7 +296,15 @@ impl Tool for SupervisorTool {
             Kind::Close => self.close(args),
             Kind::Dispatch => self.dispatch(args).await,
             Kind::Remember => self.remember(args),
-            Kind::StandDown => ToolResult::ok("本轮结束。"),
+            Kind::StandDown => {
+                // 留个记号：本轮事件是值守看过、主动判断「不需要介入」的，
+                // 收尾时不能当成「没处理」重试两轮再降级成请示。
+                self.shell
+                    .assistant
+                    .stood_down
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                ToolResult::ok("本轮结束。")
+            }
         }
     }
 }

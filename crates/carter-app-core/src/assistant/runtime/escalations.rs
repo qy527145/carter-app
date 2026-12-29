@@ -362,6 +362,11 @@ pub async fn run_supervise(shell: &Arc<AppShell>) {
         return;
     }
     *shell.assistant.batch.lock().unwrap() = batch.clone();
+    // 新一轮开始，上一轮留下的 stand_down 记号作废。
+    shell
+        .assistant
+        .stood_down
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     if let Err(e) = ensure_supervisor(shell) {
         tracing::warn!(error = %e, "助理：开不出值守会话，事件放回队列");
         requeue_batch(shell, batch);
@@ -413,7 +418,11 @@ pub(super) async fn on_supervisor_idle(shell: &Arc<AppShell>) {
     if shell.assistant.note_supervisor_ok() > 0 {
         tracing::info!("助理：值守已恢复");
     }
-    supervise::settle(shell, &batch);
+    let stood_down = shell
+        .assistant
+        .stood_down
+        .swap(false, std::sync::atomic::Ordering::SeqCst);
+    supervise::settle(shell, &batch, stood_down);
     shell.assistant.release_supervisor();
     changed(shell);
     // 队列里还有积压就接着跑下一批（`due` 会再检查节奏）。

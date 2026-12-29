@@ -66,6 +66,15 @@ const CONTINUE: &str = "\
 （ready / needs_decision / blocked / failed / dropped / waiting）。\
 已经做完、核实过的部分不要重做。";
 
+/// 上一轮执行会话中断（出错 / 被关掉）时替值守送进工单的话。
+///
+/// 和 [`CONTINUE`] 同一条规矩：没有汇报就不算结束。中断多半是临时的（模型请求失败、
+/// 网络、会话意外退出），先让它核对现状接着做，别直接问用户「继续还是收尾」。
+const CONTINUE_AFTER_ERROR: &str = "\
+上一轮执行会话中断了，没有调用 assistant_report 汇报结局 —— 没有汇报就不算结束。\
+先核对现状（已经做完、核实过的部分不要重做），接着把这件事做完；结束前必须调用 \
+assistant_report 给出结局（ready / needs_decision / blocked / failed / dropped / waiting）。";
+
 /// 值守事件。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
@@ -212,9 +221,9 @@ pub fn segment(state: &State) -> String {
          **只用工具行动。** 不要输出给用户看的文字；结束前调用 supervise_stand_down。\n\n\
          ### 判断原则\n\n\
          - 先看证据，再看汇报。`ready` 没有证据不算完成。\n\
-         - **没有汇报就不算结束。** 工单跑完一轮却没调 `assistant_report`：先让它接着做，\
-         指令里写明结束前必须汇报；只有确认它确实做不下去（缺条件、要人拍板）才升级给人，\
-         不要替它收尾。\n\
+         - **没有汇报就不算结束。** 工单跑完一轮没调 `assistant_report`，或者执行会话\
+         中断/出错：先让它接着做（写明先核对现状、结束前必须汇报）；只有确认它确实\
+         做不下去（缺条件、要人拍板）才升级给人，不要替它收尾。\n\
          - 授权内、可逆、影响面清楚 → 自己定，写清依据，直接下指令。\n\
          - 不可逆（推送、发消息、删除、花钱）→ 只在授权表放开了这一格、条件和次数都\
          对得上时才能自决；其余一律请示。工单本来就只在自己那张单子里干活。\n\
@@ -362,6 +371,21 @@ pub fn digest(state: &State, events: &[Event]) -> String {
                          确认它确实做不下去才 `supervise_escalate`，不要替它 close。\n",
                     );
                 }
+                if ev.kind == Kind::Failed {
+                    s.push_str(
+                        "\n规定动作：执行会话中断、没有汇报。先看台账与错误：模型/网络等\
+                         临时中断就用 `supervise_judge` 让它接着做（actions 用 retry，指令里\
+                         写明先核对现状、结束前必须 assistant_report）；确认是外部条件\
+                         （欠费、权限、缺材料）才 `supervise_escalate`，不要只问人\
+                         「继续还是收尾」。\n",
+                    );
+                }
+                if ev.kind == Kind::Stall {
+                    s.push_str(
+                        "\n先看台账/会话是否仍在推进；确实还在干活就 `supervise_stand_down`，\
+                         不要请示。\n",
+                    );
+                }
             }
         }
     }
@@ -394,37 +418,43 @@ pub fn requeue_unhandled(shell: &Arc<AppShell>, batch: &[Event]) {
 
 /// 收尾：把这一轮没处理掉的事件重新排队，超限的转成请示。
 ///
-/// 只有「值守这一轮跑成了」才会走到这里（模型失败的路径见 [`requeue_unhandled`]），
-/// 所以每一条没在台账里留下痕迹的事件都算**一次真正的尝试**：第二次仍然没动它，
-/// 就说明值守判断不了，转成请示交给人。曾经这里给第一次没处理的事件无限次免费
-/// 重试，同一条事件可以永远占着值守、每拍往会话里塞一条消息。
-pub fn settle(shell: &Arc<AppShell>, batch: &[Event]) {
+/// 只有「值守这一轮跑成了」才会走到这里（模型失败的路径见 [`requeue_unhandled`]）。
+/// 「处理掉了」有两种：在台账里碰了这张工单（写了指令 / 请示 / 收尾），或者显式
+/// 调了 `supervise_stand_down` 判断本轮不需要介入（`stood_down`）。后者以前被当成
+/// 「没处理」—— 值守明明看过、判断工单还在正常推进，两轮之后却被兜底降级成请示，
+/// 把正在干活的工单停在「等你拍板」上（#207 的两次「无进展」就是这样来的）。
+///
+/// 未汇报 / 中断没汇报的事件例外：值守不动它，运行时替它把工单推回去继续 ——
+/// 没有汇报就不算结束。推满次数（或工单已经叫停、送不进去）才转成请示。
+pub fn settle(shell: &Arc<AppShell>, batch: &[Event], stood_down: bool) {
     let mut retry = Vec::new();
     let mut fallback = Vec::new();
     for ev in batch {
-        let done = shell.assistant.ledger.touched_since(&ev.ticket, ev.at);
-        if done {
-            continue;
-        }
-        // 未汇报：值守这一轮没动它，就替值守把它推回去 —— 没有汇报不算结束。
-        // 推满次数（或工单已经叫停、送不进去）才转成请示；工单已经补了汇报的，事件作废。
-        if ev.kind == Kind::Unreported {
-            match nudge(shell, ev) {
+        let touched = shell.assistant.ledger.touched_since(&ev.ticket, ev.at);
+        let (status, nudges) = shell
+            .assistant
+            .read(|s| s.ticket(&ev.ticket).map(|t| (t.status, t.nudges)))
+            .map_or((None, 0), |(st, n)| (Some(st), n));
+        match settle_action(ev, touched, status, nudges, stood_down) {
+            SettleAction::Done => continue,
+            SettleAction::Nudge => match nudge(shell, ev) {
                 Nudge::Sent | Nudge::Stale => continue,
                 Nudge::Exhausted | Nudge::Failed => {
                     fallback.push(ev.clone());
                     continue;
                 }
+            },
+            SettleAction::Escalate => {
+                fallback.push(ev.clone());
+                continue;
             }
-        }
-        let mut e = ev.clone();
-        e.attempts += 1;
-        // 重排队之后重新计窗口：否则 `due` 会按旧时间立刻再跑一轮，形成空转。
-        e.at = now_ms();
-        if e.attempts >= 2 {
-            fallback.push(e);
-        } else {
-            retry.push(e);
+            SettleAction::Retry => {
+                let mut e = ev.clone();
+                e.attempts += 1;
+                // 重排队之后重新计窗口：否则 `due` 会按旧时间立刻再跑一轮，形成空转。
+                e.at = now_ms();
+                retry.push(e);
+            }
         }
     }
     if !retry.is_empty() {
@@ -440,12 +470,57 @@ pub fn settle(shell: &Arc<AppShell>, batch: &[Event]) {
     }
 }
 
-/// 未汇报事件这一轮该怎么办。
+/// [`settle`] 对单条事件的处置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettleAction {
+    /// 已经处理了，或者事件已经作废。
+    Done,
+    /// 替值守把工单推回去继续。
+    Nudge,
+    /// 还没处理掉，重排队再给一次机会。
+    Retry,
+    /// 交给人（推满次数 / 连续两轮没处理）。
+    Escalate,
+}
+
+/// 纯函数版处置判定，便于逐条测。
+fn settle_action(
+    ev: &Event,
+    touched: bool,
+    status: Option<TicketStatus>,
+    nudges: u32,
+    stood_down: bool,
+) -> SettleAction {
+    if touched {
+        return SettleAction::Done;
+    }
+    if matches!(ev.kind, Kind::Unreported | Kind::Failed) {
+        return match status.and_then(|s| nudge_action(s, nudges)) {
+            None => SettleAction::Done,
+            Some(true) => SettleAction::Nudge,
+            Some(false) => SettleAction::Escalate,
+        };
+    }
+    // 值守显式 stand_down：本轮判断不需要介入，不是「没处理」。
+    if stood_down {
+        return SettleAction::Done;
+    }
+    if ev.attempts + 1 >= 2 {
+        SettleAction::Escalate
+    } else {
+        SettleAction::Retry
+    }
+}
+
+/// 这一档事件该不该自动推回去继续。
 ///
-/// `None` = 这张工单已经不在未汇报档（补了汇报、被推回去、用户接手、叫停），事件作废；
+/// `Unreported`（跑完没汇报）和 `Failed`（执行会话中断/出错没汇报）都算「没有汇报就
+/// 不算结束」：先推回去继续，推满次数还不行才交给人。
+///
+/// `None` = 这张工单已经不在这一档（补了汇报、被推回去、用户接手、叫停），事件作废；
 /// `Some(true)` = 还没推满，接着推；`Some(false)` = 推满了，交给人。
-fn unreported_action(status: TicketStatus, nudges: u32) -> Option<bool> {
-    if status != TicketStatus::Unreported {
+fn nudge_action(status: TicketStatus, nudges: u32) -> Option<bool> {
+    if !matches!(status, TicketStatus::Unreported | TicketStatus::Failed) {
         return None;
     }
     Some(nudges < UNREPORTED_NUDGES)
@@ -454,7 +529,7 @@ fn unreported_action(status: TicketStatus, nudges: u32) -> Option<bool> {
 enum Nudge {
     /// 已经把「继续并汇报」送进工单。
     Sent,
-    /// 工单已经不在未汇报档，事件作废。
+    /// 工单已经不在这一档，事件作废。
     Stale,
     /// 推满次数还没结局。
     Exhausted,
@@ -464,20 +539,34 @@ enum Nudge {
 
 /// 把「没有汇报就不算结束」送进工单。
 ///
-/// 值守这一轮没接手（没写指令、没请示）时由 [`settle`] 调用：不能让一张跑完没汇报的
-/// 工单静静躺在那里。`Wake::Supervisor` 会把 `Unreported` 唤醒回 `Queued`，下一拍
-/// `launch_queued` 就按原会话续上。
+/// 值守这一轮没接手（没写指令、没请示）时由 [`settle`] 调用：不能让一张跑完没汇报、
+/// 或者执行中断了的工单静静躺在那里。`Wake::Supervisor` 会把它唤醒回 `Queued`，
+/// 下一拍 `launch_queued` 就按原会话续上。
 fn nudge(shell: &Arc<AppShell>, ev: &Event) -> Nudge {
     let Some(t) = shell.assistant.read(|s| s.ticket(&ev.ticket).cloned()) else {
         return Nudge::Stale;
     };
-    let Some(go) = unreported_action(t.status, t.nudges) else {
+    let Some(go) = nudge_action(t.status, t.nudges) else {
         return Nudge::Stale;
     };
     if !go {
         return Nudge::Exhausted;
     }
-    if !deliver(shell, &ev.ticket, CONTINUE.to_string(), Wake::Supervisor) {
+    let text = match t.status {
+        TicketStatus::Failed => {
+            let why = t.summary.as_deref().unwrap_or("未知").trim();
+            if why.is_empty() {
+                CONTINUE_AFTER_ERROR.to_string()
+            } else {
+                format!(
+                    "{CONTINUE_AFTER_ERROR}\n\n（上一轮的错误：{}）",
+                    clip(why, 400)
+                )
+            }
+        }
+        _ => CONTINUE.to_string(),
+    };
+    if !deliver(shell, &ev.ticket, text, Wake::Supervisor) {
         return Nudge::Failed;
     }
     let _ = shell.assistant.with(|s| {
@@ -488,10 +577,19 @@ fn nudge(shell: &Arc<AppShell>, ev: &Event) -> Nudge {
     });
     tracing::info!(
         ticket = %ev.ticket,
+        status = ?t.status,
         nudges = t.nudges + 1,
-        "值守：工单跑完没汇报，推回去继续"
+        "值守：工单没有汇报，推回去继续"
     );
     Nudge::Sent
+}
+
+/// 兜底请示该不该真的发出去。
+///
+/// 已经结束、已经在等人拍板、或者已经有一条开着的请示时不再发 —— 否则会把原来
+/// 那条（比如「模型预算耗尽」）盖成泛泛的「让它继续 / 收尾」，同一个失败问两次。
+fn fallback_allowed(status: TicketStatus, has_open_escalation: bool) -> bool {
+    !status.ended() && status != TicketStatus::NeedsUser && !has_open_escalation
 }
 
 /// 值守自己失败时的兜底：造一条完整请示，而不是静默卡住。
@@ -500,10 +598,22 @@ fn escalation_fallback(shell: &Arc<AppShell>, ev: &Event) -> Result<(), String> 
     let Some(t) = state.ticket(&ev.ticket) else {
         return Ok(());
     };
+    let has_open = state
+        .escalations
+        .iter()
+        .any(|e| e.is_open() && e.ticket.as_deref() == Some(t.id.as_str()));
+    if !fallback_allowed(t.status, has_open) {
+        return Ok(());
+    }
     let brief = escalation::Brief {
         situation: match ev.kind {
             Kind::Unreported => format!(
                 "{} 跑完没汇报，已自动推回去 {} 次，仍然没给出结局。",
+                t.label(),
+                t.nudges
+            ),
+            Kind::Failed => format!(
+                "{} 执行中断后没汇报，已自动推回去 {} 次，仍然没给出结局。",
                 t.label(),
                 t.nudges
             ),
@@ -611,29 +721,119 @@ mod tests {
     }
 
     #[test]
-    fn unreported_is_pushed_back_only_while_it_has_budget() {
-        assert_eq!(
-            unreported_action(TicketStatus::Unreported, 0),
-            Some(true),
-            "第一次跑完没汇报，要推回去"
-        );
-        assert_eq!(
-            unreported_action(TicketStatus::Unreported, UNREPORTED_NUDGES - 1),
-            Some(true)
-        );
-        assert_eq!(
-            unreported_action(TicketStatus::Unreported, UNREPORTED_NUDGES),
-            Some(false),
-            "推满了交给请示"
-        );
+    fn unreported_and_failed_are_pushed_back_only_while_they_have_budget() {
+        for status in [TicketStatus::Unreported, TicketStatus::Failed] {
+            assert_eq!(
+                nudge_action(status, 0),
+                Some(true),
+                "{status:?}：第一次没汇报，要推回去"
+            );
+            assert_eq!(nudge_action(status, UNREPORTED_NUDGES - 1), Some(true));
+            assert_eq!(
+                nudge_action(status, UNREPORTED_NUDGES),
+                Some(false),
+                "{status:?}：推满了交给请示"
+            );
+        }
         for s in [
             TicketStatus::Queued,
             TicketStatus::Working,
             TicketStatus::Ready,
             TicketStatus::Stopped,
+            TicketStatus::Blocked,
         ] {
-            assert_eq!(unreported_action(s, 0), None, "{s:?}");
+            assert_eq!(nudge_action(s, 0), None, "{s:?}");
         }
+    }
+
+    #[test]
+    fn standing_down_is_handled_not_unhandled() {
+        let stall = Event::new("t", Kind::Stall);
+        assert_eq!(
+            settle_action(&stall, false, Some(TicketStatus::Working), 0, true),
+            SettleAction::Done,
+            "值守显式 stand_down = 判断不需要介入，不能再重试两轮降级成请示"
+        );
+        assert_eq!(
+            settle_action(&stall, false, Some(TicketStatus::Working), 0, false),
+            SettleAction::Retry,
+            "没 stand_down 也没碰台账，才算没处理"
+        );
+        let mut twice = stall.clone();
+        twice.attempts = 1;
+        assert_eq!(
+            settle_action(&twice, false, Some(TicketStatus::Working), 0, false),
+            SettleAction::Escalate,
+            "连续两轮没处理才交给人"
+        );
+        assert_eq!(
+            settle_action(&stall, true, Some(TicketStatus::Working), 0, false),
+            SettleAction::Done,
+            "台账里有动作就算处理了"
+        );
+    }
+
+    #[test]
+    fn failed_without_a_report_is_continued_even_after_stand_down() {
+        let failed = Event::new("t", Kind::Failed);
+        assert_eq!(
+            settle_action(&failed, false, Some(TicketStatus::Failed), 0, false),
+            SettleAction::Nudge,
+            "中断没汇报：先自动推回去继续"
+        );
+        assert_eq!(
+            settle_action(&failed, false, Some(TicketStatus::Failed), 0, true),
+            SettleAction::Nudge,
+            "没有汇报就不算结束，值守不接手时运行时照样推回去"
+        );
+        assert_eq!(
+            settle_action(
+                &failed,
+                false,
+                Some(TicketStatus::Failed),
+                UNREPORTED_NUDGES,
+                false
+            ),
+            SettleAction::Escalate,
+            "推满次数才交给人"
+        );
+        assert_eq!(
+            settle_action(&failed, false, Some(TicketStatus::Queued), 0, false),
+            SettleAction::Done,
+            "工单已经被重新唤醒/接手，事件作废"
+        );
+    }
+
+    #[test]
+    fn a_fallback_escalation_never_stacks_on_an_open_one() {
+        assert!(fallback_allowed(TicketStatus::Failed, false));
+        assert!(fallback_allowed(TicketStatus::Unreported, false));
+        assert!(
+            !fallback_allowed(TicketStatus::Failed, true),
+            "已经有一条开着的请示（比如预算耗尽），别再叠一条把它盖掉"
+        );
+        assert!(!fallback_allowed(TicketStatus::NeedsUser, false));
+        assert!(!fallback_allowed(TicketStatus::Done, false));
+        assert!(!fallback_allowed(TicketStatus::Dropped, false));
+    }
+
+    #[test]
+    fn the_digest_guides_failed_and_stall_without_asking_the_user() {
+        let mut s = state();
+        let id = s.open_ticket(
+            &super::super::tests::source(),
+            "r",
+            "修 CI",
+            "把 CI 修好",
+            vec![],
+        );
+        s.ticket_mut(&id).unwrap().status = TicketStatus::Failed;
+        let d = digest(&s, &[Event::new(&id, Kind::Failed)]);
+        assert!(d.contains("规定动作"), "{d}");
+        assert!(d.contains("assistant_report"), "{d}");
+        s.ticket_mut(&id).unwrap().status = TicketStatus::Working;
+        let d = digest(&s, &[Event::new(&id, Kind::Stall)]);
+        assert!(d.contains("supervise_stand_down"), "{d}");
     }
 
     #[test]

@@ -676,11 +676,22 @@ fn detect_stalls(shell: &Arc<AppShell>) {
             .collect()
     });
     for (id, session, updated) in candidates {
-        // 还有后台命令在跑的长构建不算停滞。
+        // 会话正在跑这一轮：模型在思考 / 调工具，只是 `updated_at` 不跟着工具动作刷新。
+        // 还有后台命令在跑的长构建也不算停滞。
         if session
             .as_deref()
             .and_then(|sid| shell.session(sid))
-            .is_some_and(|h| h.background.running_count() > 0)
+            .is_some_and(|h| {
+                h.busy.load(std::sync::atomic::Ordering::SeqCst) || h.background.running_count() > 0
+            })
+        {
+            continue;
+        }
+        // 台账里最近还有这张单的动作（写文件、发消息、配置改动、指令……）也算有推进。
+        if shell
+            .assistant
+            .ledger
+            .touched_since(&id, now.saturating_sub(STALL_MS))
         {
             continue;
         }

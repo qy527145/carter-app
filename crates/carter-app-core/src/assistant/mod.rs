@@ -1434,6 +1434,12 @@ pub struct AssistantStore {
     pushing: std::sync::atomic::AtomicBool,
     /// 当前这一批事件。值守轮结束时按它判断哪些处理掉了。
     pub(crate) batch: Mutex<Vec<supervise::Event>>,
+    /// 值守这一轮显式调过 `supervise_stand_down`（本轮判断不需要介入）。
+    ///
+    /// 与 `batch` 同生命周期：开新一批时清掉，`on_supervisor_idle` 取走交给
+    /// `settle`。没有它的话，值守看过、判断「工单还在正常推进，不干预」也不留台账，
+    /// 会被当成「没处理」重试两轮后降级成请示，把正在干活的工单停到「等你拍板」上。
+    pub(crate) stood_down: std::sync::atomic::AtomicBool,
     /// 助理在跑的执行会话：句柄 + 跑完要不要关（自己开的关，借用户开着的那条不关）。
     ///
     /// 不落盘：只用来认「这一轮是不是助理推起来的」。用户在界面里点开同一条会话时，
@@ -1514,6 +1520,7 @@ impl AssistantStore {
             supervise_retry_at: std::sync::atomic::AtomicU64::new(0),
             pushing: std::sync::atomic::AtomicBool::new(false),
             batch: Mutex::default(),
+            stood_down: std::sync::atomic::AtomicBool::new(false),
             workers: Mutex::default(),
             user_open: Mutex::default(),
             errors: Mutex::default(),
