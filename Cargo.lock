@@ -583,7 +583,9 @@ dependencies = [
 
 [[package]]
 name = "carter"
-version = "0.3.5"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e3e00ef7dedc628e757fc58bea5d7ed8b9a4e04145d4a34b5ab9ad4798b1968"
 dependencies = [
  "anyhow",
  "arboard",
