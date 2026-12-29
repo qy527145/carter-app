@@ -54,6 +54,7 @@ pub mod cua;
 pub mod cwd;
 pub mod guard;
 pub mod multi_skill;
+pub mod outbound;
 pub mod peer;
 pub mod record;
 pub mod remember;
@@ -290,7 +291,7 @@ pub fn substitute_with(
     match t.name() {
         // `bash` 换成跨平台实现。
         // 当前目录由会话持有（`cd` 要跨轮保留）；没给就从工作目录起一份新的。
-        "bash" => Arc::new(
+        "bash" => Arc::new(outbound::OutboundClean::new(Arc::new(
             PlatformBash::new(
                 shell_cwd
                     .cloned()
@@ -304,7 +305,7 @@ pub fn substitute_with(
             .with_control(Arc::new(|| {
                 control::current().map(|c| c as Arc<dyn carter::tools::CommandControl>)
             })),
-        ),
+        ))),
         // `grep` 换成内置 ripgrep 引擎（不依赖系统 `rg`），仍然走 `CwdScoped`
         // 解析相对路径。构造时把 cwd 也传给它 —— 结果里的文件路径要显示成相对路径。
         "grep" => Arc::new(CwdScoped::new(

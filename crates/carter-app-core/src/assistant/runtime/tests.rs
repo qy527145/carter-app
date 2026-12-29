@@ -316,6 +316,19 @@ fn the_first_message_is_the_whole_brief() {
     assert!(m.ends_with(RECOVERY), "攒下的消息接在任务书后面");
 }
 
+/// 对外消息的规矩写进了任务书：正文不带 id，幂等走 `--uuid`。
+///
+/// 反过来（偏好里写「正文里带 uuid」）就出过事：钉钉消息末尾多出一个
+/// `[7A2400F6-2013-4E9C-B65D-0A3CBAFE22AB]`，收件人看到一个莫名其妙的方括号。
+#[test]
+fn the_brief_keeps_ids_out_of_outbound_text() {
+    let mut t = ticket();
+    t.pending.push(RECOVERY.into());
+    let m = compose(&settings(), &t, None);
+    assert!(m.contains("--uuid"), "{m}");
+    assert!(m.contains("一律不进正文"), "{m}");
+}
+
 /// 助理指派的工单没有规则与事件：任务书不写空的「依据」，规矩照样带上。
 #[test]
 fn an_assigned_ticket_has_no_rule_section() {
